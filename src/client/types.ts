@@ -83,8 +83,8 @@ export interface EufyMegaOptions extends MegaClientConfig {
   noBroadcast?: boolean;
   /**
    * Camera wall: each live pull of a camera behind a station gets a connection of its own (a P2P connection, or a PM
-   * call on the station's RTC client), so several cameras on one station stream at once. Off by default, as the app
-   * holds one connection per station and streams one camera at a time on it. A media connection carries that
+   * call on the station's RTC client), so several cameras on one station stream at once (default `true`). `false` holds one
+   * connection per station and streams one camera at a time on it, as the app does. A media connection carries that
    * camera's media alone and closes with its pull.
    */
   sessionPerCamera?: boolean;

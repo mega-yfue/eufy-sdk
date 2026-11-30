@@ -399,7 +399,7 @@ export class EufyMega extends EventEmitter {
       sessionIdle: { batteryIdleMs: opts.p2pIdleMs },
       localAddresses: opts.localAddresses,
       noBroadcast: opts.noBroadcast,
-      sessionPerCamera: opts.sessionPerCamera,
+      sessionPerCamera: opts.sessionPerCamera ?? true,
       listDevices: () => this.registry.list(),
       ensureDevices: async () => {
         await this.registry.getDevices();
@@ -426,7 +426,7 @@ export class EufyMega extends EventEmitter {
       ffmpegPath: opts.ffmpegPath,
       onError: (e) => this.reportError(e),
       onFrame: (stationSn, f) => this.onP2PFrame(stationSn, f),
-      sessionPerCamera: opts.sessionPerCamera,
+      sessionPerCamera: opts.sessionPerCamera ?? true,
     });
     this.mqtt = new MqttCommandRouter({
       mega: this.mega,
