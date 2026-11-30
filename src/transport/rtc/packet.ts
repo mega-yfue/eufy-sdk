@@ -77,16 +77,19 @@ export function rtcPacket(header: Buffer, bodyKind = 0, body: Buffer = Buffer.al
   return p;
 }
 
-/** The type-8 wrapper of a sealed packet: sets header byte 59 to 2, re-CRCs, masks, pads by `rand() % (979 − len)`. */
+/**
+ * The type-8 wrapper of a sealed packet: sets header byte 59 to 2, re-CRCs, masks, pads by the low byte of
+ * `rand() % (979 − len)` (`ProtocolSetObfuscateHeader`), so u16 2 minus u8 20 is the inner length.
+ */
 export function wrapRtcPacket(packet: Buffer): Buffer {
   const inner = Buffer.from(packet);
   inner[59] = 2;
   inner.writeUInt16LE(crc16(inner.subarray(4)), 2);
-  const pad = randomInt(Math.max(1, 979 - inner.length));
+  const pad = randomInt(Math.max(1, 979 - inner.length)) & 0xff;
   const out = randomBytes(22 + inner.length + pad);
   out.writeUInt16LE(WRAPPED, 0);
   out.writeUInt16LE(inner.length + pad, 2);
-  out[20] = pad & 0xff;
+  out[20] = pad;
   for (let i = 0; i < inner.length; i++) out[22 + i] = inner[i]! ^ out[4 + (i & 15)]!;
   return out;
 }
