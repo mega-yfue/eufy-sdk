@@ -83,7 +83,7 @@ interface ApiEnvelope<T> {
   code: number;
   msg?: string;
   data: T;
-  /** HMAC of the reply's `X-Request-Ts`, `X-Request-Once` and encrypted `data`, as a request is signed. */
+  /** HMAC of the request's `X-Request-Ts`, `X-Request-Once` and the reply's encrypted `data`. */
   signature?: string;
 }
 
@@ -688,14 +688,14 @@ export class MegaHttpClient {
     url: string,
     body: string | object | undefined,
     headers: Record<string, string>,
-  ): Promise<{ status: number; data: unknown; headers: Headers }> {
+  ): Promise<{ status: number; data: unknown }> {
     const res = await fetch(url, {
       method: "POST",
       headers,
       body: body === undefined || typeof body === "string" ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
-    return { status: res.status, data: parseMaybeJson(await res.text()), headers: res.headers };
+    return { status: res.status, data: parseMaybeJson(await res.text()) };
   }
 
   /**
@@ -798,8 +798,8 @@ export class MegaHttpClient {
    * Signed + encrypted POST. Content-type auto-falls-back (text/plain ↔ json). A `null` body sends none: no
    * content-type, and the signature over the timestamp and nonce alone, as the app sends a body-less call. An
    * encrypted reply whose `signature` does not match its `data` under the `X-Request-Ts` and `X-Request-Once` this
-   * request sent is refused, as the app's `checkSignatureAndDecrypt` refuses it (the app's response decrypt takes
-   * the request's timestamp and nonce, not the reply's); a gzipped one is inflated after decryption.
+   * request sent is refused, as the app's `checkSignatureAndDecrypt` refuses it; a gzipped one is inflated after
+   * decryption.
    *
    * `retry` is this method's own bookkeeping across the two recoveries it performs on itself — a re-exchanged
    * session key, and a re-login — so each is attempted once per call. A caller leaves it out.
