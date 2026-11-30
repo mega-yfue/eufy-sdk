@@ -54,7 +54,7 @@
  * server leaves unanswered for 5 s is not resent otherwise: the app's timeout scan has no caller.
  *
  * 5. CALL (kind 2, header byte 15 = 2, byte 18 = 1, byte 44 = the process-wide call counter from 1) on a UDP socket
- *    of its own per call type, body kind 7 = {@link callBody} of the session uuid and the contact_id, attach = the
+ *    of its own per call, body kind 7 = {@link callBody} of the session uuid and the contact_id, attach = the
  *    call JSON under the session key. The sealed packet goes out again unchanged on {@link nextCallRepeat}.
  * 6. Answers on that socket, by status: 100 Trying = `turn`, once; 200 = `ftv`, `pbsdp` (else `transport_caps`) and
  *    `turn` if no Trying came, then once per session the ack (kind 3, fresh ts and seq, byte 43 echoed, body =
@@ -175,6 +175,9 @@ const SWITCH_GAP_MS = 3_000;
 interface RtcCall {
   type: number;
   packet: Buffer;
+  socket: Socket;
+  /** The server the call went to. */
+  host: string;
   start: number;
   timer?: NodeJS.Timeout;
   noReply?: NodeJS.Timeout;
@@ -210,8 +213,6 @@ export interface RtcSignalEvents {
 export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   /** The server the client speaks to; DISCOVER may switch it. */
   host: string;
-  /** The server calls go to, while one is up. */
-  private callHost = "";
   /** The client's server (`endpoint+56`); a reset reopens the socket to it. */
   private endpoint!: RtcServer;
   /** The timeout manager's copy of the server, its stats, and its answer count. */
@@ -250,7 +251,6 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
    */
   private readonly fo = { sent: 0, alive: 0, switched: 0, run: 0, rediscovered: 0, rounds: 0, relogin: false };
   private readonly calls = new Map<string, RtcCall>();
-  private readonly callSockets = new Map<number, Socket>();
 
   /** `Webrtc_SignalInit`: import the cached servers, add the cached login's and the device record's, pick the server. */
   constructor(private readonly opts: RtcSignalOptions) {
@@ -300,7 +300,6 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       ? this.endpoint
       : (this.choose(1) ?? (this.add(1, 0, this.mAddr, false), this.choose(1)!));
     if (s.ip !== this.endpoint.ip) [this.endpoint, this.tm.s] = [s, { ...s }];
-    this.callHost = s.ip;
     const header = this.request(RtcKind.CALL, 2, callCount++ & 0xff);
     header[18] = 1;
     const ts = header.readUInt32LE(8);
@@ -322,7 +321,15 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     });
     const attach = rtcEncrypt(Buffer.from(json), this.sessionKey, ts);
     const packet = rtcPacket(header, RtcBody.CALL, callBody(uuid, this.contactId, attach));
-    const c: RtcCall = { type, packet, start: Math.floor(Date.now() / 1000), session: true, candidates: new Set() };
+    const c: RtcCall = {
+      type,
+      packet,
+      socket: this.signalSocket(),
+      host: s.ip,
+      start: Math.floor(Date.now() / 1000),
+      session: true,
+      candidates: new Set(),
+    };
     this.calls.set(uuid, c);
     this.track(header);
     this.repeatCall(c, Date.now());
@@ -350,7 +357,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     header[18] = 1;
     const attach = rtcEncrypt(Buffer.from(JSON.stringify(json)), this.sessionKey, header.readUInt32LE(8));
     this.track(header);
-    this.send(rtcPacket(header, RtcBody.CALL, callBody(uuid, this.contactId, attach)), this.callSocket(c.type));
+    this.send(rtcPacket(header, RtcBody.CALL, callBody(uuid, this.contactId, attach)), c.socket, c.host);
   }
 
   /**
@@ -405,21 +412,14 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     clearTimeout(c.timer);
     clearTimeout(c.noReply);
     this.calls.delete(uuid);
-    this.callSockets.get(c.type)?.close();
-    this.callSockets.delete(c.type);
+    c.socket.close();
   }
 
   private repeatCall(c: RtcCall, now: number): void {
     this.fo.sent = Date.now();
-    this.send(c.packet, this.callSocket(c.type));
+    this.send(c.packet, c.socket, c.host);
     const at = nextCallRepeat(c.start, now);
     if (at !== undefined) c.timer = setTimeout(() => this.repeatCall(c, at), at - Date.now());
-  }
-
-  private callSocket(type: number): Socket {
-    let s = this.callSockets.get(type);
-    if (!s) this.callSockets.set(type, (s = createSocket("udp4").on("message", (msg) => this.onDatagram(msg))));
-    return s;
   }
 
   private nextSeq(): number {
@@ -428,13 +428,9 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     return s;
   }
 
-  private send(packet: Buffer, socket = this.socket): void {
+  private send(packet: Buffer, socket = this.socket, host = this.host): void {
     this.trace(`sent ${describe(packet)} on the ${socket === this.socket ? "signalling" : "call"} socket`);
-    socket.send(
-      wrapRtcPacket(packet),
-      this.opts.port ?? RTC_SIGNAL_PORT,
-      socket === this.socket ? this.host : this.callHost,
-    );
+    socket.send(wrapRtcPacket(packet), this.opts.port ?? RTC_SIGNAL_PORT, host);
   }
 
   private get domain(): string {
@@ -687,17 +683,16 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       transportCaps: typeof caps === "number" ? caps : undefined,
     });
     const ack = rtcHeader({ kind: RtcKind.ACK, sn: this.opts.sn, seq: this.nextSeq(), route: header[43]! });
-    this.send(rtcPacket(ack, RtcBody.CALL, callBodyHead(body)), this.callSocket(c.type));
+    this.send(rtcPacket(ack, RtcBody.CALL, callBodyHead(body)), c.socket, c.host);
   }
 
   private onInfo(header: Buffer, body: Buffer): void {
     const uuid = callUuidOf(body);
     const c = this.calls.get(uuid);
     if (!c?.session) return this.send(reply200(header, callBodyHead(body)));
-    const socket = this.callSocket(c.type);
     const ok = reply200(header, body);
-    this.send(ok, socket);
-    setTimeout(() => this.calls.has(uuid) && this.send(ok, socket), 15);
+    this.send(ok, c.socket, c.host);
+    setTimeout(() => this.calls.has(uuid) && this.send(ok, c.socket, c.host), 15);
     const a = this.attach(header, body);
     if (c.type === RtcCallType.PRIV1) {
       const { file_candidate: line, file_candidate_num: num } = a;
