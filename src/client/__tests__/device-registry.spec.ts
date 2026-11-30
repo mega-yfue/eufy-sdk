@@ -589,6 +589,21 @@ describe("pollChanges — account roster", () => {
     });
   };
 
+  it("reads params over P2P on a host fetch, never on the poll", async () => {
+    const fetched: string[] = [];
+    const reg = new DeviceRegistry({
+      mega: seq([{ devices: ["A"] }]),
+      onError: () => {},
+      onListFetched: () => fetched.push("list"),
+    });
+    await reg.pollChanges();
+    await reg.pollChanges();
+    expect(fetched).toEqual([]);
+
+    await reg.getDevices();
+    expect(fetched).toEqual(["list"]);
+  });
+
   it("reports a device that joined the account", async () => {
     const reg = new DeviceRegistry({ mega: seq([{ devices: ["A"] }, { devices: ["A", "B"] }]), onError: () => {} });
     await reg.pollChanges();
