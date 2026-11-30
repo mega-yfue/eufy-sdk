@@ -37,10 +37,10 @@ A camera behind a HomeBase reads the station's inbound feed, and the station **t
 the camera it belongs to**; the SDK matches on that, so each handle receives only its own camera's video and
 audio.
 
-Every camera behind a station streams over the station's one session, as the app holds one connection per
-station serial. A host showing a camera wall sets `sessionPerCamera: true`: each camera's live pull then opens a
-connection of its own to the station (a P2P connection, or a PM call on the station's RTC client), carrying that
-camera's media alone, closed with its pull; off by default. A pull lingering for a camera nobody watches is released when another camera starts, and a
+Each camera's live pull opens a connection of its own to the station (a P2P connection, or a PM call on the
+station's RTC client), carrying that camera's media alone, closed with its pull, so several cameras behind one
+station stream at once. `sessionPerCamera: false` streams every camera over the station's one session instead, as
+the app holds one connection per station serial. A pull lingering for a camera nobody watches is released when another camera starts, and a
 still asked for while a sibling is being watched yields: the retained image answers it.
 
 Worth knowing:
