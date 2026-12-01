@@ -83,7 +83,7 @@ interface ApiEnvelope<T> {
   code: number;
   msg?: string;
   data: T;
-  /** HMAC of the reply's `X-Request-Ts`, `X-Request-Once` and encrypted `data`, as a request is signed. */
+  /** HMAC of the request's `X-Request-Ts`, `X-Request-Once` and the reply's encrypted `data`. */
   signature?: string;
 }
 
@@ -688,14 +688,14 @@ export class MegaHttpClient {
     url: string,
     body: string | object | undefined,
     headers: Record<string, string>,
-  ): Promise<{ status: number; data: unknown; headers: Headers }> {
+  ): Promise<{ status: number; data: unknown }> {
     const res = await fetch(url, {
       method: "POST",
       headers,
       body: body === undefined || typeof body === "string" ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(20_000),
     });
-    return { status: res.status, data: parseMaybeJson(await res.text()), headers: res.headers };
+    return { status: res.status, data: parseMaybeJson(await res.text()) };
   }
 
   /**
@@ -797,9 +797,9 @@ export class MegaHttpClient {
   /**
    * Signed + encrypted POST. Content-type auto-falls-back (text/plain ↔ json). A `null` body sends none: no
    * content-type, and the signature over the timestamp and nonce alone, as the app sends a body-less call. An
-   * encrypted reply whose `signature` does not match its `X-Request-Ts`, `X-Request-Once` and `data` is logged
-   * and still read, since the inputs the app's `checkSignatureAndDecrypt` signs are not pinned; a gzipped one is
-   * inflated after decryption.
+   * encrypted reply whose `signature` does not match its `data` under the `X-Request-Ts` and `X-Request-Once` this
+   * request sent is refused, as the app's `checkSignatureAndDecrypt` refuses it; a gzipped one is inflated after
+   * decryption.
    *
    * `retry` is this method's own bookkeeping across the two recoveries it performs on itself — a re-exchanged
    * session key, and a re-login — so each is attempted once per call. A caller leaves it out.
@@ -857,14 +857,15 @@ export class MegaHttpClient {
         if (authed) this.noteSessionWorking();
         if (contentType) this.contentTypeByHost.set(host, contentType); // remember what worked
         if (typeof env.data === "string" && env.data.length > 0) {
-          const signed = (h: string) => res.headers.get(h) ?? "";
           if (
             env.signature &&
-            env.signature !== signRequest(entry.shareKey, signed("x-request-ts"), signed("x-request-once"), env.data)
+            env.signature !==
+              signRequest(entry.shareKey, headers["x-request-ts"]!, headers["x-request-once"]!, env.data)
           )
-            this.logger.debug(
-              `[mega] ${path}: reply signature does not match (ts ${signed("x-request-ts") ? "set" : "absent"}, ` +
-                `once ${signed("x-request-once") ? "set" : "absent"}, ${env.signature.length} chars)`,
+            throw new MegaApiError(
+              `${path} failed (${res.status}): reply signature does not match`,
+              undefined,
+              res.status,
             );
           const pt = inflated(decryptBody(env.data, entry.shareKey)).toString("utf-8");
           try {
