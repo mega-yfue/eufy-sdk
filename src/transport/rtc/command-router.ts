@@ -35,6 +35,7 @@ import {
   type AbortableCall,
 } from "../../core/contracts.js";
 import type { Logger } from "../../core/logger.js";
+import type { SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
 import { P2PDataType, parseDataFrameHeader } from "../p2p/codec.js";
 import { CommandType } from "../p2p/commands.js";
@@ -601,7 +602,7 @@ export class RtcCommandRouter {
    */
   private async withLiveSource<T>(
     route: RtcLiveRoute,
-    opts: SharedSourceHints & AbortableCall,
+    opts: SharedSourceHints & AbortableCall & Pick<SharedLiveOpts, "batteryBudgetMs" | "budgetGraceMs">,
     use: (source: SharedLiveSource) => T,
   ): Promise<Awaited<T>> {
     opts.signal?.throwIfAborted();
@@ -632,6 +633,8 @@ export class RtcCommandRouter {
         label: `${sn}#${route.channel}`,
         logger: this.deps.logger,
         powered: opts.powered,
+        batteryBudgetMs: opts.batteryBudgetMs,
+        budgetGraceMs: opts.budgetGraceMs,
         preBufferSeconds: opts.preBufferSeconds,
         onStopped: () => {
           if (this.lives.get(key)?.source === source) this.lives.delete(key);

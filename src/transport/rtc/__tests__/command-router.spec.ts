@@ -468,6 +468,25 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(fresh.agent.write).toHaveBeenCalledOnce();
   });
 
+  it("bounds a battery camera's live view by the host's budget and grace", async () => {
+    const { router, agent } = layers();
+    const consumer = await router
+      .mediaProviderFor(ROUTE)
+      .live({ powered: "battery", batteryBudgetMs: 30, budgetGraceMs: 7 } as never);
+    const notices: { graceMs: number }[] = [];
+    consumer.on("budget", (n) => notices.push(n));
+    const idr = Buffer.alloc(22);
+    idr.writeUInt32BE(0x80e30001);
+    idr.writeUInt32BE(9000, 4);
+    idr[12] = 0x65;
+    idr.writeBigUInt64LE(BigInt(Date.now()), 13);
+    idr[21] = 3;
+    agent.emit("data", idr);
+    await vi.waitFor(() => expect(notices).toEqual([expect.objectContaining({ graceMs: 7 })]), { timeout: 1000 });
+    consumer.stop();
+    router.close();
+  });
+
   it("talks inside a T9000 camera's view: 1005/1006 over the data channel, Opus as plain RTP on the PM call", async () => {
     const { router, agent, data } = layers();
     const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;

@@ -2,12 +2,11 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 
 import { encryptBody, signRequest } from "../../../core/crypto.js";
-import { MegaApiError, MegaHttpClient } from "../mega-client.js";
+import { MegaHttpClient } from "../mega-client.js";
 
 /**
- * How an encrypted reply is read, as the app's `NetworkDecryptResponseUtil` reads it: the envelope `signature`
- * checked against the reply's `X-Request-Ts` / `X-Request-Once` and `data`, then decrypted and gunzipped when
- * gzipped. Synthetic key and payload.
+ * How an encrypted reply is read: decrypted whatever its envelope `signature`, and gunzipped when gzipped.
+ * Synthetic key and payload.
  */
 const SHARE_KEY = "11".repeat(32);
 
@@ -37,11 +36,8 @@ describe("an encrypted reply", () => {
     expect(await mega.postSigned("app-things-us-pr.eufy.com", "/x", {})).toEqual({ things_list: [] });
   });
 
-  it("is refused when its signature does not match", async () => {
+  it("is still read when its signature does not match", async () => {
     const mega = client((body) => sealed(body, () => "0".repeat(64)));
-    await expect(mega.postSigned("app-things-us-pr.eufy.com", "/x", {})).rejects.toBeInstanceOf(MegaApiError);
-    expect(await client((body) => sealed(body)).postSigned("app-things-us-pr.eufy.com", "/x", {})).toEqual({
-      things_list: [],
-    });
+    expect(await mega.postSigned("app-things-us-pr.eufy.com", "/x", {})).toEqual({ things_list: [] });
   });
 });

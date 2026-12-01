@@ -57,6 +57,15 @@ describe("rtc packet", () => {
     bad[30] ^= 1;
     expect(parseRtcDatagram(bad)).toBeUndefined();
   });
+
+  it("pads the wrapper by one byte at most, so u16 2 minus u8 20 is the inner length", () => {
+    const p = rtcPacket(rtcHeader({ kind: 9, sn: SN, seq: 1, route: 0, ts: TS }));
+    for (let i = 0; i < 64; i++) {
+      const w = wrapRtcPacket(p);
+      expect(w.readUInt16LE(2) - w[20]!).toBe(60);
+      expect(w).toHaveLength(22 + w.readUInt16LE(2));
+    }
+  });
 });
 
 /** The next token handing out a login other than `aes`. */

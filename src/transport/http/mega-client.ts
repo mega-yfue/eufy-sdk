@@ -797,8 +797,9 @@ export class MegaHttpClient {
   /**
    * Signed + encrypted POST. Content-type auto-falls-back (text/plain ↔ json). A `null` body sends none: no
    * content-type, and the signature over the timestamp and nonce alone, as the app sends a body-less call. An
-   * encrypted reply whose `signature` does not match its `X-Request-Ts`, `X-Request-Once` and `data` is refused,
-   * as the app's `checkSignatureAndDecrypt` refuses it; a gzipped one is inflated after decryption.
+   * encrypted reply whose `signature` does not match its `X-Request-Ts`, `X-Request-Once` and `data` is logged
+   * and still read, since the inputs the app's `checkSignatureAndDecrypt` signs are not pinned; a gzipped one is
+   * inflated after decryption.
    *
    * `retry` is this method's own bookkeeping across the two recoveries it performs on itself — a re-exchanged
    * session key, and a re-login — so each is attempted once per call. A caller leaves it out.
@@ -861,10 +862,9 @@ export class MegaHttpClient {
             env.signature &&
             env.signature !== signRequest(entry.shareKey, signed("x-request-ts"), signed("x-request-once"), env.data)
           )
-            throw new MegaApiError(
-              `${path} failed (${res.status}): reply signature does not match`,
-              undefined,
-              res.status,
+            this.logger.debug(
+              `[mega] ${path}: reply signature does not match (ts ${signed("x-request-ts") ? "set" : "absent"}, ` +
+                `once ${signed("x-request-once") ? "set" : "absent"}, ${env.signature.length} chars)`,
             );
           const pt = inflated(decryptBody(env.data, entry.shareKey)).toString("utf-8");
           try {

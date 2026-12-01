@@ -313,7 +313,7 @@ export class DeviceRegistry {
    * replace the token by logging in again, so reaching here means it could not, and the caller is the one
    * who has to know. It rejects; the devices it already knew stay known.
    */
-  async getDevices(): Promise<EufyDevice[]> {
+  async getDevices(readParams = true): Promise<EufyDevice[]> {
     // get_devs_list is quirkily house-scoped: the bare {} call returns a set
     // that the per-house calls may NOT, and vice-versa. Query {} AND every
     // house_id, then merge + dedupe by serial.
@@ -382,7 +382,7 @@ export class DeviceRegistry {
     await this.loadThings(seen);
     this.lastRefreshPartial = partial;
     this.listFetchedAtMs = Date.now();
-    this.onListFetched?.([...seen.values()]);
+    if (readParams) this.onListFetched?.([...seen.values()]);
     if (partial) for (const prev of this.devices) if (!seen.has(prev.sn)) seen.set(prev.sn, prev);
     this.devices = [...seen.values()];
     // Device list changed → drop stale (station,channel)→caps and serial→caps entries. Params feed
@@ -420,7 +420,8 @@ export class DeviceRegistry {
     const params: ParamChange[] = [];
     const added: EufyDevice[] = [];
     const reported: EufyDevice[] = [];
-    const devices = await this.getDevices();
+    // The app reads params on cold start and resume, never on a timer: a timed read wakes every standalone battery camera.
+    const devices = await this.getDevices(false);
     for (const dev of devices) {
       const prev = base?.devices.get(dev.sn);
       if (!prev) {

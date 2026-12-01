@@ -399,7 +399,7 @@ export class EufyMega extends EventEmitter {
       sessionIdle: { batteryIdleMs: opts.p2pIdleMs },
       localAddresses: opts.localAddresses,
       noBroadcast: opts.noBroadcast,
-      sessionPerCamera: opts.sessionPerCamera,
+      sessionPerCamera: opts.sessionPerCamera ?? true,
       listDevices: () => this.registry.list(),
       ensureDevices: async () => {
         await this.registry.getDevices();
@@ -426,7 +426,7 @@ export class EufyMega extends EventEmitter {
       ffmpegPath: opts.ffmpegPath,
       onError: (e) => this.reportError(e),
       onFrame: (stationSn, f) => this.onP2PFrame(stationSn, f),
-      sessionPerCamera: opts.sessionPerCamera,
+      sessionPerCamera: opts.sessionPerCamera ?? true,
     });
     this.mqtt = new MqttCommandRouter({
       mega: this.mega,
@@ -1219,7 +1219,7 @@ export class EufyMega extends EventEmitter {
    * indistinguishable from an account with no devices.
    */
   /**
-   * The app's read on every cloud device-list refresh (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
+   * The app's read on a host device-list fetch, never the poll (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
    * params read over P2P of each root device — a station, or a device on no station — of the security, care and pet
    * categories that has P2P connection data.
    */

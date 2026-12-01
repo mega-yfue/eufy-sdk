@@ -27,6 +27,8 @@ const MAGIC = 0x12345678;
 const AZWC = 0x415a5743;
 const VIDEO_PT: Record<number, "h264" | "h265"> = { 97: "h265", 99: "h264" };
 const OPUS_PT = 111;
+/** How many audio payloads {@link RtcPmLiveStream} describes at debug per stream. */
+const AUDIO_LOG_PACKETS = 20;
 /** How far in ms a live-stream trailer timestamp may lie ahead of the clock: 100 years of 365.25 days. */
 const TRAILER_AHEAD = 3155760000000n;
 
@@ -196,6 +198,7 @@ export interface RtcPmLiveOptions {
 export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private readonly anke: Anke;
   private readonly logger: Logger;
+  private audioLogged = 0;
   private readonly seal?: { key: Buffer; counter: RtcCommandCounter };
   private readonly units = new Map<number, RtpDepacketizer>();
   private running = false;
@@ -338,7 +341,19 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private onAudio(payload: Buffer | undefined): void {
     const data = payload && this.untrail(payload);
     const plain = data && (this.opts.gcm ? mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0, true) : data);
+    if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(payload, data, plain);
     if (plain) this.emit("audio", { codec: "opus", data: plain });
+  }
+
+  /** The first audio payloads' shape at debug, to tell the codec the station sends: no key material, 4 bytes of it. */
+  private logAudio(payload: Buffer, data: Buffer | undefined, plain: Buffer | undefined): void {
+    this.audioLogged++;
+    const tag =
+      !data || !this.opts.gcm ? "off" : mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0) ? "ok" : "failed";
+    const trailer = data ? payload.length - data.length : "channel-mismatch";
+    this.logger.debug(
+      `[rtc-pm] audio #${this.audioLogged} payload=${payload.length} trailer=${trailer} gcm=${tag} head=${plain?.subarray(0, 4).toString("hex") ?? "-"}`,
+    );
   }
 
   private onUnit(codec: "h264" | "h265", unit: Buffer, timestamp: number): void {
