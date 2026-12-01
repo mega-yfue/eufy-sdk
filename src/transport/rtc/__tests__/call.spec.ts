@@ -74,12 +74,12 @@ describe("RtcSignalClient call", () => {
     return body;
   }
 
-  it("hanging up one PM call leaves a sibling call's socket open", () => {
+  it("two PM calls in the same ms are two sessions: hanging one up leaves the other's socket open", () => {
     vi.useFakeTimers();
     const closed = vi.spyOn(Socket.prototype, "close");
     const a = client.call(6);
-    vi.advanceTimersByTime(1);
     const b = client.call(6);
+    expect(a.uuid).not.toBe(b.uuid);
     const [sa, sb] = [sent[0]!.socket, sent[1]!.socket];
     expect(sa).not.toBe(sb);
     client.hangup(a.uuid);
