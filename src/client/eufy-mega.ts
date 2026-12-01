@@ -1204,21 +1204,6 @@ export class EufyMega extends EventEmitter {
   }
 
   /**
-   * List + classify devices across all houses (mega API). Each device is tagged with its API backend
-   * + realtime transport. Camera/HomeBase records still appear here for inventory; driving them is
-   * P2P. Delegates to `DeviceRegistry` (the house-scoped merge/dedupe lives there).
-   *
-   * Side-effect: registers `eufy_home_tuya` devices with the Tuya command router so
-   * the command dispatcher can resolve a eufy SN → Tuya devId without a separate lookup.
-   * The Tuya id is the first non-empty `tuya_uuid`, `tuya_virtual_id`, `tuya_device_id` or
-   * `virtualId` on the raw cloud record, else the device's serial: the app keys its Tuya device by
-   * the eufy device id, and a record that carries none of those fields is read under its serial.
-   *
-   * A partial cloud outage still resolves, with the devices that answered plus the ones already known — but a
-   * session the cloud has rejected REJECTS, with {@link SessionExpiredError}. An empty list would be
-   * indistinguishable from an account with no devices.
-   */
-  /**
    * The app's read on a host device-list fetch, never the poll (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
    * params read over P2P of each root device — a station, or a device on no station — of the security, care and pet
    * categories that has P2P connection data.
@@ -1233,6 +1218,24 @@ export class EufyMega extends EventEmitter {
     }
   }
 
+  /**
+   * List + classify devices across all houses (mega API). Each device is tagged with its API backend
+   * + realtime transport. Camera/HomeBase records still appear here for inventory; driving them is
+   * P2P. Delegates to `DeviceRegistry` (the house-scoped merge/dedupe lives there).
+   *
+   * Side-effect: registers `eufy_home_tuya` devices with the Tuya command router so
+   * the command dispatcher can resolve a eufy SN → Tuya devId without a separate lookup.
+   * The Tuya id is the first non-empty `tuya_uuid`, `tuya_virtual_id`, `tuya_device_id` or
+   * `virtualId` on the raw cloud record, else the device's serial: the app keys its Tuya device by
+   * the eufy device id, and a record that carries none of those fields is read under its serial.
+   *
+   * A partial cloud outage still resolves, with the devices that answered plus the ones already known — but a
+   * session the cloud has rejected REJECTS, with {@link SessionExpiredError}. An empty list would be
+   * indistinguishable from an account with no devices.
+   *
+   * Each call also reads params over P2P from every root device (see `getParamsOnRefresh`), which wakes
+   * standalone battery cameras.
+   */
   async getDevices(): Promise<EufyDevice[]> {
     const devices = await this.registry.getDevices();
     for (const dev of devices) {
