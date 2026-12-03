@@ -148,11 +148,11 @@ export class Fmp4Muxer {
 
   /**
    * Add one station-declared AAC access unit to the audio track: an ADTS frame for AAC-LC, a raw access unit
-   * described by its frame's config for AAC-ELD. G.711 and Opus remain available via `live()`.
+   * described by its frame's config for AAC-ELD. G.711 remains available via `live()`.
    */
   pushAudio(frame: LiveAudioFrame, timestampMs = now()): MediaFragment | undefined {
     if (!this.audioRequested || this.audioDisabled) return undefined;
-    if (frame.codec === "g711a" || frame.codec === "opus") {
+    if (frame.codec === "g711a") {
       if (this.initSent) return undefined;
       this.audioDisabled = true;
       if (!this.params) return undefined;

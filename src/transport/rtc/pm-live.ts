@@ -1,6 +1,6 @@
 /**
  * Live view over the vendor app's PrivMedia (PM) call: the live commands as `ANKE` RTCP APP frames, the station's
- * RTP video turned into Annex-B access units, its Opus audio, and talkback Opus back.
+ * RTP video turned into Annex-B access units, its AAC audio, and talkback Opus back.
  *
  * `ANKE` frame, all fields little-endian: u32 magic 0x12345678, u32 seq, u8 type, 3 bytes 0xAA, u32 payload length,
  * u32 checksum (the byte sum of bytes 0..15 and the payload, wrapping), then the payload. Type 1 carries data, 2
@@ -9,13 +9,16 @@
  * station's frames arrive as RTCP whose bytes 8..11 read `AZWC`, the frame from byte 12. RTP and RTCP are plain both
  * ways: the app's SRTP session passes every packet through unchanged.
  *
- * Audio is the offer's `a=rtpmap:111 opus/48000/2`: each payload one Opus packet.
+ * Audio arrives under the offer's `a=rtpmap:111 opus/48000/2`, but each payload is one AAC frame: the app's NetEq
+ * builds every receive decoder as its AAC decoder (16 kHz mono), whatever the payload type names, and takes a frame
+ * opening with an ADTS sync (`FF Fx`) as AAC-LC, anything else as a raw AAC-ELD unit.
  */
 import { randomInt } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { LiveStreamHandle } from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { hasIdr } from "../p2p/annexb.js";
+import { AAC_ELD_AUDIO_SPECIFIC_CONFIG } from "../p2p/audio-frame.js";
 import { MAGIC_WORD } from "../p2p/codec.js";
 import { traceLiveStart } from "../p2p/live-trace.js";
 import type { RtcCallSdp } from "./call.js";
@@ -346,7 +349,9 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     const data = payload && this.untrail(payload);
     const plain = data && (this.opts.gcm ? mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0, true) : data);
     if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(payload, data, plain);
-    if (plain) this.emit("audio", { codec: "opus", data: plain });
+    if (!plain) return;
+    if (plain[0] === 0xff && plain[1]! >= 0xf0) this.emit("audio", { codec: "aac-lc", data: plain });
+    else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG });
   }
 
   /** The first audio payloads' shape at debug, to tell the codec the station sends: no key material, 4 bytes of it. */

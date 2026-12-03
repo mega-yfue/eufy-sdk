@@ -684,7 +684,8 @@ export interface ReceivedVideoFrame {
  * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame as a
  * byte in the `CMD_AUDIO_FRAME` header — unlike video, nothing is sniffed. These are the three values
  * the v6 app accepts (`AudioReader.setAudioSpecificConfig`: 0 → `mp4a.40.2`, 2 → G.711 A-law,
- * 7 → `mp4a.40.39`); it fails the stream on anything else. Over RTC it is the offer's only audio codec, `opus`.
+ * 7 → `mp4a.40.39`); it fails the stream on anything else. Over RTC the app's decoder reads the frame: an ADTS sync
+ * is `aac-lc`, anything else `aac-eld`. `opus` is talkback's only.
  */
 export type AudioCodec = "aac-lc" | "aac-eld" | "g711a" | "opus";
 
@@ -705,8 +706,8 @@ export type TalkbackCodec = Extract<AudioCodec, "aac-lc" | "aac-eld" | "opus">;
 export type LiveAudioFrame =
   | {
       /** Codec declared in the frame header. */
-      codec: "aac-lc" | "g711a" | "opus";
-      /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`, one Opus packet (48 kHz, RFC 7587) for `opus`. */
+      codec: "aac-lc" | "g711a";
+      /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`. */
       data: Buffer;
       config?: undefined;
     }

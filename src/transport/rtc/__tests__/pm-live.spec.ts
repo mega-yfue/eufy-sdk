@@ -118,7 +118,7 @@ describe("ANKE frame", () => {
 
 describe("media AES-GCM", () => {
   it("opens an audio payload whole, its tag the last 16 bytes", () => {
-    const audio = Buffer.from("opus frame bytes");
+    const audio = Buffer.from("aac frame bytes");
     const sealed = seal(audio, 0);
     expect(sealed.length).toBe(audio.length + 16);
     expect(mediaOpen(CALL.key, CALL.iv, sealed, 0)).toEqual(audio);
@@ -215,22 +215,25 @@ describe("RtcPmLiveStream", () => {
     ]);
   });
 
-  it("emits Opus audio (payload type 111) without its trailer, opened whole (inserted when its tag fails), dropping a mismatched channel", () => {
+  it("emits payload type 111 as the app decodes it: ADTS as aac-lc, else aac-eld; trailer off, opened whole (inserted when its tag fails), a mismatched channel dropped", () => {
     const { agent, s } = stream();
     const audio: unknown[] = [];
     s.on("audio", (f) => audio.push(f));
     s.start();
-    const opus = Buffer.from("an opus packet");
+    const adts = Buffer.concat([Buffer.from("fff16040", "hex"), Buffer.alloc(20, 0x21)]);
+    const eld = Buffer.from("a raw eld unit");
     const other = trailer();
     other[8] = CHANNEL + 1;
-    const badTag = seal(opus, 0);
+    const badTag = seal(adts, 0);
     badTag[badTag.length - 1]! ^= 1;
-    agent.emit("data", rtpPacket(1, Buffer.concat([seal(opus, 0), trailer()]), true, 111));
-    agent.emit("data", rtpPacket(2, Buffer.concat([seal(opus, 0), other]), true, 111));
+    agent.emit("data", rtpPacket(1, Buffer.concat([seal(adts, 0), trailer()]), true, 111));
+    agent.emit("data", rtpPacket(2, Buffer.concat([seal(adts, 0), other]), true, 111));
     agent.emit("data", rtpPacket(3, Buffer.concat([badTag, trailer()]), true, 111));
+    agent.emit("data", rtpPacket(4, Buffer.concat([seal(eld, 0), trailer()]), true, 111));
     expect(audio).toEqual([
-      { codec: "opus", data: opus },
-      { codec: "opus", data: opus },
+      { codec: "aac-lc", data: adts },
+      { codec: "aac-lc", data: adts },
+      { codec: "aac-eld", data: eld, config: Buffer.from("f8f03000", "hex") },
     ]);
   });
 

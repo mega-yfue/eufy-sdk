@@ -57,7 +57,7 @@ Worth knowing:
 ## Cameras behind a T8N00
 
 T8E00, T8P00, T8P10, T8162, T8410 and T8214 cameras attached to a T8N00 support `live()`,
-`openReadable()` and `snapshotLive()`. `live()` delivers H.265 video and Opus audio;
+`openReadable()` and `snapshotLive()`. `live()` delivers H.265 video and AAC audio;
 `openReadable()` provides video, and `snapshotLive()` captures a fresh still.
 Recording is not implemented for this route; talkback takes Opus.
 
@@ -80,9 +80,8 @@ stream.on("video", (frame) => {
   // frame.sourceTimestamp  optional source-reported u32 timestamp; unit/clock origin unspecified
 });
 stream.on("audio", (frame) => {
-  // frame.codec   "aac-lc" | "aac-eld" | "g711a" | "opus"
-  // frame.data    one ADTS frame (aac-lc), one raw access unit (aac-eld), raw A-law samples (g711a),
-  //               one Opus packet (opus, RTC routes: the offer's 48 kHz stereo payload type 111)
+  // frame.codec   "aac-lc" | "aac-eld" | "g711a"
+  // frame.data    one ADTS frame (aac-lc), one raw access unit (aac-eld), raw A-law samples (g711a)
   // frame.config  the AudioSpecificConfig that decodes frame.data — present for aac-eld only
   consumeAudio(frame.codec, frame.data);
 });
@@ -181,8 +180,9 @@ The two codecs reach you differently. **Video** `codec` is sniffed off the param
 and carried on the delta frames that follow, so every frame carries one even though only keyframes have
 config to sniff. **Audio** `codec` is declared by the station in each frame's header, so it is read
 rather than inferred — and read on every frame, because the device is free to change it mid-stream. A
-station on the app's RTC client sends `opus` only, the one audio codec of the app's offer; so does every camera of a
-HomeBase 3 or T8025 whose sub-device list names one of its cameras, which the app plays on that client too.
+station on the app's RTC client declares nothing: its payload type names Opus, but the app decodes every frame as AAC
+and reads the codec off the frame, `aac-lc` when it opens with an ADTS sync, `aac-eld` otherwise. So does every camera
+of a HomeBase 3 or T8025 whose sub-device list names one of its cameras, which the app plays on that client too.
 
 Audio carries **no sample rate and no channel count** of its own: neither is on the wire. The eufy app
 assumes 16 kHz mono for all three codecs, and a host that needs those numbers for `aac-lc` or `g711a` is
