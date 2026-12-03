@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import type { LiveVideoFrame } from "../../../core/contracts.js";
+import type { Logger } from "../../../core/logger.js";
 import type { RtcCallSdp } from "../call.js";
 import type { IceAgent } from "../ice.js";
 import { Anke, RtcPmLiveStream, ankeChecksum, ankeFrame } from "../pm-live.js";
@@ -149,9 +150,9 @@ describe("RtcPmLiveStream", () => {
     ];
   }
 
-  function stream(gcm = true, start = START) {
+  function stream(gcm = true, start = START, logger?: Logger) {
     const agent = fakeAgent();
-    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP });
+    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger });
     const errors: Error[] = [];
     const frames: LiveVideoFrame[] = [];
     s.on("error", (e) => errors.push(e)).on("video", (f) => frames.push(f));
@@ -194,8 +195,10 @@ describe("RtcPmLiveStream", () => {
     expect(frames[0]!.data).toEqual(Buffer.concat([sc, sps, sc, pps, sc, idr]));
   });
 
-  it("drops a unit whose trailer names another channel, then waits for a key frame", () => {
-    const { agent, s, frames } = stream(false);
+  it("drops a unit whose trailer names another channel, then waits for a key frame; tells why at debug on stop", () => {
+    const debug: string[] = [];
+    const logger = { debug: (m: string) => debug.push(m), info() {}, warn() {}, error() {} };
+    const { agent, s, frames } = stream(false, START, logger);
     s.start();
     const p = (seq: number, ch: number) => {
       const t = trailer();
@@ -204,7 +207,12 @@ describe("RtcPmLiveStream", () => {
     };
     agent.emit("data", p(1, CHANNEL + 1));
     agent.emit("data", p(2, CHANNEL));
+    agent.emit("data", p(4, CHANNEL));
     expect(frames).toHaveLength(0);
+    s.stop();
+    expect(debug.filter((m) => m.startsWith("[rtc-pm] video"))).toEqual([
+      "[rtc-pm] video: 0 units delivered; dropped 1 for an RTP gap, 1 for the channel trailer, 0 for the key frame tag, 1 waiting for a key frame",
+    ]);
   });
 
   it("emits Opus audio (payload type 111) without its trailer, opened whole (inserted when its tag fails), dropping a mismatched channel", () => {

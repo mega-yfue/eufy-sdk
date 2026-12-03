@@ -71,6 +71,8 @@ export class RtpDepacketizer {
   private fu: Buffer[] | undefined;
   private lastSeq = -1;
   private broken = false;
+  /** Units dropped for a sequence gap or an unterminated fragment. */
+  dropped = 0;
 
   /** `single`, when given, maps each single-NAL packet's payload before it joins the unit. */
   constructor(
@@ -115,7 +117,8 @@ export class RtpDepacketizer {
       }
     }
     if (marker) {
-      if (!this.broken && !this.fu && this.nals.length) {
+      if (this.broken || this.fu) this.dropped++;
+      else if (this.nals.length) {
         const parts: Buffer[] = [];
         for (const n of this.nals) parts.push(START_CODE, n);
         this.onUnit(Buffer.concat(parts), timestamp);

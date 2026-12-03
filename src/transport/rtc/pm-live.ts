@@ -199,6 +199,8 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private readonly anke: Anke;
   private readonly logger: Logger;
   private audioLogged = 0;
+  /** Video units delivered, and dropped after depacketising: channel trailer, key frame tag, waiting for a key frame. */
+  private readonly video = { units: 0, channel: 0, tag: 0, waitKey: 0, logged: false };
   private readonly seal?: { key: Buffer; counter: RtcCommandCounter };
   private readonly units = new Map<number, RtpDepacketizer>();
   private running = false;
@@ -216,6 +218,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   };
   private readonly onClose = () => {
     this.closed = true;
+    this.logVideo();
     this.anke.close();
     this.fail(new Error("rtc pm live: session closed"));
   };
@@ -250,6 +253,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (!this.running) return;
     this.running = false;
     this.agent.off("connected", this.onConnected);
+    this.logVideo();
     void this.command(this.opts.stop());
     this.emit("stop");
   }
@@ -356,17 +360,29 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     );
   }
 
+  /** Once per view, at debug: what became of its video, to tell loss on the path from a unit refused here. */
+  private logVideo(): void {
+    if (!this.startedAt || this.video.logged) return;
+    this.video.logged = true;
+    const rtpDropped = [...this.units.values()].reduce((n, u) => n + u.dropped, 0);
+    const { units, channel, tag, waitKey } = this.video;
+    this.logger.debug(
+      `[rtc-pm] video: ${units} units delivered; dropped ${rtpDropped} for an RTP gap, ${channel} for the channel trailer, ${tag} for the key frame tag, ${waitKey} waiting for a key frame`,
+    );
+  }
+
   private onUnit(codec: "h264" | "h265", unit: Buffer, timestamp: number): void {
     const keyframe = hasIdr(unit, codec);
-    if (!keyframe && this.waitKey) return;
+    if (!keyframe && this.waitKey) return void this.video.waitKey++;
     let data = this.untrail(unit);
-    if (!data) return void (this.waitKey = true);
+    if (!data) return void ((this.waitKey = true), this.video.channel++);
     const idr = keyframe && this.opts.gcm && data.length >= 17 ? idrAt(data, codec) : -1;
     if (idr >= 1) {
       const plain = mediaOpen(this.opts.call.key, this.opts.call.iv, data, idr + 2);
-      if (!plain) return void (this.waitKey = true);
+      if (!plain) return void ((this.waitKey = true), this.video.tag++);
       data = plain;
     }
+    this.video.units++;
     if (keyframe) this.waitKey = false;
     if (!this.firstUnit) traceLiveStart(this.logger, { phase: "first-video-unit", keyframe });
     if (keyframe && !this.firstKey) traceLiveStart(this.logger, { phase: "first-keyframe" });
