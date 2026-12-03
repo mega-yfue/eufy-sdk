@@ -300,6 +300,15 @@ export interface MqttRouterDeps {
   secureTransport?: (scope: MqttScope) => Promise<SecureMqtt>;
 }
 
+/**
+ * A settings field the lock's read leaves out, as the app's read parser yields it and its settings write then sends
+ * it: a time empty, `a2`/`aa` (u16) and any other byte zero. The C33 reports no `b4` door-state check, for one.
+ */
+const absentSettingsField = (tag: number): Buffer =>
+  Buffer.alloc(
+    [0xa4, 0xa5, 0xb0, 0xb1, 0xb6, 0xb7, 0xbe, 0xbf].includes(tag) ? 0 : tag === 0xa2 || tag === 0xaa ? 2 : 1,
+  );
+
 export class MqttCommandRouter {
   private readonly deps: MqttRouterDeps;
   private readonly logger: Logger;
@@ -801,8 +810,8 @@ export class MqttCommandRouter {
 
   /**
    * A settings write as the lock's own MQTT settings service sends it: where `preserve` asks, a settings read first
-   * (opcode 53 under apiCommand 6016) whose reply supplies those tags' bytes as the next fields, then the write under
-   * the command's `apiCommand`; each once, its answer awaited `timeoutS` ({@link lockServiceRequest}). Done on a
+   * (opcode 53 under apiCommand 6016) whose reply supplies those tags' bytes as the next fields (one it leaves out
+   * as {@link absentSettingsField}), then the write under the command's `apiCommand`; each once, its answer awaited `timeoutS` ({@link lockServiceRequest}). Done on a
    * result code 0, the first byte of the answer.
    */
   private async lockServiceWrite(dev: EufyDevice, cmd: Extract<Command, { kind: "mqtt-dp" }>): Promise<boolean> {
@@ -814,9 +823,7 @@ export class MqttCommandRouter {
       fields = [
         ...fields,
         ...cmd.preserve.map((t, i) => {
-          const value = typeof t === "number" ? reply.fields.get(t) : t;
-          if (!value)
-            throw new Error(`mqtt-dp for ${dev.sn}: the lock reports no settings field 0x${Number(t).toString(16)}`);
+          const value = typeof t === "number" ? (reply.fields.get(t) ?? absentSettingsField(t)) : t;
           return { tag: next + i, value };
         }),
       ];

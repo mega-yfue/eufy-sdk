@@ -80,8 +80,8 @@
  *
  *    | tag  | field                              | tag  | field                              |
  *    |------|-------------------------------------|------|-------------------------------------|
- *    | 0xa1 | `isAutoLock` **(current enable state — use THIS, not `A4`, to read it back)** | 0xb3 | *(read, unused in this build)* |
- *    | 0xa2 | `autoLockTime` (= our `A5`/delay readback) | 0xb4 | *(read, unused in this build)* |
+ *    | 0xa1 | `isAutoLock` **(current enable state — use THIS, not `A4`, to read it back)** | 0xb3 | `isCalibration`                    |
+ *    | 0xa2 | `autoLockTime` (= our `A5`/delay readback) | 0xb4 | `isDoorStateCheck` (auto-lock write's last field) |
  *    | 0xa3 | `isSchedule` (= our `A6`)           | 0xb5 | `isPowerSavingMode`                  |
  *    | 0xa4 | `scheduleStartTime` (= our `A7` readback) | 0xb6 | `powerSavingModeStartTime`     |
  *    | 0xa5 | `scheduleEndTime` (= our `A8` readback) | 0xb7 | `powerSavingModeEndTime`         |
