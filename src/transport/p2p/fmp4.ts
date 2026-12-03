@@ -48,7 +48,7 @@ interface Sample {
   keyframe: boolean;
 }
 
-type AacCodec = Exclude<AudioCodec, "g711a" | "opus">;
+type AacCodec = Exclude<AudioCodec, "g711a">;
 const AAC_ELD_SAMPLES_PER_FRAME = 480;
 const ADTS_FREQUENCY_INDEX_16K = 8;
 const ADTS_CHANNELS_MONO = 1;

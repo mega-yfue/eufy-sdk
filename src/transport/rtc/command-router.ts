@@ -35,7 +35,7 @@ import {
   type AbortableCall,
 } from "../../core/contracts.js";
 import type { Logger } from "../../core/logger.js";
-import type { SharedLiveOpts } from "../p2p/command-router.js";
+import { speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
 import { P2PDataType, parseDataFrameHeader } from "../p2p/codec.js";
 import { CommandType } from "../p2p/commands.js";
@@ -352,8 +352,8 @@ export class RtcCommandRouter {
 
   /**
    * Talk to a camera as the app's RTC player does, inside its live view: once the view shows video, `start_intercom`
-   * goes out, and once it succeeds (its `ANKE` answer, or its answer on the data channel) one 20 ms Opus packet per
-   * write follows on the view's PM call ({@link RtcPmLiveStream.sendAudio}), paced by {@link Talkback}; audio before
+   * goes out, and once it succeeds (its `ANKE` answer, or its answer on the data channel) one AAC unit per write
+   * follows on the view's PM call ({@link RtcPmLiveStream.sendAudio}), paced by {@link Talkback}; audio before
    * that is dropped, as the app's mic track stays off. A failed start is reported as `error` and leaves the talkback
    * open and silent, as the app's player sits in its Failed state: `stop_intercom` goes out only when it is stopped or
    * its view ends, as the app's `stopTalk` / `release` send it from any state but Idle. The view is held while talking
@@ -397,6 +397,8 @@ export class RtcCommandRouter {
     talk.on("stop", () => this.talking.delete(sn));
     try {
       consumer = await this.withLiveSource(route, opts, (source) => source.attach());
+      // The app's encoder follows the format its decoder last detected, AAC-LC until then; its ELD unit is 480 samples.
+      const codec = speakerCodec(consumer, talk, TALKBACK_CODEC_WAIT_MS);
       await new Promise<void>((resolve, reject) => {
         const settle = (e?: Error) => {
           consumer!.off("video", onVideo).off("error", settle).off("stop", onStop);
@@ -413,7 +415,9 @@ export class RtcCommandRouter {
         (e) => void (talk.listenerCount("error") ? talk.emit("error", e) : this.deps.logger?.warn(e.message)),
       );
       consumer.on("budget", (notice) => talk.emit("budget", notice));
-      return talk.start("opus");
+      const speaks = await codec;
+      if (!this.talking.has(sn)) throw new Error(`talkback: ${route.cameraSn}'s live view stopped`);
+      return talk.start(speaks, speaks === "aac-eld" ? 30 : undefined);
     } catch (e) {
       this.talking.delete(sn);
       consumer?.stop();

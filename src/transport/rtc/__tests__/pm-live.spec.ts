@@ -255,18 +255,24 @@ describe("RtcPmLiveStream", () => {
     expect(audio[1]).toBe("[rtc-pm] audio #2 seq=2 ts=9000 payload=30 trailer=9 gcm=failed head=fff15080");
   });
 
-  it("sends talkback Opus as plain RTP 111 under the call's audio SSRC, sealed whole, 960 ticks apart", () => {
+  it("sends talkback AAC as the app's encoder does: plain RTP 103, sealed whole, an ADTS frame 1024 ticks, an ELD unit 480", () => {
     const { agent, s } = stream();
-    const opus = Buffer.from("an opus packet");
-    s.sendAudio(opus);
-    s.sendAudio(opus);
-    const [a, b] = agent.write.mock.calls.map(([p]) => p);
-    expect([a![1], b![1], a!.readUInt32BE(8)]).toEqual([0x80 | 111, 111, CALL.audio]);
-    expect([
-      (b!.readUInt16BE(2) - a!.readUInt16BE(2)) & 0xffff,
-      (b!.readUInt32BE(4) - a!.readUInt32BE(4)) >>> 0,
-    ]).toEqual([1, 960]);
-    expect(mediaOpen(CALL.key, CALL.iv, a!.subarray(12), 0)).toEqual(opus);
+    const adts = Buffer.from("fff15080", "hex");
+    const eld = Buffer.from("an eld unit");
+    s.sendAudio(adts);
+    s.sendAudio(adts);
+    s.sendAudio(eld);
+    const [a, b, c] = agent.write.mock.calls.map(([p]) => p as Buffer);
+    expect([a![1], b![1], a!.readUInt32BE(8)]).toEqual([0x80 | 103, 103, CALL.audio]);
+    const step = (x: Buffer, y: Buffer) => [
+      (y.readUInt16BE(2) - x.readUInt16BE(2)) & 0xffff,
+      (y.readUInt32BE(4) - x.readUInt32BE(4)) >>> 0,
+    ];
+    expect([step(a!, b!), step(b!, c!)]).toEqual([
+      [1, 1024],
+      [1, 480],
+    ]);
+    expect(mediaOpen(CALL.key, CALL.iv, c!.subarray(12), 0)).toEqual(eld);
   });
 
   it("succeeds on the station's 1350 reply, and on a first video unit", async () => {

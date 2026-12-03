@@ -217,7 +217,7 @@ const NO_RECONNECT_PREFIXES = (
  * answers at once. A stream that delivers video and no audio opens as `aac-lc` once this elapses; one that delivers
  * nothing ends with its source's warm-up deadline.
  */
-const TALKBACK_CODEC_WAIT_MS = 3000;
+export const TALKBACK_CODEC_WAIT_MS = 3000;
 
 /** Models whose speaker plays `aac-eld` talkback; every other model talks `aac-lc`. */
 const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C"]);
@@ -227,7 +227,7 @@ const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C"]);
  * `aac-lc`. The `timeoutMs` wait starts at the consumer's first frame of either kind, so a cold source's warm-up is not
  * counted. Resolves `aac-lc` when that wait elapses with no audio, or when the consumer or `talk` stops first.
  */
-function speakerCodec(consumer: Consumer, talk: Talkback, timeoutMs: number): Promise<TalkbackCodec> {
+export function speakerCodec(consumer: Consumer, talk: Talkback, timeoutMs: number): Promise<TalkbackCodec> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = (codec: TalkbackCodec): void => {
