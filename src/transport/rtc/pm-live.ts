@@ -315,7 +315,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
       return;
     }
     if (!this.running) return;
-    if (pt === OPUS_PT) return this.onAudio(rtpPayload(p));
+    if (pt === OPUS_PT) return this.onAudio(p);
     const codec = VIDEO_PT[pt];
     if (!codec) return;
     let units = this.units.get(pt);
@@ -345,23 +345,27 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     return unit.subarray(0, unit.length - (unit.length >= 9 && unit.readBigUInt64LE(unit.length - 9) <= ahead ? 9 : 1));
   }
 
-  private onAudio(payload: Buffer | undefined): void {
+  private onAudio(packet: Buffer): void {
+    const payload = rtpPayload(packet);
     const data = payload && this.untrail(payload);
     const plain = data && (this.opts.gcm ? mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0, true) : data);
-    if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(payload, data, plain);
+    if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
     if (!plain) return;
     if (plain[0] === 0xff && plain[1]! >= 0xf0) this.emit("audio", { codec: "aac-lc", data: plain });
     else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG });
   }
 
-  /** The first audio payloads' shape at debug, to tell the codec the station sends: no key material, 4 bytes of it. */
-  private logAudio(payload: Buffer, data: Buffer | undefined, plain: Buffer | undefined): void {
+  /**
+   * The first audio payloads' shape at debug, no key material, 4 bytes of it; the RTP seq and timestamp tell a
+   * resent packet (same seq) from a frame sent again (same timestamp) and the station's rate (timestamp step).
+   */
+  private logAudio(packet: Buffer, payload: Buffer, data: Buffer | undefined, plain: Buffer | undefined): void {
     this.audioLogged++;
     const tag =
       !data || !this.opts.gcm ? "off" : mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0) ? "ok" : "failed";
     const trailer = data ? payload.length - data.length : "channel-mismatch";
     this.logger.debug(
-      `[rtc-pm] audio #${this.audioLogged} payload=${payload.length} trailer=${trailer} gcm=${tag} head=${plain?.subarray(0, 4).toString("hex") ?? "-"}`,
+      `[rtc-pm] audio #${this.audioLogged} seq=${packet.readUInt16BE(2)} ts=${packet.readUInt32BE(4)} payload=${payload.length} trailer=${trailer} gcm=${tag} head=${plain?.subarray(0, 4).toString("hex") ?? "-"}`,
     );
   }
 

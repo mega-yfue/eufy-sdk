@@ -237,7 +237,7 @@ describe("RtcPmLiveStream", () => {
     ]);
   });
 
-  it("describes the first audio payloads at debug: trailer, tag and the first plaintext bytes", () => {
+  it("describes the first audio payloads at debug: RTP seq and timestamp, trailer, tag and the first plaintext bytes", () => {
     const debug: string[] = [];
     const logger = { debug: (m: string) => debug.push(m), info() {}, warn() {}, error() {} };
     const agent = fakeAgent();
@@ -251,8 +251,8 @@ describe("RtcPmLiveStream", () => {
       agent.emit("data", rtpPacket(i, Buffer.concat([seal(Buffer.from([0x78, 1]), 0), trailer()]), true, 111));
     const audio = debug.filter((m) => m.startsWith("[rtc-pm] audio"));
     expect(audio).toHaveLength(20);
-    expect(audio[0]).toBe("[rtc-pm] audio #1 payload=30 trailer=9 gcm=ok head=78010203");
-    expect(audio[1]).toBe("[rtc-pm] audio #2 payload=30 trailer=9 gcm=failed head=fff15080");
+    expect(audio[0]).toBe("[rtc-pm] audio #1 seq=1 ts=9000 payload=30 trailer=9 gcm=ok head=78010203");
+    expect(audio[1]).toBe("[rtc-pm] audio #2 seq=2 ts=9000 payload=30 trailer=9 gcm=failed head=fff15080");
   });
 
   it("sends talkback Opus as plain RTP 111 under the call's audio SSRC, sealed whole, 960 ticks apart", () => {
