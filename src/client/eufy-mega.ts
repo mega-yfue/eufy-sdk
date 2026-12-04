@@ -49,6 +49,7 @@ import type { CommandContext } from "../model/capabilities/types.js";
 import { CapabilityNotSupportedError } from "../model/capabilities/types.js";
 import { type DpCatalog, EMPTY_DP_CATALOG, parseDpCatalog } from "../model/capabilities/dp-catalog.js";
 import { type CleanRecordPage, EMPTY_CLEAN_RECORD_PAGE, parseCleanRecords } from "../model/clean-records.js";
+import { parseStationStorage, type StationStorage } from "../model/station-storage.js";
 import {
   commandObservation,
   commandReflection,
@@ -269,6 +270,9 @@ export interface EufyMega {
   off<E extends EufyMegaEvent>(event: E, listener: (...args: EufyMegaEventMap[E]) => void): this;
   emit<E extends EufyMegaEvent>(event: E, ...args: EufyMegaEventMap[E]): boolean;
 }
+
+/** Station models whose storage report {@link EufyMega.readStationStorage} reads. */
+const STORAGE_REPORT_MODELS: ReadonlySet<string> = new Set(["T8030"]);
 
 /**
  * The package entry point — one client per Anker eufy account. Handles the {@link login} state machine
@@ -2263,6 +2267,23 @@ export class EufyMega extends EventEmitter {
   async getStationFaces(stationSn: string, opts: StationReadOptions = {}): Promise<StationFace[]> {
     const rows = await this.readStationTable(stationSn, "person_basic_info", opts);
     return rows.filter((row): row is StationFace => typeof row === "object" && row !== null);
+  }
+
+  /**
+   * A HomeBase 3's storage report, read over its P2P session.
+   *
+   * Rejects on a serial not in the device list, on a station other than a T8030, on a record stating no
+   * `admin_user_id`, on a station that cannot be reached, on a report the station refuses, and on the
+   * reply not arriving in time.
+   */
+  async readStationStorage(stationSn: string, opts: StationReadOptions = {}): Promise<StationStorage> {
+    const { station, accountId } = await this.stationReadTarget("readStationStorage", stationSn);
+    const model = this.registry.list().find((d) => d.sn === station)?.model;
+    if (!model || !STORAGE_REPORT_MODELS.has(model)) throw new Error(`readStationStorage: ${station} is not a T8030`);
+    await this.p2p.ensureStation(station, opts.signal);
+    const session = this.p2p.getSessions().get(station);
+    if (!session) throw new Error(`readStationStorage: no P2P session for ${station}`);
+    return parseStationStorage(await session.readStorageInfo({ accountId, ...opts }));
   }
 
   /**
