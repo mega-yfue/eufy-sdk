@@ -2474,6 +2474,7 @@ export class EufyMega extends EventEmitter {
         payload: ev.payload as Record<string, unknown>,
       };
       const caps = this.capsForEvent(ev.deviceSn);
+      if (caps) this.applyRealtimeReport(ev.deviceSn, decodeCapabilityState(signal, caps));
       const all = decodeCapabilityEvent(signal, caps);
       const repeat = all.some((out) => !STATE_EVENT_FIELDS[out.event]) && this.pushRepeats.repeat(ev);
       const decoded = repeat ? all.filter((out) => STATE_EVENT_FIELDS[out.event]) : all;
