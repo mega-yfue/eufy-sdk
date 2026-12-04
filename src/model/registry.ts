@@ -61,6 +61,11 @@ export const MODEL_REGISTRY: Readonly<Record<string, RegistryEntry>> = {
   // member on purpose — this model is wired, so the codec baseline plus inference is the whole
   // truth for power.
   T8200: { codec: "camera", name: "Wired Doorbell 2K" },
+  // Video Doorbell C30 (battery, BATTERY_DOORBELL_C30). The `doorbell` capability is DeviceType-driven,
+  // but a standalone C30 over Wi-Fi may report a generic/camera DeviceType the doorbell set doesn't
+  // recognise — so the ring arrives yet no doorbell event/entity is built. Curate the capability from
+  // the model, same remedy as the T8213/T8214 doorbell rows.
+  T8224: { codec: "camera", caps: ["doorbell", "battery"], name: "Video Doorbell C30" },
 
   // Cameras observed on real owned hardware (inspect-device sweep). Names from the app's own
   // model-family constants (scripts/data/app_model_registry.json); caps mirror what the device
@@ -91,6 +96,17 @@ export const MODEL_REGISTRY: Readonly<Record<string, RegistryEntry>> = {
   T8900: { codec: "sensor", caps: ["contact"], name: "Entry Sensor" },
   T8910: { codec: "sensor", caps: ["battery"], name: "Motion Sensor" },
   T90S0: { codec: "sensor", caps: ["smoke"], name: "Smoke Alarm E10" },
+  // Water/freeze sensor. `leak` detection keys on a reported water-state param, which a dry sensor
+  // does not emit until it is first wet — so without this row the moisture entity never appears.
+  // Curate `leak` from the model (leak.ts names T8920 a water/freeze sensor) so the binary_sensor
+  // exists at rest, mirroring the T8900 contact row.
+  T8920: { codec: "sensor", caps: ["leak"], name: "Water Leak Sensor" },
+
+  // Chime (T8026) — a sound-only doorbell chime/repeater with NO camera hardware. As reported by the
+  // cloud it lands in the camera residual, building a full ~44-entity camera set (and a /snapshot that
+  // tries a real P2P session that times out). The `sensor` codec carries an empty baseline, so this
+  // strips the bogus camera surface to the universal `info` plus anything the chime truly reports.
+  T8026: { codec: "sensor", name: "Chime" },
 
   // Keypad (DeviceType 11).
   T8960: { codec: "keypad", name: "Keypad" },
