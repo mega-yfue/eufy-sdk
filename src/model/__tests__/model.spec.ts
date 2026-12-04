@@ -77,6 +77,16 @@ describe("classify (device_type → codec)", () => {
     expect(resolveDevice({ model: "T8L77" }).capabilities).toContain("smart_light");
   });
 
+  it("maps the S1 (T8L6x) multi-lens CAMERA to camera, NOT the T8L smart-light line", () => {
+    // The S1 shares the T8L prefix but speaks the security stack. Without the pinned T8L6 exception it
+    // falls into the `/^T8L/` smart-light arm and is left with only light entities — no camera, stream
+    // or detection. It must win over the smart-light arm and over a colliding security device_type.
+    expect(classify({ model: "T8L60" })).toBe("camera");
+    expect(classify({ model: "T8L60P" })).toBe("camera"); // suffixed variant, no registry row
+    expect(resolveDevice({ model: "T8L60" }).capabilities).toContain("camera");
+    expect(resolveDevice({ model: "T8L60" }).capabilities).not.toContain("smart_light");
+  });
+
   it("maps the T87Ax Smart Display line to display — model wins over a colliding security device_type", () => {
     // device_type 1 (confirmed live on a T87A0) falls inside the security residual range — the model
     // code must be checked first, or this would silently resolve to "camera" and pick up capabilities
