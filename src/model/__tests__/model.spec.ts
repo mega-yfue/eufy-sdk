@@ -359,6 +359,33 @@ describe("doorbell — confirmed against real T8214", () => {
     expect(r.name).toBe("Video Doorbell Dual");
   });
 
+  it("types the T8224 Video Doorbell C30 as a doorbell even when the DeviceType is unrecognised", () => {
+    // A standalone C30 over Wi-Fi can report a generic DeviceType the doorbell set doesn't match, so
+    // the ring arrived but no doorbell event/entity was built. The model row curates it regardless.
+    const r = resolveDevice({ model: "T8224" });
+    expect(r.codec).toBe("camera");
+    expect(r.capabilities).toContain("doorbell");
+    expect(r.capabilities).toContain("battery");
+    expect(r.name).toBe("Video Doorbell C30");
+  });
+
+  it("types the T8920 water leak sensor with a moisture (leak) entity, not camera", () => {
+    const r = resolveDevice({ model: "T8920" });
+    expect(r.codec).toBe("sensor");
+    expect(r.capabilities).toContain("leak");
+    expect(r.capabilities).not.toContain("camera");
+    expect(r.capabilities).not.toContain("video");
+  });
+
+  it("types the T8026 Chime as a sensor accessory, never a camera", () => {
+    const r = resolveDevice({ model: "T8026", name: "Front Chime" });
+    expect(r.codec).toBe("sensor");
+    expect(r.name).toBe("Chime");
+    for (const bogus of ["camera", "video", "snapshot", "person_detection", "motion"]) {
+      expect(r.capabilities, `chime must not get ${bogus}`).not.toContain(bogus);
+    }
+  });
+
   it.each([
     ["T8224", 95],
     ["T8223", 96],
