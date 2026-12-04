@@ -220,6 +220,15 @@ export function codecFromModel(model: string | undefined): Codec | undefined {
   if (/^T8N0/.test(m)) return "station";
   if (/^T9000/.test(m)) return "station";
 
+  // eufy Security E10/E20 accessory band (T90xx): entry (T90E0), motion (T90M0), smoke (T90S0),
+  // water/freeze (T90F0), siren (T90R0), key fob (T90K0), … — battery accessories on the security
+  // wire, NOT cameras. Without this arm an un-rowed T90 code falls through to the generic T8 camera
+  // residual via the `undefined` default in `classify`, giving e.g. the key fob ~50 bogus camera
+  // entities. The `sensor` codec carries an empty baseline; the specific kind (contact/motion/smoke/
+  // siren) is attached by detection or a registry row, so this only strips the wrong camera surface.
+  // Guarded after the T9000 station rule so HomeBase-family hubs are not swallowed.
+  if (/^T90/.test(m)) return "sensor";
+
   // SmartSafe (T74xx) — lock-family actuation.
   if (/^T74/.test(m)) return "lock";
 

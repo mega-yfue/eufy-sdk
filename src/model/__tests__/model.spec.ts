@@ -360,6 +360,20 @@ describe("doorbell — confirmed against real T8214", () => {
     expect(r.capabilities).not.toContain("video");
   });
 
+  it("types the T90xx E10/E20 accessory band as sensor, never camera (key fob, motion, entry)", () => {
+    // Un-rowed T90 codes previously fell through codecFromModel to the camera default, so e.g. the
+    // Key Fob E10 (T90K0) was built with the whole camera baseline (~50 bogus entities).
+    for (const model of ["T90K0", "T90M0", "T90E0", "T90R0"]) {
+      const r = resolveDevice({ model });
+      expect(r.codec, model).toBe("sensor");
+      for (const bogus of ["camera", "video", "snapshot", "person_detection"]) {
+        expect(r.capabilities, `${model} must not get ${bogus}`).not.toContain(bogus);
+      }
+    }
+    // Regression guard: the T9000 HomeBase family still classifies as station, not sensor.
+    expect(classify({ model: "T9000" })).toBe("station");
+  });
+
   it("types the battery T8213 as a doorbell", () => {
     // Without its registry row the raw T-code missed the doorbell model hint, so a T8213's presses
     // arrived but the host built no doorbell event or ring trigger.
