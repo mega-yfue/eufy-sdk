@@ -237,6 +237,20 @@ describe("RtcPmLiveStream", () => {
     ]);
   });
 
+  it("emits a repeated audio packet once: a seq not past the last one emitted is dropped, across the 16-bit wrap", () => {
+    const { agent, s } = stream();
+    const seqs: number[] = [];
+    s.on("audio", (f: { data: Buffer }) => seqs.push(f.data[4]!));
+    s.start();
+    const send = (seq: number) =>
+      agent.emit(
+        "data",
+        rtpPacket(seq, Buffer.concat([seal(Buffer.from([0x78, 1, 2, 3, seq & 0xff]), 0), trailer()]), true, 111),
+      );
+    for (const seq of [0xfffe, 0xfffe, 0xffff, 0xfffe, 0, 0, 1, 0xffff, 1, 2]) send(seq);
+    expect(seqs).toEqual([0xfe, 0xff, 0, 1, 2]);
+  });
+
   it("describes the first audio payloads at debug: RTP seq and timestamp, trailer, tag and the first plaintext bytes", () => {
     const debug: string[] = [];
     const logger = { debug: (m: string) => debug.push(m), info() {}, warn() {}, error() {} };

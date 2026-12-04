@@ -201,12 +201,14 @@ export interface RtcPmLiveOptions {
  * bytes before it, a u64 LE ms timestamp no further than 100 years ahead of the clock, go with it. A key frame of 17
  * bytes or more with its IDR NAL header past offset 0 is then opened from that header + 2, and dropped when it does
  * not open. After a drop, units wait for the next key frame. Audio (payload type 111) carries the same trailer and,
- * with `gcm`, is opened whole; a payload whose tag fails goes on deciphered all the same, as the app inserts it.
+ * with `gcm`, is opened whole; a payload whose tag fails goes on deciphered all the same, as the app inserts it. An
+ * audio packet whose RTP seq is not past the last one emitted is a repeat, and dropped.
  */
 export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private readonly anke: Anke;
   private readonly logger: Logger;
   private audioLogged = 0;
+  private audioSeq?: number;
   /** Video units delivered, and dropped after depacketising: channel trailer, key frame tag, waiting for a key frame. */
   private readonly video = { units: 0, channel: 0, tag: 0, waitKey: 0, logged: false };
   private readonly seal?: { key: Buffer; counter: RtcCommandCounter };
@@ -355,7 +357,10 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     const data = payload && this.untrail(payload);
     const plain = data && (this.opts.gcm ? mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0, true) : data);
     if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
-    if (!plain) return;
+    const seq = packet.readUInt16BE(2);
+    const ahead = this.audioSeq === undefined ? 1 : (seq - this.audioSeq) & 0xffff;
+    if (!plain || !ahead || ahead >= 0x8000) return;
+    this.audioSeq = seq;
     if (isAdts(plain)) this.emit("audio", { codec: "aac-lc", data: plain });
     else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG });
   }
