@@ -238,7 +238,7 @@ describe("a station session that ends on its own", () => {
     const r = router();
     const manager = (r as unknown as { manager: { get(key: string): FakeSession | undefined } }).manager;
     for (const sn of [STATION_SN, SOLO]) {
-      await r.prewarm(sn, 0);
+      await r.prewarm(sn);
       manager.get(sn)!.emit("connect");
       manager.get(sn)!.emit("close");
     }

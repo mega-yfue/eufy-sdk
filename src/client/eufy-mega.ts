@@ -224,7 +224,7 @@ export interface EufyMega {
  * The package entry point — one client per Anker eufy account. Handles the {@link login} state machine
  * (captcha/2FA/persistence), resolves the account's devices ({@link getDevices}/{@link getDevice}
  * → capability-driven {@link Device}s), **auto-manages** the realtime channels (FCM push + secure MQTT
- * start on login; P2P opens on demand per station and idle-detaches battery cameras), and fans every
+ * start on login; P2P opens on demand per station), and fans every
  * transport's traffic into one typed semantic event stream (`eufy.on("motion", …)`). Construct it with
  * an {@link EufyMegaOptions} (email/password + optional session/push stores), then drive `login()` to
  * completion — no `connect*` call needed (set `autoRealtime:false` to opt out). Call {@link disconnect}
@@ -379,7 +379,6 @@ export class EufyMega extends EventEmitter {
       logger: opts.logger,
       ffmpegLogLevel: opts.ffmpegLogLevel,
       ffmpegPath: opts.ffmpegPath,
-      poweredFor: (parentSn) => this.stationPower(parentSn),
       liveFramesFor: (sn, parentSn) => {
         const record = (serial: string) => this.registry.list().find((x) => x.sn === serial);
         const device = record(sn);
@@ -396,7 +395,6 @@ export class EufyMega extends EventEmitter {
         );
       },
       thingDefault: (sn, identifier) => this.registry.thingDefault(sn, identifier),
-      sessionIdle: { batteryIdleMs: opts.p2pIdleMs },
       localAddresses: opts.localAddresses,
       noBroadcast: opts.noBroadcast,
       sessionPerCamera: opts.sessionPerCamera ?? true,
@@ -1384,7 +1382,7 @@ export class EufyMega extends EventEmitter {
    * channels — FCM push (account-wide events) + secure MQTT (iff appliances present) — and eagerly warms
    * P2P **only for wired stations** (HomeBases / mains cameras, which don't drain). Battery cameras are
    * left detached: their P2P opens on demand (command / stream, or an opted-in event pre-warm) and
-   * idle-detaches. All channels start concurrently; a single failure surfaces via `error` without
+   * the camera ends it. All channels start concurrently; a single failure surfaces via `error` without
    * aborting the rest.
    */
   private ensureRealtime(): Promise<RealtimeReadiness> {
@@ -1844,7 +1842,7 @@ export class EufyMega extends EventEmitter {
     if (!this.registry.list().some((device) => device.sn === station)) return;
     if (this.rtcRouteFor(station)) return;
     if (!this.prewarmTiers.has(this.stationPower(station))) return;
-    void this.p2p.prewarm(station, this.opts.prewarmMs);
+    void this.p2p.prewarm(station);
   }
 
   /**
@@ -2005,7 +2003,7 @@ export class EufyMega extends EventEmitter {
 
   /**
    * The open P2P sessions, by key. P2P is auto-managed: wired stations are warmed at login, battery
-   * stations open on demand (command / stream, or an opted-in event pre-warm) and idle-detach — so this
+   * stations open on demand (command / stream, or an opted-in event pre-warm) and the camera ends them — so this
    * map grows and shrinks over time.
    *
    * One session per station, keyed by its serial, as the app holds one connection per serial;

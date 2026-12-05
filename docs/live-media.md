@@ -558,8 +558,8 @@ await cam?.live?.({ batteryBudgetMs: 8000, budgetGraceMs: 5000 });
 A wired camera ignores all of this and streams until you `stop()`.
 
 See `examples/07-live-stream-battery-budget.ts` for the full detect → budget → extend → auto-stop
-cycle. The budget bounds an **active** stream; when it (or you) stops the stream, the camera's P2P
-session idle-detaches so a battery device sleeps — see [Connectivity & battery](/connectivity).
+cycle. The budget bounds an **active** stream; when it (or you) stops the stream, the pings stop after
+their window and a battery camera ends its session — see [Connectivity & battery](/connectivity).
 
 ## Reliability
 

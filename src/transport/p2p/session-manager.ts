@@ -1,28 +1,15 @@
 /**
- * P2P session lifecycle manager — owns the {@link P2PSession} registry and decides WHEN a session is
- * open. It exists to stop battery-powered cameras draining: a persistent P2P session runs a
- * 5 s PING heartbeat forever (keeping the device awake), so instead of opening every station eagerly
- * and holding it open, this opens a station's session **on demand** (first command / stream / pre-warm)
- * and **auto-closes** it after an idle window whose length depends on the station's power tier.
+ * P2P session registry: one {@link P2PSession} per key, opened on demand and coalesced while connecting.
  *
- * Pure transport: it knows nothing about capabilities or events. The power tier per station
- * (`wired` = mains HomeBase / plugged camera → persistent; `battery` = standalone battery cam → short
- * idle-detach) is injected as plain data via {@link SessionManagerOpts.poweredFor} by the facade, so
- * `model/` is never imported here (the decorrelation invariant).
- *
- * Refcount model — ONE counter per station, shared by every "reason to stay connected": a live stream
- * retains it while any viewer is attached; a control command and a speculative pre-warm (e.g. a doorbell
- * ring) each take a **hold**, which retains it and then releases itself when its timer expires. When the
- * counter hits zero the idle timer arms; a new retain cancels it. `wired` stations use an infinite
- * window (never auto-close); `battery` stations a short one.
+ * It never closes an idle session, as the app never does: the app's only close is app-wide, two minutes after it
+ * goes to the background. When the router's ping window ends the pings stop and the device ends the session itself.
  *
  * @module transport/p2p/session-manager
  */
-import { Timer } from "../../core/util.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import type { P2PSession } from "./p2p-session.js";
 
-/** A station's power tier — governs its idle window. */
+/** A station's power tier: whether it runs on mains (`wired`) or on its own battery. */
 export type PowerTier = "wired" | "battery";
 
 /**
@@ -34,63 +21,19 @@ export type PowerTier = "wired" | "battery";
  */
 export class SessionSupersededError extends Error {}
 
-/** Default idle window for a battery station before its session is closed to let the device sleep. */
-export const BATTERY_IDLE_MS = 300_000;
-/** How long a single control command holds a session warm after dispatch (a burst keeps re-holding). */
-export const COMMAND_KEEPALIVE_MS = 15_000;
-/**
- * Default window a speculative pre-warm (e.g. after a doorbell ring) holds its user for. Expiring
- * releases that user; it does not close the session — the station's own idle window then runs, so an
- * unattended pre-warm on a battery station costs this plus {@link BATTERY_IDLE_MS}.
- */
-export const PREWARM_MS = 28_000;
-
-/**
- * Per-station lifecycle state. `session` is the live connection (absent while cold); `retained` counts
- * the active reasons to stay connected; `holdTimers` is the subset of those that expire on their own, so
- * its size IS the hold count and a discarded entry cannot leave one running; `idle` is armed only when
- * `retained` is zero; `connecting` coalesces concurrent cold opens.
- *
- * The power tier is deliberately NOT stored: it is resolved per idle-arm, so a station whose battery
- * evidence arrives after its first session still gets the right window. `station` is the serial the key connects to:
- * the key itself, or the station of a camera's own media session (`sessionPerCamera`).
- */
 interface SessionEntry {
-  station: string;
   session?: P2PSession;
-  retained: number;
-  holdTimers: Set<ReturnType<typeof setTimeout>>;
-  idle: Timer;
   connecting?: Promise<P2PSession>;
 }
 
 export interface SessionManagerOpts {
-  /** Idle window for battery stations (ms). Default {@link BATTERY_IDLE_MS}. */
-  batteryIdleMs?: number;
-  /** Keepalive a single command holds after dispatch (ms). Default {@link COMMAND_KEEPALIVE_MS}. */
-  commandKeepAliveMs?: number;
-  /**
-   * Power tier per station serial — injected by the facade (no model import). Default: everything
-   * `wired`.
-   */
-  poweredFor?: (parentSn: string) => PowerTier;
-  /**
-   * Called with the station of a session the manager closed on its OWN initiative — an elapsed idle window.
-   *
-   * That is the only close with no caller to follow up: everything riding the session is stale the
-   * moment it goes, and only the owner knows what that is. A close a caller asked for is that caller's to
-   * clean up after, which is why this does not fire for {@link SessionManager.close},
-   * {@link SessionManager.closeAll}, or a superseded open.
-   */
-  onAutoClose?: (key: string) => void;
-  /** Diagnostics sink for the lifecycle transitions (open / idle-arm / detach). Omit for silence. */
+  /** Diagnostics sink for the open transitions. Omit for silence. */
   logger?: Logger;
 }
 
 /**
  * Manages one P2P session per station serial, as the app's native slot table holds one connection per serial.
- * The router builds and wires the actual `P2PSession` (it owns the socket and event fan-out); this decides
- * open/close timing.
+ * The router builds and wires the actual `P2PSession` (it owns the socket and event fan-out).
  */
 export class SessionManager {
   private readonly entries = new Map<string, SessionEntry>();
@@ -98,7 +41,7 @@ export class SessionManager {
   private generation = 0;
   private readonly logger: Logger;
 
-  constructor(private readonly opts: SessionManagerOpts = {}) {
+  constructor(opts: SessionManagerOpts = {}) {
     this.logger = opts.logger ?? noopLogger;
   }
 
@@ -119,11 +62,11 @@ export class SessionManager {
     return m;
   }
 
-  /** Get or create the lifecycle entry under `key`, recording the station it connects to. */
-  private entry(key: string, station = key): SessionEntry {
+  /** Get or create the lifecycle entry under `key`. */
+  private entry(key: string): SessionEntry {
     let e = this.entries.get(key);
     if (!e) {
-      e = { station, retained: 0, holdTimers: new Set(), idle: new Timer() };
+      e = {};
       this.entries.set(key, e);
     }
     return e;
@@ -142,9 +85,8 @@ export class SessionManager {
   async acquire(
     key: string,
     factory: (register: (session: P2PSession) => void) => Promise<P2PSession>,
-    station = key,
   ): Promise<P2PSession> {
-    const e = this.entry(key, station);
+    const e = this.entry(key);
     if (e.connecting) {
       this.logger.debug(`[session ${key}] connecting — joining in-flight open`);
       return e.connecting;
@@ -168,121 +110,7 @@ export class SessionManager {
     }
   }
 
-  /**
-   * Add a reason to stay connected; cancels a pending idle-close.
-   *
-   * Refused when nothing is open under `key`, for the reason {@link release} gives in the other direction: a
-   * retain names a session that was acquired, and one that names nothing would file an entry with no
-   * connection behind it. {@link hold} is the path that legitimately creates one, and it opens the entry
-   * itself before retaining it.
-   */
-  retain(key: string): void {
-    const e = this.entries.get(key);
-    if (!e) {
-      this.logger.warn(`[session ${key}] retain on a session that is not open — ignored`);
-      return;
-    }
-    e.retained++;
-    if (e.idle.pending) this.logger.debug(`[session ${key}] in use again — idle-detach cancelled`);
-    e.idle.cancel();
-  }
-
-  /**
-   * Release a reason; arm the idle-close when the last one goes.
-   *
-   * A release with nothing retained is REFUSED rather than clamped to zero. Such a release was never
-   * earned on this entry, and letting it proceed would restart a battery station's idle window from
-   * scratch. Clamping to zero did that silently.
-   */
-  release(key: string): void {
-    const e = this.entries.get(key);
-    if (!e) return;
-    if (e.retained === 0) {
-      this.logger.warn(`[session ${key}] release with nothing retained — ignored`);
-      return;
-    }
-    e.retained -= 1;
-    if (e.retained === 0) this.armIdle(key, e);
-  }
-
-  /**
-   * Hold a session warm for `commandKeepAliveMs` after a control command, then release. A burst of
-   * commands each re-holds before the previous release fires, so the session never idles mid-burst.
-   */
-  bumpCommand(key: string): void {
-    this.hold(key, this.opts.commandKeepAliveMs ?? COMMAND_KEEPALIVE_MS);
-  }
-
-  /**
-   * Retain a session and release it again after `ms` — the primitive behind command-keepalive and event
-   * pre-warm, and the only way to hold one open without an attachment to release it.
-   *
-   * The timer is owned by the entry, so {@link discard} cancels it. That ownership is the point: keyed
-   * only by serial, an expiring hold would otherwise outlive the entry it was taken on and release a
-   * retain counted by the SUCCESSOR entry — dropping a live viewer's count and arming an idle-detach
-   * underneath it.
-   */
-  hold(key: string, ms: number): void {
-    const entry = this.entry(key);
-    this.retain(key);
-    const timer = setTimeout(() => {
-      entry.holdTimers.delete(timer);
-      this.release(key);
-    }, ms);
-    timer.unref?.();
-    entry.holdTimers.add(timer);
-  }
-
-  /**
-   * Arm the idle-close timer for a station whose retain count just reached zero. A wired station with
-   * an infinite window is left persistent (no timer). Any subsequent {@link retain} cancels it.
-   */
-  private armIdle(key: string, e: SessionEntry): void {
-    e.idle.cancel();
-    if ((this.opts.poweredFor?.(e.station) ?? "wired") !== "battery") {
-      this.logger.debug(`[session ${key}] idle (nothing retained) — staying persistent (wired)`);
-      return;
-    }
-    const idleMs = this.opts.batteryIdleMs ?? BATTERY_IDLE_MS;
-    this.logger.debug(`[session ${key}] idle (nothing retained) — detaching in ${idleMs}ms unless reused`);
-    e.idle.arm(idleMs, () => this.onIdle(key));
-  }
-
-  /**
-   * Close a station's session once its idle window elapses with nothing retained, letting the device sleep.
-   * Re-checks the count first (activity between the timer firing and now re-arms instead). Dropping the
-   * entry here and the session's own `close` → {@link remove} are both idempotent.
-   */
-  private onIdle(key: string): void {
-    const e = this.entries.get(key);
-    if (!e) return;
-    if (e.retained > 0) return;
-    this.logger.debug(`[session ${key}] idle window elapsed — disconnecting now (device can sleep)`);
-    void this.autoClose(key).catch((error) => this.logger.error(`[session ${key}] idle detach failed`, error));
-  }
-
-  /**
-   * Close a station the manager itself decided to close, and announce it.
-   *
-   * The announcement is the whole point: {@link SessionManagerOpts.onAutoClose} is how the owner learns
-   * about a teardown it did not request, and so the only way anything riding the session — a lingering
-   * live source, a talkback — gets dropped rather than handed out again over a dead connection.
-   *
-   * It fires the moment the entry is discarded, BEFORE the socket teardown: from the instant the entry is
-   * gone a fresh acquisition resolves a new session while a cached source still points at the old one, so
-   * announcing later leaves a window in which a viewer can attach to a stale source.
-   *
-   * An entry that never carried a session is still torn down, but silently: a pre-warm whose open failed
-   * leaves one behind, and announcing it would report a station closed that was never reported open.
-   */
-  private async autoClose(key: string): Promise<void> {
-    const entry = this.discard(key);
-    if (!entry) return;
-    if (entry.session) this.opts.onAutoClose?.(key);
-    await entry.session?.close();
-  }
-
-  /** Drop a station's entry + timer (called from the session's `close` handler). Idempotent. */
+  /** Drop a station's entry (called from the session's `close` handler). Idempotent. */
   remove(key: string): void {
     this.discard(key);
   }
@@ -293,24 +121,15 @@ export class SessionManager {
     if (entry) await entry.session?.close();
   }
 
-  /**
-   * Discard one lifecycle entry and return it for its close.
-   *
-   * Every timer the entry owns dies with it — the idle window and any hold still counting down. A
-   * discarded entry owns no live timer, which is what stops a deferred release from landing on whatever
-   * entry next occupies this serial.
-   */
+  /** Discard one lifecycle entry and return it for its close. */
   private discard(key: string): SessionEntry | undefined {
     const entry = this.entries.get(key);
     if (!entry) return undefined;
-    entry.idle.cancel();
-    for (const timer of entry.holdTimers) clearTimeout(timer);
-    entry.holdTimers.clear();
     this.entries.delete(key);
     return entry;
   }
 
-  /** Close every session and clear all timers. */
+  /** Close every session. */
   async closeAll(): Promise<void> {
     this.generation++;
     const entries = [...this.entries.keys()].flatMap((key) => {

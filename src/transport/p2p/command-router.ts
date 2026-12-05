@@ -68,13 +68,7 @@ import {
 import type { FfmpegLevel } from "../ffmpeg.js";
 import { LiveStream } from "./live-stream.js";
 import { SharedLiveSource, attachUnlessAborted, type Consumer } from "./shared-live-source.js";
-import {
-  SessionManager,
-  SessionSupersededError,
-  PREWARM_MS,
-  type PowerTier,
-  type SessionManagerOpts,
-} from "./session-manager.js";
+import { SessionManager, SessionSupersededError } from "./session-manager.js";
 import { openReadableFromConsumer } from "./readable-egress.js";
 import { Talkback, type TalkbackSink } from "./talkback.js";
 import { FragmentRecording } from "./fragment-recording.js";
@@ -338,18 +332,10 @@ export interface P2PRouterDeps {
   onPeerAnswer?: (stationSn: string, atMs: number) => void;
   /** A raw decoded frame — the client emits the low-level `p2p` event + runs the semantic decode. */
   onFrame: (stationSn: string, frame: P2PFrame) => void;
-  /**
-   * Power tier per parent-station serial (`"wired"` = persistent session, `"battery"` = on-demand +
-   * idle-detach). Injected by the facade from resolved capabilities — plain data, so transport never
-   * imports model. Default (absent): every station treated as `"wired"` (today's persistent behaviour).
-   */
-  poweredFor?: (parentSn: string) => PowerTier;
   /** The frames the app starts and stops `sn`'s live view and talkback with under `parentSn`, injected by the facade. */
   liveFramesFor?: (sn: string, parentSn: string) => LiveFrames | undefined;
   /** The default value of a thing property of `sn`'s product, as its description states it. */
   thingDefault?: (sn: string, identifier: string) => string | undefined;
-  /** Idle/keepalive window overrides for the session lifecycle (see {@link SessionManagerOpts}). */
-  sessionIdle?: Pick<SessionManagerOpts, "batteryIdleMs">;
   /** LAN address overrides for direct P2P, keyed by parent-station serial (host or host:port). */
   localAddresses?: Record<string, string>;
   /** Suppress the `255.255.255.255` local-lookup broadcast; cloud lookup and a known LAN address still run. */
@@ -367,7 +353,7 @@ const mediaKeyOf = (parentSn: string, channel: number) => `${parentSn}#live:${ch
 const isMediaKey = (key: string) => key.includes("#live:");
 
 export class P2PCommandRouter {
-  /** P2P session lifecycle: on-demand open + battery-aware idle-detach + refcount, per session key. */
+  /** P2P sessions per key, opened on demand. */
   private readonly manager: SessionManager;
   /** Error objects already forwarded while a station startup awaits the same session signal. */
   private readonly reportedErrors = new WeakSet<Error>();
@@ -408,12 +394,7 @@ export class P2PCommandRouter {
   >();
 
   constructor(private readonly deps: P2PRouterDeps) {
-    this.manager = new SessionManager({
-      poweredFor: deps.poweredFor,
-      logger: deps.logger,
-      onAutoClose: (key) => (isMediaKey(key) ? this.tearDownMedia(key) : this.tearDownStation(key)),
-      ...deps.sessionIdle,
-    });
+    this.manager = new SessionManager({ logger: deps.logger });
   }
 
   /** Forward one P2P failure once even when both the session listener and startup waiter observe it. */
@@ -455,21 +436,14 @@ export class P2PCommandRouter {
   }
 
   /**
-   * Speculatively open + briefly hold a station's session (e.g. after a doorbell ring) so a
-   * tap-to-view / talkback attaches to a warm session. Transport-neutral: the facade maps the semantic
-   * event → station and decides whether this station may be pre-warmed at all; the router never learns
-   * event semantics.
-   *
-   * One hold, taken before the open so a slow connect can't idle-close mid-flight. It expires on its
-   * own, which arms the station's idle window rather than closing the session, per {@link PREWARM_MS}.
-   * A second hold after the open would buy nothing: {@link openSession} returns once the socket is bound
-   * and the lookups are away, not once the peer has answered, so both would expire together.
+   * Speculatively open a station's session (e.g. after a doorbell ring) so a tap-to-view / talkback
+   * attaches to a warm session. Transport-neutral: the facade maps the semantic event → station and
+   * decides whether this station may be pre-warmed at all; the router never learns event semantics.
    *
    * Best-effort — a failed open surfaces via `onError`. A {@link SessionSupersededError} does not: the
    * session was deliberately closed underneath a speculative open, which is not a fault to report.
    */
-  async prewarm(parentSn: string, ms: number = PREWARM_MS): Promise<void> {
-    this.manager.hold(parentSn, ms);
+  async prewarm(parentSn: string): Promise<void> {
     try {
       await this.openSession(parentSn);
     } catch (e) {
@@ -551,28 +525,24 @@ export class P2PCommandRouter {
    * camera's own media connection to it instead ({@link P2PRouterDeps.sessionPerCamera}).
    */
   private async openSession(parentSn: string, key = parentSn): Promise<P2PSession> {
-    return this.manager.acquire(
-      key,
-      async (register) => {
-        const stationDev = this.recordFor(parentSn);
-        if (!stationDev) throw new Error(`station ${parentSn} is not in the device list`);
-        const raw = (stationDev.raw ?? {}) as Record<string, any>;
-        const did = (stationDev.p2pDid ?? raw.p2p_did) as string | undefined;
-        if (!did) throw new Error(`no P2P endpoint (p2p_did) for station ${parentSn}`);
-        let dskKey: string | undefined;
-        try {
-          dskKey = (await this.deps.mega.getDskKeys([stationDev]))[parentSn]?.dskKey;
-        } catch (e) {
-          this.deps.onError(e instanceof Error ? e : new Error(String(e)));
-        }
-        const localAddress = this.deps.localAddresses?.[parentSn] ?? freshestLanIp(raw);
-        const session = this.makeSession(parentSn, did, raw, dskKey, localAddress, key);
-        register(session);
-        await session.connect();
-        return session;
-      },
-      parentSn,
-    );
+    return this.manager.acquire(key, async (register) => {
+      const stationDev = this.recordFor(parentSn);
+      if (!stationDev) throw new Error(`station ${parentSn} is not in the device list`);
+      const raw = (stationDev.raw ?? {}) as Record<string, any>;
+      const did = (stationDev.p2pDid ?? raw.p2p_did) as string | undefined;
+      if (!did) throw new Error(`no P2P endpoint (p2p_did) for station ${parentSn}`);
+      let dskKey: string | undefined;
+      try {
+        dskKey = (await this.deps.mega.getDskKeys([stationDev]))[parentSn]?.dskKey;
+      } catch (e) {
+        this.deps.onError(e instanceof Error ? e : new Error(String(e)));
+      }
+      const localAddress = this.deps.localAddresses?.[parentSn] ?? freshestLanIp(raw);
+      const session = this.makeSession(parentSn, did, raw, dskKey, localAddress, key);
+      register(session);
+      await session.connect();
+      return session;
+    });
   }
 
   /** A camera's own media connection to `parentSn`, connected, or the reason it is not. */
@@ -593,7 +563,7 @@ export class P2PCommandRouter {
    *
    * `resolveCipherKey` auto-negotiates the level-2 session key from `CMD_GATEWAYINFO` by resolving the
    * cipher's private keys via cloud `get_ciphers`, so signCode 2/8 frames decrypt live; results are
-   * cached on the router instance so a lazy re-open (after idle-detach) reuses the lookup. Only a
+   * cached on the router instance so a re-open reuses the lookup. Only a
    * SUCCESSFUL lookup is cached — caching `undefined` after a transient failure would permanently
    * disable level-2 for the session's life.
    *
@@ -649,7 +619,7 @@ export class P2PCommandRouter {
       if (this.manager.get(stationSn) !== session) return;
       this.tearDownStation(stationSn);
       if (connected && !NO_RECONNECT_PREFIXES.some((prefix) => stationSn.startsWith(prefix)))
-        void this.prewarm(stationSn, 0);
+        void this.prewarm(stationSn);
     });
     session.on("level2Ready", ({ cipherId }: { cipherId: number }) => this.deps.onLevel2Ready(stationSn, cipherId));
     session.on("peerAnswer", (atMs: number) => {
@@ -1215,8 +1185,7 @@ export class P2PCommandRouter {
    * fanned out to every consumer (see {@link SharedLiveSource}). Lazily warmed on the first consumer;
    * the `makeStream` factory rebuilds a fresh {@link LiveStream} on each (re)warm so a reconnect can
    * recover. Waits for no key: the start goes sealed by whatever the session holds, as the app's does. Wires
-   * `onActive`/`onIdle` so an attached stream counts as a user of the station's P2P session (cancels
-   * the session idle-detach while streaming; its longer idle timer arms when the last consumer leaves).
+   * `onActive`/`onIdle` to the ping window: unbounded while a consumer is attached, the window from the last one leaving.
    *
    * A source that has **stopped** (linger teardown, failed start, budget auto-stop, upstream error) is
    * dropped here rather than re-used, whatever is still attached to it. Its pull is dead, so nothing is
@@ -1311,11 +1280,9 @@ export class P2PCommandRouter {
       label: key,
       onActive: () => {
         this.pingFor(sn, "live");
-        this.manager.retain(sessionKey);
       },
       onIdle: () => {
         this.pingFor(sn, "stop");
-        this.manager.release(sessionKey);
       },
       onStartFailed: () => this.dropLiveSource(key),
     });
@@ -1414,9 +1381,8 @@ export class P2PCommandRouter {
    * keyframe, then fails on the warm-up deadline. Talkbacks are the same shape. Both are therefore
    * dropped whenever the session under them goes.
    *
-   * Reached two ways, both idempotent: the session's own `close` event, when it died while still the
-   * station's registered session, and {@link SessionManagerOpts.onAutoClose}, when the manager closed it
-   * unasked. A close a CALLER made is deliberately not routed here — {@link closeAll} and
+   * Reached from the session's own `close` event, when it died while still the station's registered
+   * session. A close a CALLER made is deliberately not routed here — {@link closeAll} and
    * {@link resolveSession} dispose their own sources first.
    */
   private tearDownStation(stationSn: string): void {
@@ -1649,9 +1615,7 @@ export class P2PCommandRouter {
    * attached camera or the device's own, its `device_channel`, and the account id each of the app's two senders
    * puts on the envelope (bundle frames, live view and talkback ride esiotkit's; the ESL lock, recording download,
    * station restart and quick-response/lock-status queries the legacy `ZmediaUtil` one). Opens the
-   * station's P2P session on demand if needed and waits for it to connect, then holds it warm briefly
-   * (a command keepalive, so a burst of commands / a follow-up read reuses it instead of paying a fresh
-   * handshake — a no-op for a wired/persistent station).
+   * station's P2P session on demand if needed and waits for it to connect; it stays open until the device ends it.
    *
    * Nothing waits for a key: a send seals with what the session holds once connected ({@link P2PSession}).
    *
@@ -1690,7 +1654,6 @@ export class P2PCommandRouter {
       this.traceOnStation(session, { phase: "station-channel-unresolved", issue: address.issue });
       throw new DeviceChannelUnresolvedError(sn, parentSn);
     }
-    this.manager.bumpCommand(parentSn);
     // The request channel `P2PRequestCreatorKt.p2pRequest` gives: 255 for a station serial.
     const channel = isStationSerial(sn) ? STATION_CHANNEL : address.channel;
     const station = parentSn === sn ? dev : this.recordFor(parentSn);

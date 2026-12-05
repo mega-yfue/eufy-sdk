@@ -8,7 +8,7 @@ import { DeviceType } from "../../model/device-types.js";
  * Speculative pre-warm is **opt-in**, and these specs pin why.
  *
  * Pre-warm opens a station's P2P session on an event nobody asked for, and a session heartbeats the
- * device it is open to. Wired stations are warmed at login and never idle-detach, and an attached
+ * device it is open to. Wired stations are warmed at login and stay open, and an attached
  * camera's session lives on its wired base — so the only station a pre-warm can actually open is a
  * standalone battery camera, the one device class the on-demand session lifecycle exists to let sleep.
  * A default that pre-warms therefore spends battery on every host that never asked for the feature,
@@ -104,7 +104,7 @@ describe("event pre-warm policy", () => {
 
     c.fire("personDetected", SOLO_BATTERY_SN);
 
-    expect(c.prewarm).toHaveBeenCalledWith(SOLO_BATTERY_SN, undefined);
+    expect(c.prewarm).toHaveBeenCalledWith(SOLO_BATTERY_SN);
   });
 
   it("declines a battery station when only wired tiers are allowed", () => {
@@ -120,7 +120,7 @@ describe("event pre-warm policy", () => {
 
     c.fire("personDetected", SOLO_WIRED_SN);
 
-    expect(c.prewarm).toHaveBeenCalledWith(SOLO_WIRED_SN, undefined);
+    expect(c.prewarm).toHaveBeenCalledWith(SOLO_WIRED_SN);
   });
 
   /** An empty tier list is an off switch of its own, so a caller can disable without losing their list. */
@@ -142,7 +142,7 @@ describe("event pre-warm policy", () => {
 
     c.fire("personDetected", CHILD_SN);
 
-    expect(c.prewarm).toHaveBeenCalledWith(BASE_SN, undefined);
+    expect(c.prewarm).toHaveBeenCalledWith(BASE_SN);
   });
 
   /** The tier gate is only as good as the record behind it, so an unknown station is not assumed wired. */
@@ -192,14 +192,6 @@ describe("event pre-warm policy", () => {
     c.fire("personDetected", s1Pro);
 
     expect(c.prewarm).not.toHaveBeenCalled();
-  });
-
-  it("passes the configured hold window through", () => {
-    const c = makeClient({ prewarmEvents: ["doorbellPress"], prewarmMs: 5_000 });
-
-    c.fire("doorbellPress", SOLO_WIRED_SN);
-
-    expect(c.prewarm).toHaveBeenCalledWith(SOLO_WIRED_SN, 5_000);
   });
 
   /** `autoRealtime: false` means the SDK manages no connectivity, so it may not open a session either. */

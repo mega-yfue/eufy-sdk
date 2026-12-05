@@ -96,12 +96,11 @@ export interface SharedLiveSourceOptions {
   /** Prefix label for log lines (e.g. the `parentSn:channel` key), for multi-source disambiguation. */
   label?: string;
   /**
-   * Called when the FIRST consumer attaches (0→1). The router uses this to register the source as a
-   * "user" of the station's P2P session (so an active stream cancels the session's idle-detach). Paired
-   * with {@link onIdle}. Optional — omit if the caller doesn't manage session lifecycle.
+   * Called when the FIRST consumer attaches (0→1). The router pings the station without end from here
+   * until {@link onIdle}. Optional — omit if the caller doesn't manage session lifecycle.
    */
   onActive?: () => void;
-  /** Called when the LAST consumer detaches (1→0) — the router releases its session user. See {@link onActive}. */
+  /** Called when the LAST consumer detaches (1→0) — the router's ping window starts. See {@link onActive}. */
   onIdle?: () => void;
   /**
    * Called when a stream is torn down having **never delivered a keyframe**, AFTER consumers have been told.

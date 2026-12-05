@@ -741,7 +741,7 @@ describe("deviceClass — derived from the codec", () => {
   /**
    * CAMERA2 (9) is a battery eufyCam, not a station. Getting this wrong misreports `deviceClass` to a
    * host, and the power tier keys off it — a standalone one would be treated as mains-powered and
-   * never idle-detach.
+   * connected at login.
    */
   it("classifies a battery eufyCam as a camera, not a station", async () => {
     expect(await classOf(9, "T8114")).toBe("camera");

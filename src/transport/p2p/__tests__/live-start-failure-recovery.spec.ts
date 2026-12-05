@@ -47,8 +47,6 @@ function routerFor(sn: string) {
   };
   const manager = (router as unknown as { manager: Record<string, unknown> }).manager;
   manager.close = async (station: string) => void closed.push(station);
-  manager.retain = () => {};
-  manager.release = () => {};
 
   return { router, closed, opened };
 }
