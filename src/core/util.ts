@@ -4,7 +4,7 @@
 
 /**
  * A restartable single-shot timer — the arm / cancel / re-arm pattern the P2P lifecycle repeats in
- * several places (session idle-detach, stream linger, battery budget + its grace, the warm-up
+ * several places (stream linger, battery budget + its grace, the warm-up
  * deadline). {@link arm} (re)schedules, replacing any pending fire; {@link cancel} clears it; the
  * handle clears itself right before firing so {@link pending} reads `false` inside the callback. The
  * timer is `unref`'d so a pending fire never keeps the process alive.
@@ -174,4 +174,25 @@ export function u32be(n: number): Buffer {
   const b = Buffer.alloc(4);
   b.writeUInt32BE(n >>> 0);
   return b;
+}
+
+/** The serial prefixes the app's request builder counts as a station (`SnKtx.isStation`). */
+const STATION_SERIAL_PREFIXES = [
+  "T8001",
+  "T8002",
+  "T8020",
+  "T8010",
+  "T8030",
+  "T8040",
+  "T8023",
+  "T8021",
+  "T9000",
+  "T8N00",
+  "T7000",
+  "T8025",
+];
+
+/** Whether the app counts `sn` as a station, whose requests go on channel 255. @internal */
+export function isStationSerial(sn: string): boolean {
+  return STATION_SERIAL_PREFIXES.some((prefix) => sn.startsWith(prefix));
 }

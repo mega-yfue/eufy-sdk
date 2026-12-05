@@ -26,13 +26,13 @@ await eufy.login(); // push + MQTT (if needed) + wired-P2P warm-up, automaticall
 
 To manage nothing automatically (advanced / tests), construct with `{ autoRealtime: false }`.
 
-## Battery cameras: open on demand, detach when idle
+## Battery cameras: open on demand, the camera ends it
 
 A standalone **battery** camera is only reached over P2P when something actually needs it — a control
-command, a live stream or fresh `snapshotLive()`, or a pre-warm you opted into. After the last of those
-finishes, the session lingers for the idle window and then closes, so the camera can return to sleep. A
-persistent P2P session would keep it awake with a heartbeat every few seconds; opening on demand avoids
-that.
+command, a live stream or fresh `snapshotLive()`, or a pre-warm you opted into. As in the eufy app, the SDK
+pings the camera for a window after each of those (5 min by default, or the product's `p2p_ping_timeout`),
+then stops pinging and leaves the session open: the camera ends it itself and goes back to sleep. A
+battery camera's session that ends is not reopened until something needs it again.
 
 - **Reads don't wake the camera.** `dev.getProperty(...)` is served from cache / the cloud, never a
   P2P pull — so a host polling a device every ~15 s does not drain the battery.
@@ -42,25 +42,15 @@ that.
   live.
 
 The tier is decided per **station** (`parentSn`), and there is **one P2P session per station**, not per
-device — only a genuinely standalone battery device idle-detaches.
+device.
 
-```ts
-new EufyMega({
-  email,
-  password,
-  countryCode,
-  p2pIdleMs: 5 * 60_000, // idle window before a battery station detaches (default 5 min)
-});
-```
+Battery drain has two windows, one per state:
 
-Battery drain has two windows, one per state — the same power model, enforced at two layers:
-
-- **Idle** (nobody using it) → the session idle-detach above closes the P2P session so the camera sleeps.
-- **Actively streaming** (you're watching) → the stream can't idle-detach because a viewer is attached,
-  so a separate **power budget** bounds a long continuous stream: after the budget it asks you to keep
-  watching (`extend()`), else it auto-stops the stream — which then releases the session and lets the
-  idle-detach take over. Configure/consume it on the stream itself — see
-  [Live media → Power budget](/live-media).
+- **Idle** (nobody using it) → the ping window above runs out and the camera ends the session.
+- **Actively streaming** (you're watching) → pings run while a viewer is attached, so a separate
+  **power budget** bounds a long continuous stream: after the budget it asks you to keep watching
+  (`extend()`), else it auto-stops the stream and the ping window starts. Configure/consume it on the
+  stream itself — see [Live media → Power budget](/live-media).
 
 ### Battery cameras behind a wired HomeBase
 
@@ -84,7 +74,7 @@ open.
 ## Event pre-warm → instant live view (opt-in)
 
 When an event arrives, a user often taps to watch a few seconds later. The SDK can **speculatively open**
-that camera's P2P session the moment the event lands and hold it for a short window, so the tap attaches
+that camera's P2P session the moment the event lands, so the tap attaches
 to a warm session instead of paying a cold open — a key lookup plus the P2P connect handshake before the
 first frame.
 
@@ -97,7 +87,6 @@ new EufyMega({
   countryCode,
   prewarmEvents: ["doorbellPress"], // default: [] — nothing pre-warms
   prewarmTiers: ["wired", "battery"], // default: both; ["wired"] keeps batteries asleep
-  prewarmMs: 28_000, // default: how long the pre-warm holds the session it opened
 });
 ```
 
@@ -112,47 +101,29 @@ emits.
 **One camera pays for it, and it is the one you least want to.** A pre-warm opens a session nobody asked
 for, and an open session heartbeats the device it is open to — but which device is that?
 
-| what fired the event          | station whose session opens | effect of a pre-warm                        |
-| ----------------------------- | --------------------------- | ------------------------------------------- |
-| camera attached to a HomeBase | the **base**                | none — already open, wired, drains nothing  |
-| standalone **wired** camera   | itself                      | none — warmed at login, never idle-detaches |
-| standalone **battery** camera | itself                      | **opens it and heartbeats it**              |
+| what fired the event          | station whose session opens | effect of a pre-warm                       |
+| ----------------------------- | --------------------------- | ------------------------------------------ |
+| camera attached to a HomeBase | the **base**                | none — already open, wired, drains nothing |
+| standalone **wired** camera   | itself                      | none — warmed at login, stays open         |
+| standalone **battery** camera | itself                      | **opens it and heartbeats it**             |
 
 So the only station a pre-warm genuinely opens is a standalone battery camera — the device class the
 on-demand lifecycle above exists to let sleep. `prewarmTiers: ["wired"]` keeps the opt-in and spares
 them, at the price of being close to a no-op: wired stations are warm already, so it only bites after a
 session drops.
 
-**One unwatched pre-warm costs `prewarmMs` _plus_ the station's idle window.** When the window expires the
-hold is released, which arms the idle-detach rather than closing the session — with the defaults that is
-28 s then 5 min, ≈ 5.5 min of heartbeat for an event nobody watched. A second qualifying event inside that
-tail cancels the timer and starts again, so a camera detecting more often than that never sleeps.
+**One unwatched pre-warm keeps the camera up until it ends the session itself.** A camera detecting more
+often than it takes to do that never sleeps.
 
 **Frequency is a property of your installation, not of the event name.** A camera configured to report
 human detection only fires `personDetected` as often as a busier one fires raw `motion`. Pick the events
 a user actually looks at within the window, and read the rate off your own fleet.
 
-## Read-through cache
+## Cached reads
 
-Reads are served from an in-memory cache and only re-fetched when stale. A `getProperty` /
-`getProperties` on a value older than the freshness window schedules **one** coalesced background
-refresh (via the cheapest available path) and returns the last-known value immediately — reads never
-block, and a burst of reads collapses to a single refresh.
-
-- **Realtime keeps values fresh.** Push and P2P updates land in the same cache, so a device kept fresh
-  by realtime is never considered stale and never triggers a fetch — a wired camera with a live P2P
-  session serves reads with zero cloud calls.
-- **Reuse the `Device`.** The cache lives on the `Device` object, so hold onto the one from
-  `getDevice(sn)` and read from it repeatedly; calling `getDevice(sn)` afresh each time re-fetches.
-
-```ts
-new EufyMega({
-  email,
-  password,
-  countryCode,
-  cacheTtlMs: 15_000, // freshness window for cached reads (default 15 s)
-});
-```
+Reads are served from memory and never fetch, as in the app. The device list is fetched on first use and on
+your own `getDevices()`; after that, realtime reports and the poll (`pollMs`) keep values current. Hold onto
+the `Device` from `getDevice(sn)`: it is the one those updates are announced against.
 
 ## Is a device reachable?
 
@@ -232,7 +203,7 @@ vacuum report silence is not an availability observation.
 ### Don't use the P2P session as a reachability check
 
 It looks like one and isn't. Sessions are opened only when something needs one and
-[closed when idle](#battery-cameras-open-on-demand-detach-when-idle), so a healthy device has **no
+[ended by the camera when idle](#battery-cameras-open-on-demand-the-camera-ends-it), so a healthy device has **no
 session open** most of the time — keying "offline" off that would mark most of an account unreachable.
 That's why `deviceState` carries no session flag.
 
@@ -242,8 +213,12 @@ actually lives:
 ```ts
 eufy.getP2pSessions(); // Map<stationSn, session> — currently open
 eufy.on("p2pConnect", (stationSn) => …);
-eufy.on("p2pClose", (stationSn) => …);
+eufy.on("p2pClose", (stationSn, reason) => …);
 ```
+
+`reason` is `"peer-closed"` when the device sent END, `"timed-out"` when it stopped answering six ALIVEs in
+a row, and `"local"` when the SDK closed it. A battery camera that ends an idle session to save power
+shows up as one of the first two.
 
 ## Cloud-param polling
 
@@ -280,11 +255,8 @@ re-authenticating.
 | Option                | Default               | Effect                                                                                                        |
 | --------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `autoRealtime`        | `true`                | Auto-start push/MQTT on login + on-demand P2P. `false` opts out.                                              |
-| `p2pIdleMs`           | `300000` (5 min)      | Idle window before a **battery** station detaches.                                                            |
-| `cacheTtlMs`          | `15000` (15 s)        | Freshness window for cached reads.                                                                            |
 | `prewarmEvents`       | `[]` (off)            | Which semantic events speculatively open P2P. Empty disables pre-warm.                                        |
 | `prewarmTiers`        | `["wired","battery"]` | Which station power tiers `prewarmEvents` may open. `["wired"]` spares batteries.                             |
-| `prewarmMs`           | `28000` (28 s)        | How long a pre-warm holds the session it opened; the tier's idle window follows.                              |
 | `pollMs`              | `600000` (10 min)     | How often cloud params are re-read for changes. `0` disables. Paced to the cloud's own refresh rate.          |
 | `storedSnapshotCache` | `true`                | Eagerly retain qualifying push JPEGs for passive `snapshotStored()`. `false` omits that method.               |
 | `localAddresses`      | —                     | LAN address override per station (`sn` → `host[:port]`) for direct P2P when the record's IP is wrong/blocked. |
