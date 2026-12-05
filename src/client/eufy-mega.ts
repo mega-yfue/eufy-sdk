@@ -407,8 +407,8 @@ export class EufyMega extends EventEmitter {
         this.stationReopens.delete(sn);
         this.emit("p2pConnect", sn);
       },
-      onClose: (sn) => {
-        this.emit("p2pClose", sn);
+      onClose: (sn, reason) => {
+        this.emit("p2pClose", sn, reason);
         this.reopenWiredStation(sn);
       },
       onError: (e) => this.reportError(e),

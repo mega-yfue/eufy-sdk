@@ -26,6 +26,7 @@ import type {
   SessionFrame,
   TalkbackCodec,
   TalkbackHandle,
+  P2PCloseReason,
 } from "../../core/contracts.js";
 import {
   DeviceChannelUnresolvedError,
@@ -325,7 +326,7 @@ export interface P2PRouterDeps {
   /** Load the device list if it isn't loaded yet (delegates to the client's getDevices). */
   ensureDevices: () => Promise<void>;
   onConnect: (stationSn: string) => void;
-  onClose: (stationSn: string) => void;
+  onClose: (stationSn: string, reason: P2PCloseReason) => void;
   onError: (err: Error) => void;
   onLevel2Ready: (stationSn: string, cipherId: number) => void;
   /** The station answered on its own session at `atMs` — a PONG or an ACK from the connected peer. */
@@ -605,8 +606,8 @@ export class P2PCommandRouter {
       if (key === stationSn) this.onStationFrame(stationSn, frame);
     });
     if (key !== stationSn) {
-      session.on("close", () => {
-        if (this.manager.get(key) === session) this.tearDownMedia(key);
+      session.on("close", (reason: P2PCloseReason) => {
+        if (this.manager.get(key) === session) this.tearDownMedia(key, reason);
       });
       return session;
     }
@@ -615,9 +616,9 @@ export class P2PCommandRouter {
       connected = true;
       if (this.manager.get(stationSn) === session) this.deps.onConnect(stationSn);
     });
-    session.on("close", () => {
+    session.on("close", (reason: P2PCloseReason) => {
       if (this.manager.get(stationSn) !== session) return;
-      this.tearDownStation(stationSn);
+      this.tearDownStation(stationSn, reason);
       if (connected && !NO_RECONNECT_PREFIXES.some((prefix) => stationSn.startsWith(prefix)))
         void this.prewarm(stationSn);
     });
@@ -1349,12 +1350,13 @@ export class P2PCommandRouter {
 
   /**
    * Dispose one cached live source and forget it, so the next acquisition builds a fresh one. The station's
-   * session stays: it carries the station's control traffic and outlives any one camera.
+   * session stays: it carries the station's control traffic and outlives any one camera. `reason` is the
+   * session's, when its close is what drops the source.
    */
-  private dropLiveSource(key: string): void {
+  private dropLiveSource(key: string, reason?: P2PCloseReason): void {
     const source = this.liveSources.get(key);
     if (!source) return;
-    source.dispose();
+    source.dispose(reason);
     this.liveSources.delete(key);
     this.liveSourceOpts.delete(key);
     const media = this.liveMedia.get(key);
@@ -1364,12 +1366,12 @@ export class P2PCommandRouter {
   }
 
   /** A camera's own media connection closed: drop the source it carried (the next pull opens a new one). */
-  private tearDownMedia(mediaKey: string): void {
+  private tearDownMedia(mediaKey: string, reason: P2PCloseReason): void {
     this.manager.remove(mediaKey);
     for (const [key, media] of this.liveMedia)
       if (media === mediaKey) {
         this.liveMedia.delete(key);
-        this.dropLiveSource(key);
+        this.dropLiveSource(key, reason);
       }
   }
 
@@ -1385,10 +1387,10 @@ export class P2PCommandRouter {
    * session. A close a CALLER made is deliberately not routed here — {@link closeAll} and
    * {@link resolveSession} dispose their own sources first.
    */
-  private tearDownStation(stationSn: string): void {
+  private tearDownStation(stationSn: string, reason: P2PCloseReason): void {
     this.manager.remove(stationSn);
     for (const key of [...this.liveSources.keys()]) {
-      if (key.startsWith(`${stationSn}:`) && !this.liveMedia.has(key)) this.dropLiveSource(key);
+      if (key.startsWith(`${stationSn}:`) && !this.liveMedia.has(key)) this.dropLiveSource(key, reason);
     }
     for (const [key, talk] of this.talkbacks) {
       if (key.startsWith(`${stationSn}:`)) {
@@ -1396,7 +1398,7 @@ export class P2PCommandRouter {
         void talk.stop().catch(() => {});
       }
     }
-    this.deps.onClose(stationSn);
+    this.deps.onClose(stationSn, reason);
   }
 
   /**

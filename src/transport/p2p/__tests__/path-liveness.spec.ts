@@ -41,7 +41,7 @@ function receive(built: P2PSession, type: Buffer, address: string, port = 32100,
 }
 
 describe("a session's liveness, as the app's CS2 alive", () => {
-  it("sends an ALIVE after a second of silence and closes after more than six go unanswered", async () => {
+  it("sends an ALIVE after a second of silence and closes as timed-out after more than six go unanswered", async () => {
     vi.useFakeTimers();
     try {
       const { built, internals } = session();
@@ -64,7 +64,7 @@ describe("a session's liveness, as the app's CS2 alive", () => {
       expect(close).not.toHaveBeenCalled();
       expect(alives() - before).toBe(9);
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(close).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledExactlyOnceWith("timed-out");
     } finally {
       vi.useRealTimers();
     }

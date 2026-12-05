@@ -238,6 +238,13 @@ export interface RecordingDownload {
 export type LiveStreamStartFailureReason = "warm-timeout" | "source-error" | "source-ended";
 
 /**
+ * Why a P2P session closed, as the app's CS2 layer tells them apart: `peer-closed` when the device sent END
+ * (PPCS `-12`), `timed-out` when six ALIVEs in a row went unanswered (PPCS `-13`), `local` for a close this
+ * side made.
+ */
+export type P2PCloseReason = "peer-closed" | "timed-out" | "local";
+
+/**
  * How far the media source got before it failed.
  *
  * `awaiting-first-frame` means the source delivered nothing at all; `audio-only` means it delivered audio
@@ -849,7 +856,9 @@ export interface LiveStreamConsumer extends LiveStreamHandle {
   on(event: "video", listener: (frame: LiveVideoFrame) => void): this;
   /** One audio access unit, in the codec the station declared for it. */
   on(event: "audio", listener: (frame: LiveAudioFrame) => void): this;
-  on(event: "start" | "stop", listener: () => void): this;
+  on(event: "start", listener: () => void): this;
+  /** The stream is over. Carries the session's {@link P2PCloseReason} when the P2P session closing ended it. */
+  on(event: "stop", listener: (reason?: P2PCloseReason) => void): this;
   /** Why this consumer's stream is over, including a warm-up that never produced a keyframe. */
   on(event: "error", listener: (err: Error) => void): this;
   /** Battery-budget elapsed — extend to keep streaming or let it auto-stop (battery cameras only). */

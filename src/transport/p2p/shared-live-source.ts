@@ -35,6 +35,7 @@ import type {
   LiveStreamHandle,
   LiveVideoConfig,
   LiveVideoFrame,
+  P2PCloseReason,
   StreamBudgetNotice,
 } from "../../core/contracts.js";
 
@@ -308,8 +309,8 @@ class ConsumerImpl extends EventEmitter implements Consumer {
     if (!this.detached && this.listenerCount("error") > 0) this.emit("error", err);
   }
 
-  end(): void {
-    if (!this.detached) this.emit("stop");
+  end(reason?: P2PCloseReason): void {
+    if (!this.detached) this.emit("stop", reason);
   }
 
   budget(notice: StreamBudgetNotice): void {
@@ -813,17 +814,18 @@ export class SharedLiveSource {
   }
 
   /**
-   * Permanent shutdown (session close / router closeAll). Consumers get `stop`; no rebuild.
+   * Permanent shutdown (session close / router closeAll). Consumers get `stop`, with `reason` when the
+   * session's close caused it; no rebuild.
    *
    * Releases the session user when consumers were still attached: {@link SharedLiveSourceOptions.onActive}
    * fired on the 0→1 transition, and this is the 1→0 one, so skipping it would leave the station pinned
    * open for a source that can never serve anyone again.
    */
-  dispose(): void {
+  dispose(reason?: P2PCloseReason): void {
     if (this.disposed) return;
     this.disposed = true;
     const held = this.consumers.size > 0;
-    for (const c of [...this.consumers]) c.end();
+    for (const c of [...this.consumers]) c.end(reason);
     this.consumers.clear();
     this.teardown("stopped", false);
     if (held) this.opts.onIdle?.();

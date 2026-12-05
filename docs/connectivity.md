@@ -213,8 +213,12 @@ actually lives:
 ```ts
 eufy.getP2pSessions(); // Map<stationSn, session> — currently open
 eufy.on("p2pConnect", (stationSn) => …);
-eufy.on("p2pClose", (stationSn) => …);
+eufy.on("p2pClose", (stationSn, reason) => …);
 ```
+
+`reason` is `"peer-closed"` when the device sent END, `"timed-out"` when it stopped answering six ALIVEs in
+a row, and `"local"` when the SDK closed it. A battery camera that ends an idle session to save power
+shows up as one of the first two.
 
 ## Cloud-param polling
 
