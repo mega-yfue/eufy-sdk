@@ -686,6 +686,7 @@ describe("Talkback wiring installed by the router", () => {
       model?: string | null;
       parentSn?: string;
       startCode?: number;
+      media?: ReturnType<typeof fakeSink>;
     } = {},
   ) {
     const sink = fakeSink({ startCode: opts.startCode });
@@ -694,7 +695,7 @@ describe("Talkback wiring installed by the router", () => {
     const records = opts.model === null ? [] : [{ sn: "T8000P0000000000", model: opts.model ?? "T8410C" } as never];
     const router = new P2PCommandRouter({
       mega: {} as never,
-      logger: { warn: vi.fn() } as never,
+      logger: { warn: vi.fn(), debug: vi.fn() } as never,
       liveFramesFor: () => ({
         start: TALK.start,
         stop: TALK.stop,
@@ -709,17 +710,28 @@ describe("Talkback wiring installed by the router", () => {
       onError: () => {},
       onLevel2Ready: () => {},
       onFrame: () => {},
+      sessionPerCamera: opts.media !== undefined,
     });
-    const stub = router as unknown as { resolveSession: unknown; sharedLiveSourceFor: unknown };
+    const parentSn = opts.parentSn ?? "T8000P0000000000";
+    const stub = router as unknown as {
+      resolveSession: unknown;
+      sharedLiveSourceFor: unknown;
+      liveMedia: Map<string, string>;
+      manager: { register(key: string, session: unknown): void };
+    };
     stub.resolveSession = async () => ({
       session: sink,
-      parentSn: opts.parentSn ?? "T8000P0000000000",
+      parentSn,
       channel: 0,
       accountId: "",
-      homeBaseAttached: false,
+      homeBaseAttached: opts.media !== undefined,
     });
     stub.sharedLiveSourceFor = async () => {
       await opts.warm;
+      if (opts.media) {
+        stub.manager.register(`${parentSn}#live:0`, opts.media);
+        stub.liveMedia.set(`${parentSn}:0`, `${parentSn}#live:0`);
+      }
       return {
         attach: () => {
           const frame = opts.audio === undefined ? LC_AUDIO : opts.audio;
@@ -739,6 +751,39 @@ describe("Talkback wiring installed by the router", () => {
     });
     return { warm, warmed };
   }
+
+  /**
+   * An attached camera with a media connection of its own plays talkback only on that connection: on the
+   * station's session every frame is acknowledged and none is heard.
+   */
+  it("sends an attached camera's talkback down its live source's own connection", async () => {
+    const media = fakeSink();
+    const { router, sink } = routerWithFakeSource({ media });
+    const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
+    await settle();
+    talk.write(adtsFrame(64));
+    vi.advanceTimersByTime(AAC_FRAME_MS);
+    await talk.stop();
+
+    expect(media.started).toEqual([0]);
+    expect(media.frames).toHaveLength(1);
+    expect(media.stopped).toEqual([0]);
+    expect(sink.started).toEqual([]);
+    expect(sink.frames).toEqual([]);
+    expect(sink.stopped).toEqual([]);
+  });
+
+  it("does not send an attached camera's stop down the station's session once its own connection closed", async () => {
+    const media = fakeSink();
+    const { router, sink } = routerWithFakeSource({ media });
+    const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
+    media.isClosed = true;
+    media.isConnected = false;
+    await talk.stop();
+    await settle();
+
+    expect(sink.stopped).toEqual([]);
+  });
 
   it("ends the talkback when the media session it rides inside ends", async () => {
     const { router, sink, consumer } = routerWithFakeSource();

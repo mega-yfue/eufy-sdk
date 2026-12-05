@@ -1064,7 +1064,8 @@ export class P2PCommandRouter {
    * frames produce silence with no media session and audible playback with one. So this attaches a consumer to the shared live source and holds it for the
    * talkback's lifetime, releasing it on stop. The source is shared and refcounted, so an already-open
    * stream costs nothing extra and a talkback on an otherwise idle camera opens the session it needs
-   * instead of playing into silence.
+   * instead of playing into silence. With {@link P2PRouterDeps.sessionPerCamera} on a station-attached camera, its
+   * START, audio and STOP go down the connection that source was built on, bound once before START.
    *
    * **On a model in {@link ELD_TALKBACK_MODELS}, the speaker plays the codec the camera sends.** So the first
    * audio frame of the media session this talkback holds decides its codec ({@link speakerCodec}), within
@@ -1123,10 +1124,11 @@ export class P2PCommandRouter {
     let consumer: Consumer | undefined;
     // The app opens the mic once `start_intercom` succeeds (`LiveMediaSpeaker.startSpeak`): audio before it is dropped.
     let speaking = false;
-    const request = this.liveRequest(sn, resolved);
+    let pull: P2PSession = session;
+    let request = this.liveRequest(sn, resolved);
     const sink: TalkbackSink = {
       sendFrame: (frame, ch) => {
-        const sent = request(frame, () => session.sendFrame(frame, ch), frame !== talkStart);
+        const sent = request(frame, () => pull.sendFrame(frame, ch), frame !== talkStart);
         if (frame !== talkStart) return void sent.catch(() => undefined);
         sent.then(
           () => (speaking = true),
@@ -1137,9 +1139,9 @@ export class P2PCommandRouter {
           },
         );
       },
-      sendAudioFrame: (ch, frame) => speaking && session.sendAudioFrame(ch, frame),
-      on: (event, listener) => session.on(event, listener),
-      off: (event, listener) => session.off(event, listener),
+      sendAudioFrame: (ch, frame) => speaking && pull.sendAudioFrame(ch, frame),
+      on: (event, listener) => pull.on(event, listener),
+      off: (event, listener) => pull.off(event, listener),
     };
     const talk: Talkback = new Talkback(sink, {
       channel,
@@ -1157,6 +1159,11 @@ export class P2PCommandRouter {
       const source = await this.sharedLiveSourceFor(sn, opts);
       if (this.talkbacks.get(key) !== talk) {
         throw new Error(`talkback: ${sn} was closed while its media session was warming`);
+      }
+      const media = this.liveMedia.get(key);
+      if (this.deps.sessionPerCamera && resolved.homeBaseAttached && media) {
+        pull = this.manager.get(media) ?? session;
+        request = this.liveRequest(sn, { ...resolved, session: pull });
       }
       consumer = source.attach();
       consumer.on("error", (e: Error) => {
