@@ -268,8 +268,9 @@ describe("a standalone camera", () => {
 describe("an attached camera on a HomeBase 3", () => {
   const HB3 = "T8030P0000000000";
 
-  function hb3Router() {
-    const session = connectedSession(true) as FakeP2PSession;
+  function hb3Router(sessions: { station?: FakeP2PSession; media?: FakeP2PSession } = {}) {
+    const session = sessions.station ?? connectedSession(true);
+    const media = sessions.media ?? session;
     const attached = (sn: string, channel: number) => ({
       sn,
       stationSn: HB3,
@@ -293,8 +294,16 @@ describe("an attached camera on a HomeBase 3", () => {
     });
     const manager = (built as unknown as { manager: Manager }).manager;
     manager.register(HB3, session);
-    for (const channel of [0, 2]) manager.register(`${HB3}#live:${channel}`, session, HB3);
+    for (const channel of [0, 2]) manager.register(`${HB3}#live:${channel}`, media, HB3);
     return built;
+  }
+
+  /** A connected session that records the talkback calls made on it. */
+  function talkingSession() {
+    return Object.assign(connectedSession(true), {
+      startTalkback: vi.fn(() => true),
+      stopTalkback: vi.fn(() => true),
+    });
   }
 
   it("gets a connection of its own even when the station is serving nobody", async () => {
@@ -323,6 +332,33 @@ describe("an attached camera on a HomeBase 3", () => {
 
     await vi.waitFor(() => expect(sessionKeys(r).get(`${HB3}:2`)).toBe(`${HB3}#live:2`));
     recording.stop();
+  });
+
+  it("sends talkback down the connection its live view is on", async () => {
+    const station = talkingSession();
+    const media = talkingSession();
+    const r = hb3Router({ station, media });
+    (await live(r, DOORBELL)).attach();
+
+    const talk = await r.mediaProviderFor(DOORBELL).talkback!();
+
+    expect(media.startTalkback).toHaveBeenCalledWith(2, true);
+    expect(station.startTalkback).not.toHaveBeenCalled();
+    await talk.stop();
+  });
+
+  it("stops talkback on the connection it started on, after that connection is torn down", async () => {
+    const station = talkingSession();
+    const media = talkingSession();
+    const r = hb3Router({ station, media });
+    (await live(r, DOORBELL)).attach();
+    const talk = await r.mediaProviderFor(DOORBELL).talkback!();
+
+    (r as unknown as { tearDownMediaSession(k: string): void }).tearDownMediaSession(`${HB3}#live:2`);
+    await talk.stop();
+
+    expect(media.stopTalkback).toHaveBeenCalledWith(2, true);
+    expect(station.stopTalkback).not.toHaveBeenCalled();
   });
 
   it("still sends a still down the station's own session", async () => {

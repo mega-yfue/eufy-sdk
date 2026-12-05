@@ -81,7 +81,7 @@ import {
   type SessionManagerOpts,
 } from "./session-manager.js";
 import { openReadableFromConsumer } from "./readable-egress.js";
-import { Talkback } from "./talkback.js";
+import { Talkback, type TalkbackSink } from "./talkback.js";
 import { FragmentRecording } from "./fragment-recording.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
 import { stationChannels, stationOf } from "./station-channels.js";
@@ -1005,7 +1005,8 @@ export class P2PCommandRouter {
    * playback with one. So this attaches a consumer to the shared live source and holds it for the
    * talkback's lifetime, releasing it on stop. The source is shared and refcounted, so an already-open
    * stream costs nothing extra and a talkback on an otherwise idle camera opens the session it needs
-   * instead of playing into silence.
+   * instead of playing into silence. On an {@link OWN_LIVE_SESSION_MODELS} station its audio goes down the connection
+   * that source was built on, bound once before START.
    *
    * **On a model in {@link ELD_TALKBACK_MODELS}, the speaker plays the codec the camera sends.** So the first
    * audio frame of the media session this talkback holds decides its codec ({@link speakerCodec}), within
@@ -1059,7 +1060,15 @@ export class P2PCommandRouter {
       );
     }
     let consumer: Consumer | undefined;
-    const talk = new Talkback(session, {
+    let pull: P2PSession = session;
+    const sink: TalkbackSink = {
+      startTalkback: (ch, attached) => pull.startTalkback(ch, attached),
+      stopTalkback: (ch, attached) => pull.stopTalkback(ch, attached),
+      sendAudioFrame: (ch, frame) => pull.sendAudioFrame(ch, frame),
+      on: (event, listener) => pull.on(event, listener),
+      off: (event, listener) => pull.off(event, listener),
+    };
+    const talk = new Talkback(sink, {
       channel,
       homeBaseAttached,
       encoder: opts.encoder,
@@ -1075,6 +1084,7 @@ export class P2PCommandRouter {
       if (this.talkbacks.get(key) !== talk) {
         throw new Error(`talkback: ${sn} was closed while its media session was warming`);
       }
+      if (this.ownsLiveSession(parentSn)) pull = this.manager.get(this.liveSessionKeys.get(key) ?? parentSn) ?? session;
       consumer = source.attach();
       consumer.on("error", (e: Error) => {
         if (talk.listenerCount("error")) talk.emit("error", e);
