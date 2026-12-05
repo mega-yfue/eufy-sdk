@@ -89,7 +89,7 @@ stream.on("video-config", (config) => {
   // config.codec, config.width, config.height — the coded configuration of the video that follows
 });
 stream.on("start", () => {});
-stream.on("stop", () => {}); // upstream ended, or you called stop()
+stream.on("stop", (reason) => {}); // upstream ended, or you called stop(); reason is the P2P session's close reason when that ended it
 stream.on("error", (err) => {}); // includes a warm-up stall (see below)
 stream.on("budget", (n) => n.extend()); // battery cameras only — see Power budget
 

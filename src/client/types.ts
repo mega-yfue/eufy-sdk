@@ -16,6 +16,7 @@ import type { BizMapFrame } from "../transport/mqtt/biz-stream.js";
 import type { VacuumMapSnapshot } from "../model/index.js";
 import type { PushEvent, RawPushMessage } from "../transport/push/types.js";
 import type { AvailabilityObservation, EufyDevice, RealtimeMessage } from "../core/types.js";
+import type { P2PCloseReason } from "../core/contracts.js";
 
 /** Count-only startup status for one auto-managed realtime transport plane. */
 export interface RealtimePlaneReadiness {
@@ -348,7 +349,8 @@ export type EufyMegaEventMap = {
   availability: [observation: AvailabilityObservation];
   // P2P lifecycle + raw frame.
   p2pConnect: [stationSn: string];
-  p2pClose: [stationSn: string];
+  /** A station's P2P session closed, and why: see {@link P2PCloseReason}. */
+  p2pClose: [stationSn: string, reason: P2PCloseReason];
   p2pLevel2Ready: [info: { stationSn: string; cipherId: number }];
   p2p: [frame: P2PFrame];
   // Push lifecycle + raw normalized push.

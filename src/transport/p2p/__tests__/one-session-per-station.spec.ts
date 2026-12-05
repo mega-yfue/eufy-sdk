@@ -69,7 +69,7 @@ function router(sessionPerCamera = false) {
       [record(STATION_SN, 0), record(CAM_A, 0, STATION_SN), record(CAM_B, 2, STATION_SN), record(SOLO, 0)] as never,
     ensureDevices: async () => {},
     onConnect: (sn: string) => events.push(`connect:${sn}`),
-    onClose: (sn: string) => events.push(`close:${sn}`),
+    onClose: (sn: string, reason: string) => events.push(`close:${sn}:${reason}`),
     onError: () => {},
     onLevel2Ready: (sn: string) => events.push(`level2:${sn}`),
     onFrame: (sn: string) => events.push(`frame:${sn}`),
@@ -177,20 +177,23 @@ describe("cameras behind one station", () => {
     expect(sources(r).get(`${STATION_SN}:2`)).toBe(first);
   });
 
-  it("all drop their sources when the station's connection closes", async () => {
+  it("all drop their sources when the station's connection closes, stopping consumers with its reason", async () => {
     const r = router();
     const a = await openLive(r, CAM_A);
-    a.attach();
+    const stopped = vi.fn();
+    (a.attach() as EventEmitter).on("stop", stopped);
     const b = await openLive(r, CAM_B);
     b.attach();
     const disposedA = vi.spyOn(a, "dispose");
     const disposedB = vi.spyOn(b, "dispose");
 
-    await built[0].close();
+    built[0].emit("close", "timed-out");
 
     expect(disposedA).toHaveBeenCalledOnce();
     expect(disposedB).toHaveBeenCalledOnce();
     expect(sources(r).size).toBe(0);
+    expect(stopped).toHaveBeenCalledExactlyOnceWith("timed-out");
+    expect(events).toContain(`close:${STATION_SN}:timed-out`);
   });
 });
 

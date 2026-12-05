@@ -71,7 +71,7 @@ import { renderFrame, setPayloadJson } from "./write-commands.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { CMD_DATABASE, CMD_DATABASE_IMAGE, DB_QUERY, DB_TABLE_TIMEOUT_MS, fullTableQuery } from "./database-wire.js";
-import { StationUnreachableError, type SessionFrame } from "../../core/contracts.js";
+import { StationUnreachableError, type P2PCloseReason, type SessionFrame } from "../../core/contracts.js";
 
 const LOCAL_LOOKUP_PORT = 32108;
 /**
@@ -1064,8 +1064,7 @@ export class P2PSession extends EventEmitter {
       this.onConnected({ host: rinfo.address, port: rinfo.port }, socket);
     } else if (hasHeader(msg, ResponseMessageType.END)) {
       if (!fromConnectedPeer) return;
-      this.logger.debug(`[p2p] ${this.cfg.stationSn} END from the peer — closing`);
-      void this.close().catch((error) => this.emit("error", error));
+      void this.close("peer-closed").catch((error) => this.emit("error", error));
     } else if (hasHeader(msg, ResponseMessageType.PONG)) {
       this.lastPongData = msg.length > 4 ? msg.subarray(4) : undefined;
     } else if (hasHeader(msg, ResponseMessageType.PING)) {
@@ -1158,8 +1157,7 @@ export class P2PSession extends EventEmitter {
       if (!this.connectAddress || Date.now() - this.lastHeardAt < ALIVE_MS) return;
       this.lastHeardAt = Date.now();
       if (++this.aliveMisses > ALIVE_MISSES) {
-        this.logger.debug(`[p2p] ${this.cfg.stationSn} ${ALIVE_MISSES} ALIVEs unanswered — closing as timed out`);
-        void this.close().catch((error) => this.emit("error", error));
+        void this.close("timed-out").catch((error) => this.emit("error", error));
         return;
       }
       this.send(this.connectAddress, RequestMessageType.PING, this.lastPongData);
@@ -2084,10 +2082,15 @@ export class P2PSession extends EventEmitter {
     });
   }
 
-  /** Finish the END send on the current socket before closing it; send completion is not a peer ACK. */
-  async close(): Promise<void> {
+  /**
+   * Finish the END send on the current socket before closing it; send completion is not a peer ACK. Emits
+   * `close` with `reason`: `peer-closed` on the peer's END, `timed-out` after {@link ALIVE_MISSES} unanswered
+   * ALIVEs, `local` otherwise.
+   */
+  async close(reason: P2PCloseReason = "local"): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.logger.debug(`[p2p] ${this.cfg.stationSn} closing: ${reason}`);
     this.stopPunchProbes();
     this.connectionGeneration += 1;
     this.resetSlots();
@@ -2115,6 +2118,6 @@ export class P2PSession extends EventEmitter {
       socket.close(() => resolve());
     });
     this.socket = undefined;
-    this.emit("close");
+    this.emit("close", reason);
   }
 }
