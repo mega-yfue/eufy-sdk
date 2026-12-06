@@ -1,9 +1,6 @@
 /**
  * A HomeBase 3's storage report, parsed from the payload of its `CMD_STORAGE_INFO_HB3` reply.
  *
- * The transport fetches the raw payload and this owns the shape, so `transport/` never learns what the
- * report means.
- *
  * @module model/station-storage
  */
 
