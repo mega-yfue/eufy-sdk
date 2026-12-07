@@ -71,7 +71,7 @@ describe("arming capability module", () => {
   /**
    * The per-station write of a house's mode: the 1350 envelope `{mode_type, user_name}` on a platform-V2
    * device (serial prefix or device type 104/10006), else the direct 1224 frame, on channel 255 for a
-   * station serial and on the device's own channel otherwise.
+   * station serial or a standalone T8410/T8442 and on the device's own channel otherwise.
    */
   describe("armingModeCommand", () => {
     it.each([
@@ -100,7 +100,8 @@ describe("arming capability module", () => {
 
     it.each([
       ["T8030P0000000000", 3, 255],
-      ["T8410P0000000000", 0, 0],
+      ["T8410P0000000000", 0, 255],
+      ["T8442P0000000000", 0, 255],
       ["T8113P0000000000", 2, 2],
     ])("%s on channel %i → p2p-station-scalar cmd 1224 on channel %i, no identity needed", (serial, channel, wire) => {
       const direct: CommandContext = { ...noIdentityCtx, serial, channel };

@@ -717,13 +717,12 @@ export class SharedLiveSource {
   }
 
   /**
-   * Handle a consumer leaving. When the last one detaches (1→0), release the station-session user via
-   * {@link SharedLiveSourceOptions.onIdle} (its own longer idle timer then arms) and, while a stream is
-   * still running, arm its linger teardown.
+   * Handle a consumer leaving. When the last one detaches (1→0), call {@link SharedLiveSourceOptions.onIdle}
+   * (the router's ping window starts) and, while a stream is still running, arm its linger teardown.
    *
    * A source that ended its own stream ends its consumers before tearing down, and a Readable consumer
    * detaches only once it has reached EOF — after that teardown. The source is then already `stopped`,
-   * with its session claim released, and stays so: lingering would make the owner hand it out again
+   * with `onIdle` already called, and stays so: lingering would make the owner hand it out again
    * instead of building a source that holds a session.
    */
   private onDetach(consumer: ConsumerImpl): void {
@@ -817,9 +816,9 @@ export class SharedLiveSource {
    * Permanent shutdown (session close / router closeAll). Consumers get `stop`, with `reason` when the
    * session's close caused it; no rebuild.
    *
-   * Releases the session user when consumers were still attached: {@link SharedLiveSourceOptions.onActive}
-   * fired on the 0→1 transition, and this is the 1→0 one, so skipping it would leave the station pinned
-   * open for a source that can never serve anyone again.
+   * Calls {@link SharedLiveSourceOptions.onIdle} when consumers were still attached: `onActive` fired on the
+   * 0→1 transition, and this is the 1→0 one, so skipping it would leave the router pinging without end for a
+   * source that can never serve anyone again.
    */
   dispose(reason?: P2PCloseReason): void {
     if (this.disposed) return;

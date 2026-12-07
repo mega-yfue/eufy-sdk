@@ -28,11 +28,13 @@ To manage nothing automatically (advanced / tests), construct with `{ autoRealti
 
 ## Battery cameras: open on demand, the camera ends it
 
-A standalone **battery** camera is only reached over P2P when something actually needs it — a control
-command, a live stream or fresh `snapshotLive()`, or a pre-warm you opted into. As in the eufy app, the SDK
-pings the camera for a window after each of those (5 min by default, or the product's `p2p_ping_timeout`),
-then stops pinging and leaves the session open: the camera ends it itself and goes back to sleep. A
-battery camera's session that ends is not reopened until something needs it again.
+A standalone **battery** camera is reached over P2P when something needs it — a control command, a live
+stream or fresh `snapshotLive()`, a pre-warm you opted into — and, as in the eufy app, on every
+`getDevices()`, which reads params over P2P from each root device. The SDK pings the camera for a window
+after each of those (5 min by default, or the product's `p2p_ping_timeout`), then stops pinging and leaves
+the session open: the camera ends it itself. A session that ends after it connected is opened again at
+once, whatever the power tier, unless the station's model is on the app's no-reconnect list (most
+standalone battery cameras are).
 
 - **Reads don't wake the camera.** `dev.getProperty(...)` is served from cache / the cloud, never a
   P2P pull — so a host polling a device every ~15 s does not drain the battery.
