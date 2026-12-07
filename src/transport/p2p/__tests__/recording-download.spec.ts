@@ -69,6 +69,36 @@ describe("recording download", () => {
     expect(homeBase3RecordingPath(100, "20260101120000")).toBeUndefined();
   });
 
+  it("takes the HomeBase 3 path a row names on internal storage or a drive", () => {
+    for (const volume of ["emmcdata", "hdd_data0", "hdd_data1"]) {
+      const storagePath = `/zx/${volume}/Camera02/202601/20260101120000/20260101120000.zxvideo`;
+      expect(homeBase3RecordingPath(2, "20260101120000", storagePath)).toBe(storagePath);
+    }
+  });
+
+  it("refuses a HomeBase 3 row path that names another camera, recording, month or shape", () => {
+    for (const storagePath of [
+      "/zx/hdd_data0/Camera03/202601/20260101120000/20260101120000.zxvideo",
+      "/zx/hdd_data0/Camera02/202601/20260101120001/20260101120001.zxvideo",
+      "/zx/hdd_data0/Camera02/202601/20260101120000/20260101120001.zxvideo",
+      "/zx/hdd_data0/Camera02/202602/20260101120000/20260101120000.zxvideo",
+      "/zx/hdd_data0/Camera02/202601/../../../etc/20260101120000.zxvideo",
+      "/zx/hdd_data0/../emmcdata/Camera02/202601/20260101120000/20260101120000.zxvideo",
+      "/zx/sdcard/Camera02/202601/20260101120000/20260101120000.zxvideo",
+      "/zx/hdd_data123/Camera02/202601/20260101120000/20260101120000.zxvideo",
+      "/zx/hdd_data0/Camera02/202601/20260101120000/20260101120000.zxvideo\n",
+      "zx/hdd_data0/Camera02/202601/20260101120000/20260101120000.zxvideo",
+      "/zx/hdd_data0/Camera02/202601/20260101120000/20260101120000.dat",
+      "",
+    ]) {
+      expect(homeBase3RecordingPath(2, "20260101120000", storagePath)).toBeUndefined();
+    }
+  });
+
+  it("refuses any row path on a HomeBase 2", () => {
+    expect(homeBase2RecordingPath(2, "20260101120000", "/media/mmcblk0p1/Camera02/20260101120000.dat")).toBeUndefined();
+  });
+
   it("frames the request as five zero bytes and two 128-byte strings, level-1 encrypted", () => {
     const key = Buffer.alloc(16, 3);
     const body = buildStringPairCommandPayload("/media/x.dat", "0".repeat(40), 1, key);

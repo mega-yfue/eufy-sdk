@@ -303,6 +303,51 @@ describe("recording download through the router", () => {
     expect(getCiphers).not.toHaveBeenCalled();
   });
 
+  it("requests a HomeBase 3 recording at the drive path its row names", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media, sent } = homeBase3();
+      const storagePath = `/zx/hdd_data1/Camera01/202601/${RECORDING}/${RECORDING}.zxvideo`;
+
+      const download = media.downloadRecording!({ recording: RECORDING, cipherId: 0, storagePath });
+      await vi.advanceTimersByTimeAsync(100);
+      const out = await download;
+
+      expect(sent).toEqual([[1024, storagePath, ACCOUNT_ID, 1]]);
+      expect(out).toMatchObject({ frames: 2, missingFrames: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a HomeBase 3 row path for another camera or recording before sending anything", async () => {
+    const { media, sent } = homeBase3();
+
+    for (const storagePath of [
+      `/zx/hdd_data0/Camera02/202601/${RECORDING}/${RECORDING}.zxvideo`,
+      `/zx/hdd_data0/Camera01/202601/${MISSING}/${MISSING}.zxvideo`,
+      `/zx/hdd_data0/Camera01/202601/../../../../etc/passwd`,
+    ]) {
+      await expect(media.downloadRecording!({ recording: RECORDING, cipherId: 0, storagePath })).rejects.toMatchObject({
+        reason: "invalid-recording",
+      });
+    }
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses a row path on a HomeBase 2 before sending anything", async () => {
+    const { media, sent } = homeBase2();
+
+    await expect(
+      media.downloadRecording!({
+        recording: RECORDING,
+        cipherId: CIPHER_ID,
+        storagePath: `/media/mmcblk0p1/Camera01/${RECORDING}.dat`,
+      }),
+    ).rejects.toMatchObject({ reason: "invalid-recording" });
+    expect(sent).toHaveLength(0);
+  });
+
   it("refuses a HomeBase 3 recording name that is not a bare start stamp", async () => {
     const { media, sent } = homeBase3();
 
