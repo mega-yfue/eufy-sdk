@@ -87,7 +87,7 @@ describe("setHouseMode", () => {
     ]);
     expect(c.sent.map(([sn, cmd]) => [sn, cmd.kind, (cmd as { channel: number }).channel])).toEqual([
       [BASE, "p2p-station-scalar", 255],
-      [SOLO, "p2p-station-scalar", 0],
+      [SOLO, "p2p-station-scalar", 255],
     ]);
     expect(results).toEqual([
       { sn: BASE, name: "Base", mode: "away", armDelay: 30, result: "answered" },
