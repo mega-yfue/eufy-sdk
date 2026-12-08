@@ -265,7 +265,7 @@ export const SIREN_MEMBERS = {
     provenance: "verified",
     available: isSensorCodec,
     description:
-      "Whether the siren is sounding (61008 APP_CMD_DEV_RING_STATUS). âœ… Confirmed boolean: a live " +
+      "Whether the siren is sounding (61008 APP_CMD_DEV_RING_STATUS). ✅ Confirmed boolean: a live " +
       "test on a T90R0 pushed 1 (sounding) then 0 (silent).",
   },
   /**
