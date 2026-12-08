@@ -8,7 +8,7 @@ import type { AvailabilityContext, CapabilityModule, CommandContext } from "./ty
 import type { Command } from "../../core/contracts.js";
 
 /**
- * The siren's **state-backed param ids** — each is a param the device reports (and some are also
+ * The siren's **state-backed param ids** â€” each is a param the device reports (and some are also
  * writable). Named `SIREN_PARAM` vs `SIREN_CMD` below (momentary triggers with no reported state) so
  * the split the code implements is explicit. Surveyed + write-captured on a real T90R0
  * (`SIREN_SENSOR_E20`, 2026-08-03).
@@ -33,7 +33,7 @@ export const SIREN_CMD = {
   ALARM_TEST: 1826,
   /** Manually stop a sounding alarm (app `APP_CMD_SIREN_SENSOR_MANUAL_STOP_ALARM`). */
   MANUAL_STOP: 1871,
-  /** Station-family HomeBase duration alarm, verified live on T8010 and T8030 (app `SET_TONE_FILE`). */
+  /** Station-family HomeBase duration alarm, verified live on T8010, T8030, and T8023 (app `SET_TONE_FILE`). */
   HOMEBASE_TONE: 1201,
   /** HomeBase alarm volume percentage (app `CMD_SET_HUB_SPK_VOLUME`). */
   HUB_SPK_VOLUME: 1235,
@@ -47,11 +47,11 @@ export const SIREN_CMD = {
 const STATION_CHANNEL = 255;
 
 /**
- * Siren alarm volume — a small device level 1-3 (Low/Mid/High), NOT a percentage. Pass a value to
+ * Siren alarm volume â€” a small device level 1-3 (Low/Mid/High), NOT a percentage. Pass a value to
  * `setVolume`.
  */
 export const SirenVolume = { Low: 1, Mid: 2, High: 3 } as const;
-/** A siren volume level — the value side of {@link SirenVolume}. */
+/** A siren volume level â€” the value side of {@link SirenVolume}. */
 export type SirenVolumeValue = (typeof SirenVolume)[keyof typeof SirenVolume];
 
 /**
@@ -60,7 +60,7 @@ export type SirenVolumeValue = (typeof SirenVolume)[keyof typeof SirenVolume];
  * the same way the arming capability makes its delay presets the parameter type.
  */
 export const SirenAlarmDuration = { Min1: 60, Min5: 300, Min10: 600, Min15: 900 } as const;
-/** A siren alarm duration in seconds — the value side of {@link SirenAlarmDuration}. */
+/** A siren alarm duration in seconds â€” the value side of {@link SirenAlarmDuration}. */
 export type SirenAlarmDurationValue = (typeof SirenAlarmDuration)[keyof typeof SirenAlarmDuration];
 
 /** HomeBase alarm tone options, 1-indexed; both options were confirmed on a T8030. */
@@ -69,7 +69,7 @@ export const HubAlarmTone = { Tone1: 1, Tone2: 2 } as const;
 export type HubAlarmToneValue = (typeof HubAlarmTone)[keyof typeof HubAlarmTone];
 
 /**
- * Bound siren controls — the object returned by `dev.siren()`.
+ * Bound siren controls â€” the object returned by `dev.siren()`.
  *
  * Everything is derived from `SIREN_MEMBERS`. Each optional member is installed only for the exact
  * standalone-siren, HomeBase, or camera evidence that proves its wire contract.
@@ -79,9 +79,13 @@ export type SirenActions = Surface<typeof SIREN_MEMBERS>;
 /** Reported HomeBase alarm params that prove the alarm-output configuration surface. */
 const HUB_ALARM_EVIDENCE = [SIREN_CMD.HUB_ALARM_TONE, 1282] as const;
 
-/** Whether this bound device uses the station-family manual HomeBase alarm wire (verified on T8010 and T8030). */
+/** Whether this bound device uses the station-family manual HomeBase alarm wire (verified on T8010, T8030, and T8023). */
 function isStationAlarmOutput(ctx: CommandContext): boolean {
-  return ctx.deviceType === DeviceType.STATION || ctx.deviceType === DeviceType.HB3;
+  return (
+    ctx.deviceType === DeviceType.STATION ||
+    ctx.deviceType === DeviceType.HB3 ||
+    ctx.deviceType === DeviceType.MINIBASE_CHIME
+  );
 }
 
 /** Whether a station-family HomeBase also reports an alarm-output configuration parameter. */
@@ -261,7 +265,7 @@ export const SIREN_MEMBERS = {
     provenance: "verified",
     available: isSensorCodec,
     description:
-      "Whether the siren is sounding (61008 APP_CMD_DEV_RING_STATUS). ✅ Confirmed boolean: a live " +
+      "Whether the siren is sounding (61008 APP_CMD_DEV_RING_STATUS). âœ… Confirmed boolean: a live " +
       "test on a T90R0 pushed 1 (sounding) then 0 (silent).",
   },
   /**
@@ -386,7 +390,7 @@ export const SIREN_MEMBERS = {
 } as const satisfies Members;
 
 /**
- * `siren` — audible alarm output across independently verified standalone siren, HomeBase, and camera
+ * `siren` â€” audible alarm output across independently verified standalone siren, HomeBase, and camera
  * families. Member installation preserves each family's state evidence, units, and wire contract.
  */
 export const SIREN: CapabilityModule = {

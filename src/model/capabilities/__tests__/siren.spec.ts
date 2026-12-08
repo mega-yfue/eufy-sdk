@@ -6,7 +6,7 @@ import { buildActions, detectCapabilities } from "../index.js";
 import type { CommandContext } from "../types.js";
 import type { Command } from "../../../core/contracts.js";
 
-/** The bound `dev.siren()` object — every write is a member, derived in the barrel. */
+/** The bound `dev.siren()` object â€” every write is a member, derived in the barrel. */
 const sirenOf = (c: CommandContext) => bind<SirenActions>("siren", c);
 
 const ctx = (paramIds = [61008, 1825, 61006, 1828], channel = 16): CommandContext =>
@@ -30,7 +30,7 @@ describe("siren capability module", () => {
     ]);
   });
 
-  it("pins the exact ids a real siren reports — a fabricated id must fail here", () => {
+  it("pins the exact ids a real siren reports â€” a fabricated id must fail here", () => {
     const ids = SIREN.properties.map((p) => p.paramType);
     expect(ids).toEqual([61008, 1825, 61006, 1828, 1281]);
     expect(ids).not.toContain(1300); // old guessed switch
@@ -235,6 +235,7 @@ describe("siren capability module", () => {
     it.each([
       { deviceType: DeviceType.STATION, model: "T8010" },
       { deviceType: DeviceType.HB3, model: "T8030" },
+      { deviceType: DeviceType.MINIBASE_CHIME, model: "T8023" },
     ])(
       "binds the verified duration trigger and zero-duration stop on the station channel ($model)",
       async ({ deviceType, model }) => {
