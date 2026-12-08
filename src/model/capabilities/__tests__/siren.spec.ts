@@ -30,7 +30,7 @@ describe("siren capability module", () => {
     ]);
   });
 
-  it("pins the exact ids a real siren reports â€” a fabricated id must fail here", () => {
+  it("pins the exact ids a real siren reports — a fabricated id must fail here", () => {
     const ids = SIREN.properties.map((p) => p.paramType);
     expect(ids).toEqual([61008, 1825, 61006, 1828, 1281]);
     expect(ids).not.toContain(1300); // old guessed switch
