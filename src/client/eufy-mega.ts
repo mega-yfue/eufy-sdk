@@ -917,6 +917,7 @@ export class EufyMega extends EventEmitter {
    */
   private afterLogin(result: LoginResult): LoginResult {
     if (result.status === LoginStatus.Ok) {
+      this.paramsReadSent = false;
       if (this.storedImageAccount && this.storedImageAccount !== result.session.userId) this.storedImages?.clear();
       else this.storedImages?.clearLifecycleErrors();
       this.storedImageAccount = result.session.userId;
@@ -1201,12 +1202,19 @@ export class EufyMega extends EventEmitter {
     return this.rtc.mediaProviderFor({ ...route, cameraSn: sn, channel, live, ...(sensors && { sensors }) });
   }
 
+  /** Whether {@link getParamsOnRefresh} has sent its read since the last successful login. */
+  private paramsReadSent = false;
+
   /**
    * The app's read on a host device-list fetch, never the poll (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
    * params read over P2P of each root device — a station, or a device on no station — of the security, care and pet
-   * categories that has P2P connection data.
+   * categories that has P2P connection data. Sent on the first host fetch after a login only, as the app reads them on
+   * cold start: a later fetch reads the cloud list alone, so it neither opens P2P to every root device again nor wakes
+   * a standalone battery camera.
    */
   private getParamsOnRefresh(devices: EufyDevice[]): void {
+    if (this.paramsReadSent) return;
+    this.paramsReadSent = true;
     for (const dev of devices) {
       const raw = (dev.raw ?? {}) as Record<string, unknown>;
       const root = (dev.stationSn ?? dev.sn) === dev.sn;
@@ -1231,8 +1239,8 @@ export class EufyMega extends EventEmitter {
    * session the cloud has rejected REJECTS, with {@link SessionExpiredError}. An empty list would be
    * indistinguishable from an account with no devices.
    *
-   * Each call also reads params over P2P from every root device (see `getParamsOnRefresh`), which wakes
-   * standalone battery cameras.
+   * The first call after a login also reads params over P2P from every root device (see `getParamsOnRefresh`), which
+   * wakes standalone battery cameras.
    */
   async getDevices(): Promise<EufyDevice[]> {
     const devices = await this.registry.getDevices();
