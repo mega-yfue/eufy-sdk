@@ -27,6 +27,7 @@ import {
   AUDIO_HEADER_LEN,
   AUDIO_TYPE_OFFSET,
   CMD_AUDIO_FRAME,
+  AAC_ELD_AUDIO_SPECIFIC_CONFIG,
   isSealedAudio,
   openSealedAudio,
 } from "./audio-frame.js";
@@ -35,15 +36,6 @@ const CMD_VIDEO_FRAME = 1300;
 const VIDEO_HEADER_LEN = 0x16; // 22-byte CMD_VIDEO_FRAME header before the Annex-B payload
 const SC4 = Buffer.from([0, 0, 0, 1]);
 const SC3 = Buffer.from([0, 0, 1]);
-
-/**
- * AudioSpecificConfig (ISO/IEC 14496-3) of a station's `aac-eld` audio, which the station does not send: an
- * `aac-eld` frame carries one raw access unit after its 16-byte header, with no transport framing.
- *
- * Fields: audio object type 39 (ER AAC-ELD), 16 kHz, mono, 480-sample frames, no LD-SBR. These are the bytes the
- * v6 app's native AAC decoder (`AudioFDKDecode`) configures libfdk with for raw ELD access units.
- */
-const AAC_ELD_AUDIO_SPECIFIC_CONFIG = Buffer.from("f8f03000", "hex");
 
 /**
  * Undecodable video payloads traced per stream. Every frame of a stream whose cipher this build cannot read

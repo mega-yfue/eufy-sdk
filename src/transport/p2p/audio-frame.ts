@@ -1,5 +1,5 @@
 import { createDecipheriv } from "node:crypto";
-import type { AudioCodec } from "../../core/contracts.js";
+import type { LiveAudioFrame } from "../../core/contracts.js";
 import { VIDEO_GCM_AAD } from "./video.js";
 
 export const CMD_AUDIO_FRAME = 1301;
@@ -15,7 +15,21 @@ export const AUDIO_TYPE_OFFSET = 0x05;
  * The app's `PCM_SILENCE = -1` is absent on purpose: it is not a wire value. The app injects it
  * itself when a stream produces no audio at all, to feed its decoder silence.
  */
-export const AUDIO_CODECS: Readonly<Record<number, AudioCodec>> = { 0: "aac-lc", 2: "g711a", 7: "aac-eld" };
+export const AUDIO_CODECS: Readonly<Record<number, LiveAudioFrame["codec"]>> = {
+  0: "aac-lc",
+  2: "g711a",
+  7: "aac-eld",
+};
+
+/**
+ * AudioSpecificConfig (ISO/IEC 14496-3) of a station's `aac-eld` audio, which the station does not send: an
+ * `aac-eld` frame carries one raw access unit with no transport framing.
+ *
+ * Fields: audio object type 39 (ER AAC-ELD), 16 kHz, mono, 480-sample frames, no LD-SBR. These are the bytes the
+ * v6 app's native AAC decoders (`AudioFDKDecode`, and the RTC player's `WebRtcAAC_DecoderCreateELD`) configure
+ * libfdk with for raw ELD access units.
+ */
+export const AAC_ELD_AUDIO_SPECIFIC_CONFIG = Buffer.from("f8f03000", "hex");
 
 /** Start of a sealed audio frame's 12-byte GCM nonce; its 16-byte GCM tag runs from the header to here. */
 const AUDIO_NONCE_START = 32;

@@ -177,15 +177,13 @@ const ARMING_ANSWER_MS = 6_000;
  * device ({@link isPlatformV2}) takes the `1350` set-payload envelope `{mode_type, user_name}`, `user_name`
  * being `ctx.accountName`, the account's nick name; it throws without one. Any other device takes the
  * direct frame: outer command 1224 itself, body `u32 LE mode_type ‖ admin account id zero-padded to 128
- * bytes`, on the station broadcast channel 255 for a station serial, else on the device's own channel. A write
- * answered with success lands the mode on 1224 and announces `armingModeChanged`, as the app applies it locally.
+ * bytes`, always on the station broadcast channel 255, whatever the device's channel. A write answered with success lands the mode on 1224 and announces `armingModeChanged`, as the app applies it locally.
  * @internal
  */
 export function armingModeCommand(mode: ArmingMode, ctx: CommandContext): Command {
   const value = ARMING_MODE_WIRE[mode];
   if (!isPlatformV2(ctx)) {
-    const channel = isStationSerial(ctx.serial ?? "") ? STATION_CHANNEL : ctx.channel;
-    return applied(setStationScalar(ARMING_CMD.SET_ARMING, value, channel, ARMING_ANSWER_MS), value);
+    return applied(setStationScalar(ARMING_CMD.SET_ARMING, value, STATION_CHANNEL, ARMING_ANSWER_MS), value);
   }
   if (!ctx.accountName) {
     throw new Error(`arming: missing account identity (user_name) [${describeDevice(ctx)}]`);

@@ -71,7 +71,7 @@ import { renderFrame, setPayloadJson } from "./write-commands.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { CMD_DATABASE, CMD_DATABASE_IMAGE, DB_QUERY, DB_TABLE_TIMEOUT_MS, fullTableQuery } from "./database-wire.js";
-import { StationUnreachableError, type SessionFrame } from "../../core/contracts.js";
+import { StationUnreachableError, type P2PCloseReason, type SessionFrame } from "../../core/contracts.js";
 
 const LOCAL_LOOKUP_PORT = 32108;
 /**
@@ -84,15 +84,13 @@ const ALIVE_MS = 1_000;
 const ALIVE_MISSES = 6;
 const LOOKUP_RETRY_MS = 1_000;
 /**
- * Lookup rounds a connect counts, from the lookup server's acknowledgement of its P2P request, before it
- * also asks for a relayed path.
+ * How long after the lookup server accepts a connect's P2P request the connect also asks for a relayed path.
  *
- * The vendor client's own threshold for the mode its app connects remote stations in: its round counter
- * starts at 1 on the first one-second round after a P2P_REQ_ACK with result 0, steps once a round, and the
- * relay handshake begins once it exceeds this. A connect whose request is never acknowledged, as for a
- * device that is offline, never asks for a relay.
+ * Checked on the one-second lookup round, so the relay handshake starts on the first round at least this long
+ * after the accepting P2P_REQ_ACK. A connect whose request is never accepted, as for a device that is offline,
+ * never asks for a relay.
  */
-const RELAY_AFTER_ACKED_ROUNDS = 24;
+const RELAY_AFTER_ACK_MS = 250;
 /** RLY_PKT copies sent per RLY_TO, as the vendor client sends them. */
 const RELAY_PACKET_COPIES = 4;
 /**
@@ -112,12 +110,10 @@ const RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024;
  * Published because it bounds every wait on a session connecting — a second number for the same deadline
  * elsewhere would outlive the connection it waits on and charge the difference to every failure.
  *
- * The relay handshake starts once the lookup server has acknowledged the P2P request for 24 lookup rounds, so
- * about 25 s in. The vendor app's own remote connect has a 30 s budget, which leaves the handshake 3–6 s.
- * Forty-five seconds keeps the vendor's threshold and gives the handshake about 20 s to complete. A station that
- * never acknowledges the request, as an offline one does, takes this long to fail.
+ * The vendor client's remote connect budget. The LAN and cloud lookups run side by side from the start, so it
+ * covers both. A station that never acknowledges the request, as an offline one does, takes this long to fail.
  */
-export const CONNECT_TIMEOUT_MS = 45_000;
+export const CONNECT_TIMEOUT_MS = 10_000;
 /**
  * The channel a command addresses the station itself on, rather than one of its cameras, and the value a
  * session's channel-taking methods resolve an omitted channel to.
@@ -463,10 +459,10 @@ export class P2PSession extends EventEmitter {
   /** Cloud lookup inputs resolved once for a connection. */
   private cloudLookup?: { key: string; addresses: Address[] };
   /**
-   * Lookup rounds since the lookup server acknowledged this connect's P2P request, or `undefined` while it
-   * has not; see {@link RELAY_AFTER_ACKED_ROUNDS}.
+   * When the lookup server accepted this connect's P2P request, or `undefined` while it has not; see
+   * {@link RELAY_AFTER_ACK_MS}.
    */
-  private ackedRounds?: number;
+  private ackedAt?: number;
   /**
    * The relay handshake of a connect that has fallen back to one, by the step it waits on: the relay list
    * (`list`, answering ListReq_DSK), a relay's hello acknowledgement (`hello`), that relay's port (`port`),
@@ -762,7 +758,7 @@ export class P2PSession extends EventEmitter {
     this.connecting = true;
     this.closed = false;
     this.connectionGeneration += 1;
-    this.ackedRounds = undefined;
+    this.ackedAt = undefined;
     this.resetInboundSequencing();
     this.resetSlots();
     this.heldNotifies = undefined;
@@ -909,15 +905,14 @@ export class P2PSession extends EventEmitter {
         `[p2p] ${this.cfg.stationSn} sendLookups: cloud -> ${lookup.addresses.map((a) => `${a.host}:${a.port}`).join(", ")} self=${this.selfHost ?? "unknown"}`,
       );
     }
-    this.countAckedRound();
+    if (
+      !this.relay &&
+      this.cloudLookup &&
+      this.ackedAt !== undefined &&
+      Date.now() - this.ackedAt >= RELAY_AFTER_ACK_MS
+    )
+      this.relay = { step: "list", relays: [] };
     this.sendRelay();
-  }
-
-  /** Step {@link ackedRounds} for one lookup round, and start the relay handshake once it passes its threshold. */
-  private countAckedRound(): void {
-    if (this.ackedRounds === undefined || this.relay || !this.cloudLookup) return;
-    this.ackedRounds += 1;
-    if (this.ackedRounds > RELAY_AFTER_ACKED_ROUNDS) this.relay = { step: "list", relays: [] };
   }
 
   /**
@@ -999,7 +994,7 @@ export class P2PSession extends EventEmitter {
    * WORKING session before reading it as a cause.
    *
    * P2P_REQ_ACK is the lookup server acknowledging this connect's P2P request; the first one carrying result 0
-   * starts the round count {@link RELAY_AFTER_ACKED_ROUNDS} measures.
+   * starts the wait {@link RELAY_AFTER_ACK_MS} measures.
    *
    * CAM_ADDR is recognised and dropped: it names the address the device is already answering from, and the
    * CAM_ID that follows it is what completes the connect. RLY_TO is a relay endpoint, never the device: it is
@@ -1052,7 +1047,7 @@ export class P2PSession extends EventEmitter {
         this.onConnected({ host: rinfo.address, port: rinfo.port }, socket);
       }
     } else if (hasHeader(msg, ResponseMessageType.P2P_REQ_ACK)) {
-      if (!this.connected && this.ackedRounds === undefined && msg.length > 4 && msg[4] === 0) this.ackedRounds = 0;
+      if (!this.connected && this.ackedAt === undefined && msg.length > 4 && msg[4] === 0) this.ackedAt = Date.now();
     } else if (
       hasHeader(msg, ResponseMessageType.LIST_REQ_ACK) ||
       hasHeader(msg, ResponseMessageType.RLY_HELLO_ACK) ||
@@ -1064,8 +1059,7 @@ export class P2PSession extends EventEmitter {
       this.onConnected({ host: rinfo.address, port: rinfo.port }, socket);
     } else if (hasHeader(msg, ResponseMessageType.END)) {
       if (!fromConnectedPeer) return;
-      this.logger.debug(`[p2p] ${this.cfg.stationSn} END from the peer — closing`);
-      void this.close().catch((error) => this.emit("error", error));
+      void this.close("peer-closed").catch((error) => this.emit("error", error));
     } else if (hasHeader(msg, ResponseMessageType.PONG)) {
       this.lastPongData = msg.length > 4 ? msg.subarray(4) : undefined;
     } else if (hasHeader(msg, ResponseMessageType.PING)) {
@@ -1158,8 +1152,7 @@ export class P2PSession extends EventEmitter {
       if (!this.connectAddress || Date.now() - this.lastHeardAt < ALIVE_MS) return;
       this.lastHeardAt = Date.now();
       if (++this.aliveMisses > ALIVE_MISSES) {
-        this.logger.debug(`[p2p] ${this.cfg.stationSn} ${ALIVE_MISSES} ALIVEs unanswered — closing as timed out`);
-        void this.close().catch((error) => this.emit("error", error));
+        void this.close("timed-out").catch((error) => this.emit("error", error));
         return;
       }
       this.send(this.connectAddress, RequestMessageType.PING, this.lastPongData);
@@ -2084,10 +2077,15 @@ export class P2PSession extends EventEmitter {
     });
   }
 
-  /** Finish the END send on the current socket before closing it; send completion is not a peer ACK. */
-  async close(): Promise<void> {
+  /**
+   * Finish the END send on the current socket before closing it; send completion is not a peer ACK. Emits
+   * `close` with `reason`: `peer-closed` on the peer's END, `timed-out` after {@link ALIVE_MISSES} unanswered
+   * ALIVEs, `local` otherwise.
+   */
+  async close(reason: P2PCloseReason = "local"): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.logger.debug(`[p2p] ${this.cfg.stationSn} closing: ${reason}`);
     this.stopPunchProbes();
     this.connectionGeneration += 1;
     this.resetSlots();
@@ -2115,6 +2113,6 @@ export class P2PSession extends EventEmitter {
       socket.close(() => resolve());
     });
     this.socket = undefined;
-    this.emit("close");
+    this.emit("close", reason);
   }
 }

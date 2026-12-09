@@ -53,9 +53,9 @@
  * reg (`rtc_retry_login` → `ClientRetryLogin`), never within 8 s of the last retry or token refresh. A request the
  * server leaves unanswered for 5 s is not resent otherwise: the app's timeout scan has no caller.
  *
- * 5. CALL (kind 2, header byte 15 = 2, byte 18 = 1, byte 44 = the process-wide call counter from 1) on a UDP socket
- *    of its own per call, body kind 7 = {@link callBody} of the session uuid and the contact_id, attach = the
- *    call JSON under the session key. The sealed packet goes out again unchanged on {@link nextCallRepeat}.
+ * 5. CALL (kind 2, header byte 15 = 2, byte 18 = 1, byte 44 = the process-wide call counter from 1) on the UDP socket
+ *    of its call type, shared by that type's calls, each to the server it was placed on; body kind 7 =
+ *    {@link callBody} of the session uuid and the contact_id, attach = the call JSON under the session key. The sealed packet goes out again unchanged on {@link nextCallRepeat}.
  * 6. Answers on that socket, by status: 100 Trying = `turn`, once; 200 = `ftv`, `pbsdp` (else `transport_caps`) and
  *    `turn` if no Trying came, then once per session the ack (kind 3, fresh ts and seq, byte 43 echoed, body =
  *    {@link callBodyHead}). Any other status deletes only the session, unless header byte 13 is in 4..8: then 480
@@ -67,7 +67,7 @@
  *    on it whose attach, decrypted then base64-decoded, is `{"file_candidate_num": n}` acks our candidate n.
  *    An INFO of ours (kind 4, byte 15 = 0, byte 18 = 1, byte 44 = 1 for a candidate) goes out once on the call socket,
  *    its attach JSON under the session key. The call's ICE reaching connected ends the CALL repeat.
- * 8. Hang-up of a PRIV1 or PM call sends nothing: the session and its socket close.
+ * 8. Hang-up of a PRIV1 or PM call sends nothing: the session closes, and its socket with the type's last call.
  */
 import { EventEmitter } from "node:events";
 import { createSocket, type Socket } from "node:dgram";
@@ -251,6 +251,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
    */
   private readonly fo = { sent: 0, alive: 0, switched: 0, run: 0, rediscovered: 0, rounds: 0, relogin: false };
   private readonly calls = new Map<string, RtcCall>();
+  private readonly callSockets = new Map<number, Socket>();
 
   /** `Webrtc_SignalInit`: import the cached servers, add the cached login's and the device record's, pick the server. */
   constructor(private readonly opts: RtcSignalOptions) {
@@ -324,7 +325,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     const c: RtcCall = {
       type,
       packet,
-      socket: this.signalSocket(),
+      socket: this.callSocket(type),
       host: s.ip,
       start: Math.floor(Date.now() / 1000),
       session: true,
@@ -405,13 +406,22 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     return createSocket("udp4").on("message", (msg) => this.onDatagram(msg));
   }
 
-  /** End a call: a PRIV1 or PM hang-up sends nothing, the session and its socket close. */
+  /** A call type's socket (`EndpointSendCommonCallData`'s per-type slot), opened by its first call. */
+  private callSocket(type: number): Socket {
+    let s = this.callSockets.get(type);
+    if (!s) this.callSockets.set(type, (s = this.signalSocket()));
+    return s;
+  }
+
+  /** End a call: a PRIV1 or PM hang-up sends nothing, the session closes, and its socket with the type's last call. */
   hangup(uuid: string): void {
     const c = this.calls.get(uuid);
     if (!c) return;
     clearTimeout(c.timer);
     clearTimeout(c.noReply);
     this.calls.delete(uuid);
+    if ([...this.calls.values()].some((x) => x.socket === c.socket)) return;
+    this.callSockets.delete(c.type);
     c.socket.close();
   }
 

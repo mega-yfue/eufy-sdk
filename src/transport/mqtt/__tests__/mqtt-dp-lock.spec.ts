@@ -195,13 +195,12 @@ describe("a lock service write", () => {
       const raw = { head: { cmd: 8 }, payload: JSON.stringify({ trans: reply }) };
       mqtt.emit("message", { topic: `cmd/eufy_security/T8531/${SN}/res`, raw });
     });
-  /** The lock: the settings read answered with the do-not-disturb fields, a write with `status`, at `skew` off. */
+  /** The lock: the settings read answered with `settings` (the do-not-disturb fields), a write with `status`, at `skew` off. */
   const lock =
-    (status: number, skew = 0) =>
+    (status: number, skew = 0, settings = [0xbd, 1, 1, 0xbe, 2, 0x16, 0, 0xbf, 2, 7, 0x1e]) =>
     (t: any) => {
       const op = parseInt(t.payload.lock_payload.slice(14, 18), 16) & 0x7ff;
-      const plain =
-        op === 53 ? Buffer.from([0, 0xbd, 1, 1, 0xbe, 2, 0x16, 0, 0xbf, 2, 7, 0x1e]) : Buffer.from([status]);
+      const plain = op === 53 ? Buffer.from([0, ...settings]) : Buffer.from([status]);
       const time = t.payload.time + skew;
       return {
         dev_sn: SN,
@@ -256,6 +255,31 @@ describe("a lock service write", () => {
       [0xa5, "09"],
       [0xa6, "071e"],
     ]);
+  });
+
+  it("writes auto-lock's door-state check as read, and as the app's 0 where the lock reports none (C33)", async () => {
+    const autoLock = { ...volume, fields: [volume.fields[0], { tag: 0xa4, value: Buffer.from([1]) }] };
+    const head = [0xa1, 1, 1, 0xa2, 2, 0x1e, 0, 0xa3, 1, 0, 0xa4, 2, 0x16, 0, 0xa5, 2, 7, 0x1e];
+    for (const [tail, check] of [
+      [[0xb4, 1, 1], "01"], // C30: ... ad, then b4
+      [[0xb2, 1, 0], "00"], // C33: ... ad, then b2 (privacy mode), no b4
+    ] as const) {
+      const { router, mqtt } = lockRouter();
+      answering(mqtt as any, lock(0, 0, [...head, ...tail]));
+      await expect(router.dispatchCommand(SN, { ...autoLock, preserve: [0xa2, 0xa3, 0xa4, 0xa5, 0xb4] })).resolves.toBe(
+        true,
+      );
+      const p = decode((mqtt.publish.mock.calls[1] as unknown as [string, string])[1]).trans.payload;
+      const plain = decryptFf09Frame({
+        lockPayload: p.lock_payload,
+        keyTime: p.time,
+        adminUserId: ADMIN,
+        deviceSn: SN,
+      });
+      expect(
+        [...walkFf09Tlv(plain, 0, plain.length)].filter(([tag]) => tag > 0xa4).map(([, v]) => v.toString("hex")),
+      ).toEqual(["1e00", "00", "1600", "071e", check]);
+    }
   });
 
   it("is not done on a non-zero result, nor on an answer to another request's time, and is not sent again", async () => {

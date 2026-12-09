@@ -74,19 +74,21 @@ describe("RtcSignalClient call", () => {
     return body;
   }
 
-  it("hanging up one PM call leaves a sibling call's socket open", () => {
+  it("two PM calls in the same ms are two sessions on one socket, closed with the last one's hang-up", () => {
     vi.useFakeTimers();
     const closed = vi.spyOn(Socket.prototype, "close");
     const a = client.call(6);
-    vi.advanceTimersByTime(1);
     const b = client.call(6);
-    const [sa, sb] = [sent[0]!.socket, sent[1]!.socket];
-    expect(sa).not.toBe(sb);
+    expect(a.uuid).not.toBe(b.uuid);
+    const socket = sent[0]!.socket;
+    expect(sent[1]!.socket).toBe(socket);
     client.hangup(a.uuid);
-    expect(closed.mock.contexts).toEqual([sa]);
+    expect(closed).not.toHaveBeenCalled();
     sent.length = 0;
-    station(sb, 4, 0, b.uuid, { candidate: "" });
-    expect(sent.map((s) => s.socket)).toEqual([sb]);
+    station(socket, 4, 0, b.uuid, { candidate: "" });
+    expect(sent.map((s) => s.socket)).toEqual([socket]);
+    client.hangup(b.uuid);
+    expect(closed.mock.contexts).toEqual([socket]);
   });
 
   it("sends the PM CALL: header, uuid, contact, the attach JSON in the app's key order", () => {

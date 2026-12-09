@@ -389,7 +389,8 @@ function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
 /**
  * `lock` — smart lock. `locked` reports lock state via param 6000 (4=locked, 3=unlocked);
  * a device that reports no stable state param carries its transitions on the `lockState` event instead,
- * whose payload names the decoded `locked`.
+ * whose payload names the decoded `locked`. A lock or unlock push also lands as 6000, as the app writes the
+ * lock status notify into its param cache; the command's ack carries no state.
  */
 export const LOCK: CapabilityModule = {
   capability: "lock",
@@ -397,6 +398,8 @@ export const LOCK: CapabilityModule = {
   members: LOCK_MEMBERS,
   properties: propertiesOf(LOCK_MEMBERS),
   decodeState(signal) {
+    const pushed = decodeLockTransition(signal).locked;
+    if (pushed !== undefined) return { params: { 6000: pushed ? "4" : "3" } };
     const report = nativeReport(signal);
     if (!report) return null;
     const params: Record<number, string> = {};

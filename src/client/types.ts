@@ -16,6 +16,7 @@ import type { BizMapFrame } from "../transport/mqtt/biz-stream.js";
 import type { VacuumMapSnapshot } from "../model/index.js";
 import type { PushEvent, RawPushMessage } from "../transport/push/types.js";
 import type { AvailabilityObservation, EufyDevice, RealtimeMessage } from "../core/types.js";
+import type { P2PCloseReason } from "../core/contracts.js";
 
 /** Count-only startup status for one auto-managed realtime transport plane. */
 export interface RealtimePlaneReadiness {
@@ -91,9 +92,10 @@ export interface EufyMegaOptions extends MegaClientConfig {
   /**
    * Auto-manage connectivity (default `true`). When on, a successful {@link EufyMega.login} brings up
    * the always-on event channels itself — FCM push + secure MQTT (if the account has appliances) — and
-   * eagerly warms P2P only for **wired** stations (HomeBases / mains cameras). Battery cameras stay
-   * detached until a command / stream — or a pre-warm the caller opted into via {@link
-   * EufyMegaOptions.prewarmEvents} — needs them, and idle-detach afterwards. The host calls no
+   * eagerly warms P2P only for **wired** stations (HomeBases / mains cameras). Battery cameras are reached when a
+   * command, a stream, a pre-warm opted into via {@link EufyMegaOptions.prewarmEvents} or a {@link EufyMega.getDevices}
+   * params read needs them, and end their session themselves afterwards; a session that ends is reopened at once
+   * unless the station's model is on the app's no-reconnect list. The host calls no
    * `connect*` — connectivity is transport-agnostic. Set `false` to manage nothing automatically
    * (advanced/testing).
    */
@@ -109,20 +111,6 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * cloud record never wait.
    */
   stateSnapshotMs?: number;
-  /**
-   * Idle window in ms before an on-demand P2P session to a **battery** station is closed so the device
-   * can sleep (default 300000 = 5 min). Wired stations stay persistent.
-   */
-  p2pIdleMs?: number;
-  /**
-   * How long a speculative pre-warm holds the session it opened, in ms (default 28000). Applies only to
-   * the events {@link EufyMegaOptions.prewarmEvents} opts into; pre-warm is off until then.
-   *
-   * When the window expires with nothing attached, the session does not close — the hold is released and
-   * the station's own idle window takes over, which for a battery station is {@link
-   * EufyMegaOptions.p2pIdleMs} (5 min by default). Budget an unattended pre-warm at the sum of the two.
-   */
-  prewarmMs?: number;
   /**
    * How often to re-read the cloud device list and emit a semantic event for each param that changed
    * (default 600000 = 10 min). Set `0` to disable polling entirely.
@@ -147,14 +135,13 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * events. An event from a device that is not a camera pre-warms the station behind it, which for an
    * attached sensor is its HomeBase.
    *
-   * **One camera pays for it.** Wired stations are warmed at login and never idle-detach, and an attached
+   * **One camera pays for it.** Wired stations are warmed at login and stay open, and an attached
    * camera's session lives on its wired base — so the only station a pre-warm genuinely opens is a
    * standalone battery camera, the device class the on-demand session lifecycle exists to let sleep.
    * {@link EufyMegaOptions.prewarmTiers} is how that class is spared while keeping the opt-in.
    *
-   * **An unwatched pre-warm costs more than its window**, per {@link EufyMegaOptions.prewarmMs}: the hold
-   * expiring arms the station's idle window instead of closing the session, and a second qualifying event
-   * inside that tail restarts it.
+   * **An unwatched pre-warm lasts until the camera ends the session**, after the ping window runs out; a
+   * second qualifying event inside it starts the window again.
    *
    * **Frequency is a property of the installation, not of the event name.** A camera set to report human
    * detection only fires `personDetected` as often as a busier one fires raw `motion`, so the rate is the
@@ -167,7 +154,7 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * pre-warmed as `wired`, because that base's session is the one being held.
    *
    * `["wired"]` keeps the opt-in and spends no battery: it is close to a no-op, since wired stations are
-   * already warmed at login and never idle-detach, so it only bites after a session drops.
+   * already warmed at login and stay open, so it only bites after a session drops.
    */
   prewarmTiers?: PowerTier[];
   /**
@@ -363,7 +350,8 @@ export type EufyMegaEventMap = {
   availability: [observation: AvailabilityObservation];
   // P2P lifecycle + raw frame.
   p2pConnect: [stationSn: string];
-  p2pClose: [stationSn: string];
+  /** A station's P2P session closed, and why: see {@link P2PCloseReason}. */
+  p2pClose: [stationSn: string, reason: P2PCloseReason];
   p2pLevel2Ready: [info: { stationSn: string; cipherId: number }];
   p2p: [frame: P2PFrame];
   // Push lifecycle + raw normalized push.

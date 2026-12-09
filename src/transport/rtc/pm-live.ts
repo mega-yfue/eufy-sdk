@@ -1,6 +1,6 @@
 /**
  * Live view over the vendor app's PrivMedia (PM) call: the live commands as `ANKE` RTCP APP frames, the station's
- * RTP video turned into Annex-B access units, its Opus audio, and talkback Opus back.
+ * RTP video turned into Annex-B access units, its AAC audio, and talkback AAC back.
  *
  * `ANKE` frame, all fields little-endian: u32 magic 0x12345678, u32 seq, u8 type, 3 bytes 0xAA, u32 payload length,
  * u32 checksum (the byte sum of bytes 0..15 and the payload, wrapping), then the payload. Type 1 carries data, 2
@@ -9,13 +9,16 @@
  * station's frames arrive as RTCP whose bytes 8..11 read `AZWC`, the frame from byte 12. RTP and RTCP are plain both
  * ways: the app's SRTP session passes every packet through unchanged.
  *
- * Audio is the offer's `a=rtpmap:111 opus/48000/2`: each payload one Opus packet.
+ * Audio arrives under the offer's `a=rtpmap:111 opus/48000/2`, but each payload is one AAC frame: the app's NetEq
+ * builds every receive decoder as its AAC decoder (16 kHz mono), whatever the payload type names, and takes a frame
+ * opening with an ADTS sync (`FF Fx`) as AAC-LC, anything else as a raw AAC-ELD unit.
  */
 import { randomInt } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { LiveStreamHandle } from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { hasIdr } from "../p2p/annexb.js";
+import { AAC_ELD_AUDIO_SPECIFIC_CONFIG } from "../p2p/audio-frame.js";
 import { MAGIC_WORD } from "../p2p/codec.js";
 import { traceLiveStart } from "../p2p/live-trace.js";
 import type { RtcCallSdp } from "./call.js";
@@ -26,11 +29,16 @@ import { RtpDepacketizer, idrAt, mediaOpen, mediaSeal, rtpPayload } from "./rtp.
 const MAGIC = 0x12345678;
 const AZWC = 0x415a5743;
 const VIDEO_PT: Record<number, "h264" | "h265"> = { 97: "h265", 99: "h264" };
-const OPUS_PT = 111;
+/** The station's audio payload type (the offer's `opus/48000/2`); talkback leaves under the app's AAC encoder's 103. */
+const AUDIO_PT = 111;
+const TALK_PT = 103;
 /** How many audio payloads {@link RtcPmLiveStream} describes at debug per stream. */
 const AUDIO_LOG_PACKETS = 20;
 /** How far in ms a live-stream trailer timestamp may lie ahead of the clock: 100 years of 365.25 days. */
 const TRAILER_AHEAD = 3155760000000n;
+
+/** Whether an AAC unit opens with an ADTS sync, the app's test for AAC-LC (anything else is AAC-ELD). */
+const isAdts = (unit: Buffer): boolean => unit[0] === 0xff && unit[1]! >= 0xf0;
 
 /** The app's media AES-GCM gate (`RTCSdkClient.setDeviceVersion`, `isEncVersion`); any other model always encrypts. */
 const MEDIA_GCM: Record<string, (v: number) => boolean> = {
@@ -193,12 +201,16 @@ export interface RtcPmLiveOptions {
  * bytes before it, a u64 LE ms timestamp no further than 100 years ahead of the clock, go with it. A key frame of 17
  * bytes or more with its IDR NAL header past offset 0 is then opened from that header + 2, and dropped when it does
  * not open. After a drop, units wait for the next key frame. Audio (payload type 111) carries the same trailer and,
- * with `gcm`, is opened whole; a payload whose tag fails goes on deciphered all the same, as the app inserts it.
+ * with `gcm`, is opened whole; a payload whose tag fails goes on deciphered all the same, as the app inserts it. An
+ * audio packet whose RTP seq is not past the last one emitted is a repeat, and dropped.
  */
 export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private readonly anke: Anke;
   private readonly logger: Logger;
   private audioLogged = 0;
+  private audioSeq?: number;
+  /** Video units delivered, and dropped after depacketising: channel trailer, key frame tag, waiting for a key frame. */
+  private readonly video = { units: 0, channel: 0, tag: 0, waitKey: 0, logged: false };
   private readonly seal?: { key: Buffer; counter: RtcCommandCounter };
   private readonly units = new Map<number, RtpDepacketizer>();
   private running = false;
@@ -216,6 +228,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   };
   private readonly onClose = () => {
     this.closed = true;
+    this.logVideo();
     this.anke.close();
     this.fail(new Error("rtc pm live: session closed"));
   };
@@ -250,6 +263,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (!this.running) return;
     this.running = false;
     this.agent.off("connected", this.onConnected);
+    this.logVideo();
     void this.command(this.opts.stop());
     this.emit("stop");
   }
@@ -260,21 +274,21 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   }
 
   /**
-   * Send one talkback Opus packet as the app's audio track does: RTP payload type 111 under the call's audio SSRC,
-   * sealed whole with `gcm`, no trailer. ponytail: one 20 ms packet per call (timestamp + 960), read the TOC if a
-   * host sends other durations.
+   * Send one talkback AAC unit as the app's audio track does: RTP payload type 103 under the call's audio SSRC,
+   * sealed whole with `gcm`, no trailer, the timestamp stepping by the unit's 16 kHz samples (an ADTS frame 1024, a
+   * raw AAC-ELD unit 480).
    */
-  sendAudio(packet: Buffer): void {
+  sendAudio(unit: Buffer): void {
     const h = Buffer.alloc(12);
     h[0] = 0x80;
-    h[1] = OPUS_PT | (this.talkSeq === undefined ? 0x80 : 0);
+    h[1] = TALK_PT | (this.talkSeq === undefined ? 0x80 : 0);
     this.talkSeq = ((this.talkSeq ?? randomInt(0x10000)) + 1) & 0xffff;
-    this.talkTs = ((this.talkTs ?? randomInt(2 ** 32)) + 960) >>> 0;
+    this.talkTs = ((this.talkTs ?? randomInt(2 ** 32)) + (isAdts(unit) ? 1024 : 480)) >>> 0;
     h.writeUInt16BE(this.talkSeq, 2);
     h.writeUInt32BE(this.talkTs, 4);
     h.writeUInt32BE(this.opts.call.audio >>> 0, 8);
     const { key, iv } = this.opts.call;
-    this.agent.write(Buffer.concat([h, this.opts.gcm ? mediaSeal(key, iv, packet) : packet]));
+    this.agent.write(Buffer.concat([h, this.opts.gcm ? mediaSeal(key, iv, unit) : unit]));
   }
 
   /**
@@ -308,7 +322,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
       return;
     }
     if (!this.running) return;
-    if (pt === OPUS_PT) return this.onAudio(rtpPayload(p));
+    if (pt === AUDIO_PT) return this.onAudio(p);
     const codec = VIDEO_PT[pt];
     if (!codec) return;
     let units = this.units.get(pt);
@@ -338,35 +352,56 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     return unit.subarray(0, unit.length - (unit.length >= 9 && unit.readBigUInt64LE(unit.length - 9) <= ahead ? 9 : 1));
   }
 
-  private onAudio(payload: Buffer | undefined): void {
+  private onAudio(packet: Buffer): void {
+    const payload = rtpPayload(packet);
     const data = payload && this.untrail(payload);
     const plain = data && (this.opts.gcm ? mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0, true) : data);
-    if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(payload, data, plain);
-    if (plain) this.emit("audio", { codec: "opus", data: plain });
+    if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
+    const seq = packet.readUInt16BE(2);
+    const ahead = this.audioSeq === undefined ? 1 : (seq - this.audioSeq) & 0xffff;
+    if (!plain || !ahead || ahead >= 0x8000) return;
+    this.audioSeq = seq;
+    if (isAdts(plain)) this.emit("audio", { codec: "aac-lc", data: plain });
+    else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG });
   }
 
-  /** The first audio payloads' shape at debug, to tell the codec the station sends: no key material, 4 bytes of it. */
-  private logAudio(payload: Buffer, data: Buffer | undefined, plain: Buffer | undefined): void {
+  /**
+   * The first audio payloads' shape at debug, no key material, 4 bytes of it; the RTP seq and timestamp tell a
+   * resent packet (same seq) from a frame sent again (same timestamp) and the station's rate (timestamp step).
+   */
+  private logAudio(packet: Buffer, payload: Buffer, data: Buffer | undefined, plain: Buffer | undefined): void {
     this.audioLogged++;
     const tag =
       !data || !this.opts.gcm ? "off" : mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0) ? "ok" : "failed";
     const trailer = data ? payload.length - data.length : "channel-mismatch";
     this.logger.debug(
-      `[rtc-pm] audio #${this.audioLogged} payload=${payload.length} trailer=${trailer} gcm=${tag} head=${plain?.subarray(0, 4).toString("hex") ?? "-"}`,
+      `[rtc-pm] audio #${this.audioLogged} seq=${packet.readUInt16BE(2)} ts=${packet.readUInt32BE(4)} payload=${payload.length} trailer=${trailer} gcm=${tag} head=${plain?.subarray(0, 4).toString("hex") ?? "-"}`,
+    );
+  }
+
+  /** Once per view, at debug: what became of its video, to tell loss on the path from a unit refused here. */
+  private logVideo(): void {
+    if (!this.startedAt || this.video.logged) return;
+    this.video.logged = true;
+    const rtpDropped = [...this.units.values()].reduce((n, u) => n + u.dropped, 0);
+    const { units, channel, tag, waitKey } = this.video;
+    this.logger.debug(
+      `[rtc-pm] video: ${units} units delivered; dropped ${rtpDropped} for an RTP gap, ${channel} for the channel trailer, ${tag} for the key frame tag, ${waitKey} waiting for a key frame`,
     );
   }
 
   private onUnit(codec: "h264" | "h265", unit: Buffer, timestamp: number): void {
     const keyframe = hasIdr(unit, codec);
-    if (!keyframe && this.waitKey) return;
+    if (!keyframe && this.waitKey) return void this.video.waitKey++;
     let data = this.untrail(unit);
-    if (!data) return void (this.waitKey = true);
+    if (!data) return void ((this.waitKey = true), this.video.channel++);
     const idr = keyframe && this.opts.gcm && data.length >= 17 ? idrAt(data, codec) : -1;
     if (idr >= 1) {
       const plain = mediaOpen(this.opts.call.key, this.opts.call.iv, data, idr + 2);
-      if (!plain) return void (this.waitKey = true);
+      if (!plain) return void ((this.waitKey = true), this.video.tag++);
       data = plain;
     }
+    this.video.units++;
     if (keyframe) this.waitKey = false;
     if (!this.firstUnit) traceLiveStart(this.logger, { phase: "first-video-unit", keyframe });
     if (keyframe && !this.firstKey) traceLiveStart(this.logger, { phase: "first-keyframe" });

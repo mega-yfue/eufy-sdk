@@ -108,6 +108,18 @@ function layers(onFrame?: RtcCommandRouterDeps["onFrame"], sessionPerCamera?: bo
 }
 
 const u32 = (...v: number[]) => Buffer.from(new Uint32Array(v).buffer);
+
+/** A channel-3 view's first frames: a key frame, then an audio frame (ADTS unless `audio` says otherwise). */
+function showView(agent: { emit(e: "data", p: Buffer): unknown }, audio = Buffer.from("fff15080", "hex")) {
+  const idr = Buffer.alloc(22);
+  idr.writeUInt32BE(0x80e30001);
+  idr.writeUInt32BE(9000, 4);
+  idr[12] = 0x65;
+  idr.writeBigUInt64LE(BigInt(Date.now()), 13);
+  idr[21] = 3;
+  agent.emit("data", idr);
+  agent.emit("data", Buffer.concat([Buffer.from("806f0002000023280000000a", "hex"), audio, Buffer.from([3])]));
+}
 /** A notify's 16-byte `XZYH` header for `cmd` on `channel`. */
 const head = (cmd: number, channel: number) => {
   const h = Buffer.alloc(16);
@@ -487,28 +499,22 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
-  it("talks inside a T9000 camera's view: 1005/1006 over the data channel, Opus as plain RTP on the PM call", async () => {
+  it("talks inside a T9000 camera's view: 1005/1006 over the data channel, its audio's AAC as plain RTP on the PM call", async () => {
     const { router, agent, data } = layers();
     const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;
     const talkStop = { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" } as const;
     const route = { ...ROUTE, version: 4000, live: { ...NVR_LIVE!, talkStart, talkStop } };
     const opening = router.mediaProviderFor(route).talkback!();
     await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
-    const idr = Buffer.alloc(22);
-    idr.writeUInt32BE(0x80e30001);
-    idr.writeUInt32BE(9000, 4);
-    idr[12] = 0x65;
-    idr.writeBigUInt64LE(BigInt(Date.now()), 13);
-    idr[21] = 3;
-    agent.emit("data", idr);
+    showView(agent, Buffer.from("e1d0", "hex"));
     const talk = await opening;
-    expect(talk.codec).toBe("opus");
+    expect(talk.codec).toBe("aac-eld");
     await vi.waitFor(() => expect(data.command).toHaveBeenLastCalledWith(1005, u32(3), 3, 0));
-    const opus = Buffer.from("one opus packet");
-    talk.write(opus);
-    await vi.waitFor(() => expect((agent.write.mock.calls.at(-1)![0] as Buffer)[1]).toBe(0x80 | 111));
+    const eld = Buffer.from("one eld unit");
+    talk.write(eld);
+    await vi.waitFor(() => expect((agent.write.mock.calls.at(-1)![0] as Buffer)[1]).toBe(0x80 | 103));
     const rtp = agent.write.mock.calls.at(-1)![0] as Buffer;
-    expect([rtp[0], rtp.readUInt32BE(8), rtp.subarray(12)]).toEqual([0x80, CALL.audio, opus]);
+    expect([rtp[0], rtp.readUInt32BE(8), rtp.subarray(12)]).toEqual([0x80, CALL.audio, eld]);
     await talk.stop();
     expect(data.command).toHaveBeenLastCalledWith(1006, u32(3), 3, 0);
     router.close();
@@ -522,15 +528,9 @@ describe("RtcCommandRouter on the native layers", () => {
     const route = { ...ROUTE, version: 4000, live: { ...NVR_LIVE!, talkStart, talkStop } };
     const opening = router.mediaProviderFor(route).talkback!();
     await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
-    const idr = Buffer.alloc(22);
-    idr.writeUInt32BE(0x80e30001);
-    idr.writeUInt32BE(9000, 4);
-    idr[12] = 0x65;
-    idr.writeBigUInt64LE(BigInt(Date.now()), 13);
-    idr[21] = 3;
-    agent.emit("data", idr);
+    showView(agent, Buffer.from("e1d0", "hex"));
     const talk = await opening;
-    const audio = () => agent.write.mock.calls.filter(([p]) => ((p as Buffer)[1]! & 0x7f) === 111);
+    const audio = () => agent.write.mock.calls.filter(([p]) => ((p as Buffer)[1]! & 0x7f) === 103);
     talk.write(Buffer.from("before the start"));
     await new Promise((r) => setTimeout(r, 100));
     expect([data.command.mock.calls.length, audio().length]).toEqual([0, 0]);
@@ -553,13 +553,7 @@ describe("RtcCommandRouter on the native layers", () => {
     const route = { ...ROUTE, version: 4000, live: { ...NVR_LIVE!, talkStart, talkStop } };
     const opening = router.mediaProviderFor(route).talkback!();
     await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
-    const idr = Buffer.alloc(22);
-    idr.writeUInt32BE(0x80e30001);
-    idr.writeUInt32BE(9000, 4);
-    idr[12] = 0x65;
-    idr.writeBigUInt64LE(BigInt(Date.now()), 13);
-    idr[21] = 3;
-    agent.emit("data", idr);
+    showView(agent);
     const talk = await opening;
     const failed = new Promise<Error>((r) => talk.on("error", r));
     expect((await failed).message).toContain("did not take start_intercom");
@@ -578,13 +572,7 @@ describe("RtcCommandRouter on the native layers", () => {
     const opening = router.mediaProviderFor({ ...ROUTE, version: 4000, live: { ...NVR_LIVE!, talkStart, talkStop } })
       .talkback!();
     await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
-    const idr = Buffer.alloc(22);
-    idr.writeUInt32BE(0x80e30001);
-    idr.writeUInt32BE(9000, 4);
-    idr[12] = 0x65;
-    idr.writeBigUInt64LE(BigInt(Date.now()), 13);
-    idr[21] = 3;
-    agent.emit("data", idr);
+    showView(agent);
     const talk = await opening;
     const failed = new Promise<Error>((r) => talk.on("error", r));
     expect((await failed).message).toContain("did not take start_intercom");

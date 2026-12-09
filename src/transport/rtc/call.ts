@@ -52,11 +52,15 @@ export function sdpInfo(flag: number): { info: Buffer } & RtcCallSdp {
   return { info, ...s };
 }
 
-/** `FF00` ‖ call type ‖ the first 31 hex chars of md5(sn, app id, did, lic, µs time, call type). */
+let lastUs = 0;
+
+/**
+ * `FF00` ‖ call type ‖ the first 31 hex chars of md5(sn, app id, did, lic, µs time, call type). The µs time rises by
+ * one at least per call: two calls placed in the same ms (one per camera) would otherwise share a session.
+ */
 export function callUuid(type: number, sn: string, appId: string, did: string, lic: string): string {
-  const md5 = createHash("md5")
-    .update(`${sn}${appId}${did}${lic}${Date.now() * 1000}${type}`)
-    .digest("hex");
+  lastUs = Math.max(Date.now() * 1000, lastUs + 1);
+  const md5 = createHash("md5").update(`${sn}${appId}${did}${lic}${lastUs}${type}`).digest("hex");
   return `FF00${type}${md5.slice(0, 31)}`;
 }
 

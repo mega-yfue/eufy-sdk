@@ -238,6 +238,13 @@ export interface RecordingDownload {
 export type LiveStreamStartFailureReason = "warm-timeout" | "source-error" | "source-ended";
 
 /**
+ * Why a P2P session closed, as the app's CS2 layer tells them apart: `peer-closed` when the device sent END
+ * (PPCS `-12`), `timed-out` when six ALIVEs in a row went unanswered (PPCS `-13`), `local` for a close this
+ * side made.
+ */
+export type P2PCloseReason = "peer-closed" | "timed-out" | "local";
+
+/**
  * How far the media source got before it failed.
  *
  * `awaiting-first-frame` means the source delivered nothing at all; `audio-only` means it delivered audio
@@ -684,15 +691,16 @@ export interface ReceivedVideoFrame {
  * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame as a
  * byte in the `CMD_AUDIO_FRAME` header — unlike video, nothing is sniffed. These are the three values
  * the v6 app accepts (`AudioReader.setAudioSpecificConfig`: 0 → `mp4a.40.2`, 2 → G.711 A-law,
- * 7 → `mp4a.40.39`); it fails the stream on anything else. Over RTC it is the offer's only audio codec, `opus`.
+ * 7 → `mp4a.40.39`); it fails the stream on anything else. Over RTC the app's decoder reads the frame: an ADTS sync
+ * is `aac-lc`, anything else `aac-eld`.
  */
-export type AudioCodec = "aac-lc" | "aac-eld" | "g711a" | "opus";
+export type AudioCodec = "aac-lc" | "aac-eld" | "g711a";
 
 /**
- * The codec a camera's speaker plays: `opus` over RTC, else `aac-eld` on a camera whose speaker plays it, `aac-lc`
- * otherwise.
+ * The codec a camera's speaker plays: over RTC the codec its live audio carries, else `aac-eld` on a camera whose speaker
+ * plays it, `aac-lc` otherwise.
  */
-export type TalkbackCodec = Extract<AudioCodec, "aac-lc" | "aac-eld" | "opus">;
+export type TalkbackCodec = Extract<AudioCodec, "aac-lc" | "aac-eld">;
 
 /**
  * One audio access unit, carrying the codec the station declared for it.
@@ -705,8 +713,8 @@ export type TalkbackCodec = Extract<AudioCodec, "aac-lc" | "aac-eld" | "opus">;
 export type LiveAudioFrame =
   | {
       /** Codec declared in the frame header. */
-      codec: "aac-lc" | "g711a" | "opus";
-      /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`, one Opus packet (48 kHz, RFC 7587) for `opus`. */
+      codec: "aac-lc" | "g711a";
+      /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`. */
       data: Buffer;
       config?: undefined;
     }
@@ -848,7 +856,9 @@ export interface LiveStreamConsumer extends LiveStreamHandle {
   on(event: "video", listener: (frame: LiveVideoFrame) => void): this;
   /** One audio access unit, in the codec the station declared for it. */
   on(event: "audio", listener: (frame: LiveAudioFrame) => void): this;
-  on(event: "start" | "stop", listener: () => void): this;
+  on(event: "start", listener: () => void): this;
+  /** The stream is over. Carries the session's {@link P2PCloseReason} when the P2P session closing ended it. */
+  on(event: "stop", listener: (reason?: P2PCloseReason) => void): this;
   /** Why this consumer's stream is over, including a warm-up that never produced a keyframe. */
   on(event: "error", listener: (err: Error) => void): this;
   /** Battery-budget elapsed — extend to keep streaming or let it auto-stop (battery cameras only). */
@@ -1080,14 +1090,12 @@ export interface AacEncoder {
  *    irrelevant; frames are recovered from the stream. With an {@link AacEncoder}, `write` takes 16-bit
  *    little-endian mono PCM at 16 kHz instead.
  *  - **`aac-eld`:** one raw AAC-ELD access unit with LD-SBR (16 kHz, mono, 512 samples) per `write`, or per
- *    object-mode `writable()` write. No encoder applies.
- *  - **`opus`:** one 20 ms Opus packet (RFC 7587, 48 kHz) per `write` or object-mode `writable()` write. No encoder
- *    applies.
+ *    object-mode `writable()` write; over RTC 480 samples. No encoder applies.
  *
  * An `aac-lc` stream at another rate or channel count is rejected rather than resampled. An `aac-eld` unit longer
  * than the device accepts is refused with an `error`.
  *
- * Frames are **paced** at their own playback rate (64 ms for `aac-lc`, 32 ms for `aac-eld`, 20 ms for `opus`) rather than flushed as
+ * Frames are **paced** at their own playback rate (64 ms for `aac-lc`, 32 ms for `aac-eld`, 30 ms over RTC) rather than flushed as
  * fast as they arrive, so feeding a file plays it at speed instead of overrunning the device. A live source keeps
  * the queue near-empty and is unaffected.
  *
@@ -1101,14 +1109,14 @@ export interface AacEncoder {
  */
 export interface TalkbackHandle {
   /**
-   * The codec this camera's speaker plays: `opus` over RTC; else `aac-eld` on a camera whose speaker plays it and
-   * whose stream on the same media session carries `aac-eld`, `aac-lc` otherwise, including when that stream carries
-   * no audio. It decides what {@link write} and {@link writable} take.
+   * The codec this camera's speaker plays: over RTC the codec its live view's audio carries; else `aac-eld` on a camera
+   * whose speaker plays it and whose stream on the same media session carries `aac-eld`; `aac-lc` otherwise, including
+   * when that stream carries no audio. It decides what {@link write} and {@link writable} take.
    */
   readonly codec: TalkbackCodec;
   /**
-   * Queue audio: ADTS frames or PCM for `aac-lc`, one access unit per call for `aac-eld`, one packet per call for
-   * `opus`. Partial ADTS frames are held.
+   * Queue audio: ADTS frames or PCM for `aac-lc`, one access unit per call for `aac-eld`. Partial ADTS frames are
+   * held.
    */
   write(chunk: Buffer): void;
   /**

@@ -4,7 +4,7 @@
 
 /**
  * A restartable single-shot timer — the arm / cancel / re-arm pattern the P2P lifecycle repeats in
- * several places (session idle-detach, stream linger, battery budget + its grace, the warm-up
+ * several places (stream linger, battery budget + its grace, the warm-up
  * deadline). {@link arm} (re)schedules, replacing any pending fire; {@link cancel} clears it; the
  * handle clears itself right before firing so {@link pending} reads `false` inside the callback. The
  * timer is `unref`'d so a pending fire never keeps the process alive.

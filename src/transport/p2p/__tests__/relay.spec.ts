@@ -16,7 +16,7 @@ import {
 /**
  * A station a direct path cannot reach is connected through a PPCS relay, in the vendor client's order:
  * ListReq_DSK → LIST_REQ_ACK → RLY_HELLO → RLY_HELLO_ACK → RLY_PORT → RLY_PORT_ACK → RLY_REQ → RLY_RDY,
- * starting once the lookup server has acknowledged the P2P request for more than 24 lookup rounds.
+ * starting on the first lookup round at least 250 ms after the lookup server accepts the P2P request.
  */
 const STATION_SN = "T8000P0000000000";
 const P2P_DID = "XXXXXXX-000000-XXXXX";
@@ -52,7 +52,7 @@ function loopbackRecord(port: number): Buffer {
 }
 
 describe("PPCS relay fallback", () => {
-  it("connects through the relay a cloud lookup server lists, with the relay as the peer, after the acknowledged rounds", async () => {
+  it("connects through the relay a cloud lookup server lists, with the relay as the peer, within two rounds of the accepted request", async () => {
     const cloud = await peer();
     const relay = await peer();
     const relayed = await peer();
@@ -60,7 +60,7 @@ describe("PPCS relay fallback", () => {
     let requested: Buffer | undefined;
     let hellos = 0;
     const connected = vi.fn();
-    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
     const session = new P2PSession({
       stationSn: STATION_SN,
       p2pDid: P2P_DID,
@@ -95,70 +95,12 @@ describe("PPCS relay fallback", () => {
     });
     try {
       await session.connect();
-      await elapse(23_000);
-      expect(hellos).toBe(0);
-      await elapse(4_000);
+      await elapse(2_000);
+      expect(hellos).toBeGreaterThan(0);
       expect(connected).toHaveBeenCalledOnce();
       expect(requested!.subarray(4, 24)).toEqual(p2pDidToBuffer(P2P_DID));
       expect(requested!.subarray(24, 40)).toEqual(loopbackRecord(relayed.address().port));
       expect(requested!.readUInt32BE(40)).toBe(MARK);
-    } finally {
-      vi.useRealTimers();
-      await session.close();
-      cloud.close();
-      relay.close();
-      relayed.close();
-    }
-  }, 20_000);
-
-  /**
-   * A relay that is slow to answer RLY_HELLO still connects: the relay starts about 25 s in, and the connect
-   * budget leaves its handshake room past 30 s.
-   */
-  it("connects through a relay whose handshake finishes after 30 s, inside the connect budget", async () => {
-    const cloud = await peer();
-    const relay = await peer();
-    const relayed = await peer();
-    const IGNORED_HELLOS = 7;
-    let hellos = 0;
-    const connected = vi.fn();
-    const errors: Error[] = [];
-    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
-    const session = new P2PSession({
-      stationSn: STATION_SN,
-      p2pDid: P2P_DID,
-      dskKey: "0".repeat(20),
-      cloudAddresses: [{ host: "127.0.0.1", port: cloud.address().port }],
-      noBroadcast: true,
-    });
-    session.on("error", (error: Error) => errors.push(error));
-    session.on("connect", connected);
-    cloud.on("message", (msg, remote) => {
-      acksLookups(cloud, msg, remote);
-      if (hasHeader(msg, RequestMessageType.LOOKUP_WITH_KEY2)) {
-        const list = Buffer.concat([Buffer.from([1, 0, 0, 0]), loopbackRecord(relay.address().port)]);
-        cloud.send(frameMessage(ResponseMessageType.LIST_REQ_ACK, list), remote.port, remote.address);
-      } else if (hasHeader(msg, RequestMessageType.RLY_REQ)) {
-        cloud.send(frameMessage(ResponseMessageType.RLY_REQ_ACK, Buffer.alloc(4)), remote.port, remote.address);
-        relayed.send(frameMessage(ResponseMessageType.RLY_RDY, p2pDidToBuffer(P2P_DID)), remote.port, remote.address);
-      }
-    });
-    relay.on("message", (msg, remote) => {
-      if (hasHeader(msg, RequestMessageType.RLY_HELLO) && ++hellos > IGNORED_HELLOS)
-        relay.send(frameMessage(ResponseMessageType.RLY_HELLO_ACK), remote.port, remote.address);
-      if (hasHeader(msg, RequestMessageType.RLY_PORT)) {
-        const ack = Buffer.alloc(8);
-        ack.writeUInt16BE(relayed.address().port, 4);
-        relay.send(frameMessage(ResponseMessageType.RLY_PORT_ACK, ack), remote.port, remote.address);
-      }
-    });
-    try {
-      await session.connect();
-      await elapse(30_000);
-      expect(connected).not.toHaveBeenCalled();
-      await elapse(5_000);
-      expect(connected).toHaveBeenCalledOnce();
-      expect(errors).toEqual([]);
     } finally {
       vi.useRealTimers();
       await session.close();
@@ -236,7 +178,7 @@ describe("a connect that times out", () => {
   it("names the relay step it was waiting on", async () => {
     const cloud = await peer();
     cloud.on("message", (msg, remote) => acksLookups(cloud, msg, remote));
-    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
     const errors: Error[] = [];
     const session = new P2PSession({
       stationSn: STATION_SN,
@@ -257,9 +199,9 @@ describe("a connect that times out", () => {
     }
   });
 
-  it("never asks for a relay when no lookup server acknowledges the P2P request", async () => {
+  it("gives up after 10 s without asking for a relay when no lookup server acknowledges the P2P request", async () => {
     const cloud = await peer();
-    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
     const errors: Error[] = [];
     const session = new P2PSession({
       stationSn: STATION_SN,
@@ -271,7 +213,7 @@ describe("a connect that times out", () => {
     session.on("error", (error: Error) => errors.push(error));
     try {
       await session.connect();
-      await elapse(CONNECT_TIMEOUT_MS);
+      await elapse(10_000);
       expect(errors.map((e) => e.message)).toEqual([`P2P connect timeout for ${STATION_SN} (relay: not started)`]);
     } finally {
       vi.useRealTimers();
@@ -281,7 +223,7 @@ describe("a connect that times out", () => {
   });
 
   it("says the relay was not available without a cloud lookup", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "Date"] });
     const errors: Error[] = [];
     const session = new P2PSession({ stationSn: STATION_SN, p2pDid: P2P_DID, noBroadcast: true });
     session.on("error", (error: Error) => errors.push(error));

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import type { LiveVideoFrame } from "../../../core/contracts.js";
+import type { Logger } from "../../../core/logger.js";
 import type { RtcCallSdp } from "../call.js";
 import type { IceAgent } from "../ice.js";
 import { Anke, RtcPmLiveStream, ankeChecksum, ankeFrame } from "../pm-live.js";
@@ -117,7 +118,7 @@ describe("ANKE frame", () => {
 
 describe("media AES-GCM", () => {
   it("opens an audio payload whole, its tag the last 16 bytes", () => {
-    const audio = Buffer.from("opus frame bytes");
+    const audio = Buffer.from("aac frame bytes");
     const sealed = seal(audio, 0);
     expect(sealed.length).toBe(audio.length + 16);
     expect(mediaOpen(CALL.key, CALL.iv, sealed, 0)).toEqual(audio);
@@ -149,9 +150,9 @@ describe("RtcPmLiveStream", () => {
     ];
   }
 
-  function stream(gcm = true, start = START) {
+  function stream(gcm = true, start = START, logger?: Logger) {
     const agent = fakeAgent();
-    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP });
+    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger });
     const errors: Error[] = [];
     const frames: LiveVideoFrame[] = [];
     s.on("error", (e) => errors.push(e)).on("video", (f) => frames.push(f));
@@ -194,8 +195,10 @@ describe("RtcPmLiveStream", () => {
     expect(frames[0]!.data).toEqual(Buffer.concat([sc, sps, sc, pps, sc, idr]));
   });
 
-  it("drops a unit whose trailer names another channel, then waits for a key frame", () => {
-    const { agent, s, frames } = stream(false);
+  it("drops a unit whose trailer names another channel, then waits for a key frame; tells why at debug on stop", () => {
+    const debug: string[] = [];
+    const logger = { debug: (m: string) => debug.push(m), info() {}, warn() {}, error() {} };
+    const { agent, s, frames } = stream(false, START, logger);
     s.start();
     const p = (seq: number, ch: number) => {
       const t = trailer();
@@ -204,29 +207,51 @@ describe("RtcPmLiveStream", () => {
     };
     agent.emit("data", p(1, CHANNEL + 1));
     agent.emit("data", p(2, CHANNEL));
+    agent.emit("data", p(4, CHANNEL));
     expect(frames).toHaveLength(0);
+    s.stop();
+    expect(debug.filter((m) => m.startsWith("[rtc-pm] video"))).toEqual([
+      "[rtc-pm] video: 0 units delivered; dropped 1 for an RTP gap, 1 for the channel trailer, 0 for the key frame tag, 1 waiting for a key frame",
+    ]);
   });
 
-  it("emits Opus audio (payload type 111) without its trailer, opened whole (inserted when its tag fails), dropping a mismatched channel", () => {
+  it("emits payload type 111 as the app decodes it: ADTS as aac-lc, else aac-eld; trailer off, opened whole (inserted when its tag fails), a mismatched channel dropped", () => {
     const { agent, s } = stream();
     const audio: unknown[] = [];
     s.on("audio", (f) => audio.push(f));
     s.start();
-    const opus = Buffer.from("an opus packet");
+    const adts = Buffer.concat([Buffer.from("fff16040", "hex"), Buffer.alloc(20, 0x21)]);
+    const eld = Buffer.from("a raw eld unit");
     const other = trailer();
     other[8] = CHANNEL + 1;
-    const badTag = seal(opus, 0);
+    const badTag = seal(adts, 0);
     badTag[badTag.length - 1]! ^= 1;
-    agent.emit("data", rtpPacket(1, Buffer.concat([seal(opus, 0), trailer()]), true, 111));
-    agent.emit("data", rtpPacket(2, Buffer.concat([seal(opus, 0), other]), true, 111));
+    agent.emit("data", rtpPacket(1, Buffer.concat([seal(adts, 0), trailer()]), true, 111));
+    agent.emit("data", rtpPacket(2, Buffer.concat([seal(adts, 0), other]), true, 111));
     agent.emit("data", rtpPacket(3, Buffer.concat([badTag, trailer()]), true, 111));
+    agent.emit("data", rtpPacket(4, Buffer.concat([seal(eld, 0), trailer()]), true, 111));
     expect(audio).toEqual([
-      { codec: "opus", data: opus },
-      { codec: "opus", data: opus },
+      { codec: "aac-lc", data: adts },
+      { codec: "aac-lc", data: adts },
+      { codec: "aac-eld", data: eld, config: Buffer.from("f8f03000", "hex") },
     ]);
   });
 
-  it("describes the first audio payloads at debug: trailer, tag and the first plaintext bytes", () => {
+  it("emits a repeated audio packet once: a seq not past the last one emitted is dropped, across the 16-bit wrap", () => {
+    const { agent, s } = stream();
+    const seqs: number[] = [];
+    s.on("audio", (f: { data: Buffer }) => seqs.push(f.data[4]!));
+    s.start();
+    const send = (seq: number) =>
+      agent.emit(
+        "data",
+        rtpPacket(seq, Buffer.concat([seal(Buffer.from([0x78, 1, 2, 3, seq & 0xff]), 0), trailer()]), true, 111),
+      );
+    for (const seq of [0xfffe, 0xfffe, 0xffff, 0xfffe, 0, 0, 1, 0xffff, 1, 2]) send(seq);
+    expect(seqs).toEqual([0xfe, 0xff, 0, 1, 2]);
+  });
+
+  it("describes the first audio payloads at debug: RTP seq and timestamp, trailer, tag and the first plaintext bytes", () => {
     const debug: string[] = [];
     const logger = { debug: (m: string) => debug.push(m), info() {}, warn() {}, error() {} };
     const agent = fakeAgent();
@@ -240,22 +265,28 @@ describe("RtcPmLiveStream", () => {
       agent.emit("data", rtpPacket(i, Buffer.concat([seal(Buffer.from([0x78, 1]), 0), trailer()]), true, 111));
     const audio = debug.filter((m) => m.startsWith("[rtc-pm] audio"));
     expect(audio).toHaveLength(20);
-    expect(audio[0]).toBe("[rtc-pm] audio #1 payload=30 trailer=9 gcm=ok head=78010203");
-    expect(audio[1]).toBe("[rtc-pm] audio #2 payload=30 trailer=9 gcm=failed head=fff15080");
+    expect(audio[0]).toBe("[rtc-pm] audio #1 seq=1 ts=9000 payload=30 trailer=9 gcm=ok head=78010203");
+    expect(audio[1]).toBe("[rtc-pm] audio #2 seq=2 ts=9000 payload=30 trailer=9 gcm=failed head=fff15080");
   });
 
-  it("sends talkback Opus as plain RTP 111 under the call's audio SSRC, sealed whole, 960 ticks apart", () => {
+  it("sends talkback AAC as the app's encoder does: plain RTP 103, sealed whole, an ADTS frame 1024 ticks, an ELD unit 480", () => {
     const { agent, s } = stream();
-    const opus = Buffer.from("an opus packet");
-    s.sendAudio(opus);
-    s.sendAudio(opus);
-    const [a, b] = agent.write.mock.calls.map(([p]) => p);
-    expect([a![1], b![1], a!.readUInt32BE(8)]).toEqual([0x80 | 111, 111, CALL.audio]);
-    expect([
-      (b!.readUInt16BE(2) - a!.readUInt16BE(2)) & 0xffff,
-      (b!.readUInt32BE(4) - a!.readUInt32BE(4)) >>> 0,
-    ]).toEqual([1, 960]);
-    expect(mediaOpen(CALL.key, CALL.iv, a!.subarray(12), 0)).toEqual(opus);
+    const adts = Buffer.from("fff15080", "hex");
+    const eld = Buffer.from("an eld unit");
+    s.sendAudio(adts);
+    s.sendAudio(adts);
+    s.sendAudio(eld);
+    const [a, b, c] = agent.write.mock.calls.map(([p]) => p as Buffer);
+    expect([a![1], b![1], a!.readUInt32BE(8)]).toEqual([0x80 | 103, 103, CALL.audio]);
+    const step = (x: Buffer, y: Buffer) => [
+      (y.readUInt16BE(2) - x.readUInt16BE(2)) & 0xffff,
+      (y.readUInt32BE(4) - x.readUInt32BE(4)) >>> 0,
+    ];
+    expect([step(a!, b!), step(b!, c!)]).toEqual([
+      [1, 1024],
+      [1, 480],
+    ]);
+    expect(mediaOpen(CALL.key, CALL.iv, c!.subarray(12), 0)).toEqual(eld);
   });
 
   it("succeeds on the station's 1350 reply, and on a first video unit", async () => {

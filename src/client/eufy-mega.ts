@@ -224,7 +224,7 @@ export interface EufyMega {
  * The package entry point — one client per Anker eufy account. Handles the {@link login} state machine
  * (captcha/2FA/persistence), resolves the account's devices ({@link getDevices}/{@link getDevice}
  * → capability-driven {@link Device}s), **auto-manages** the realtime channels (FCM push + secure MQTT
- * start on login; P2P opens on demand per station and idle-detaches battery cameras), and fans every
+ * start on login; P2P opens on demand per station), and fans every
  * transport's traffic into one typed semantic event stream (`eufy.on("motion", …)`). Construct it with
  * an {@link EufyMegaOptions} (email/password + optional session/push stores), then drive `login()` to
  * completion — no `connect*` call needed (set `autoRealtime:false` to opt out). Call {@link disconnect}
@@ -379,7 +379,6 @@ export class EufyMega extends EventEmitter {
       logger: opts.logger,
       ffmpegLogLevel: opts.ffmpegLogLevel,
       ffmpegPath: opts.ffmpegPath,
-      poweredFor: (parentSn) => this.stationPower(parentSn),
       liveFramesFor: (sn, parentSn) => {
         const record = (serial: string) => this.registry.list().find((x) => x.sn === serial);
         const device = record(sn);
@@ -396,7 +395,6 @@ export class EufyMega extends EventEmitter {
         );
       },
       thingDefault: (sn, identifier) => this.registry.thingDefault(sn, identifier),
-      sessionIdle: { batteryIdleMs: opts.p2pIdleMs },
       localAddresses: opts.localAddresses,
       noBroadcast: opts.noBroadcast,
       sessionPerCamera: opts.sessionPerCamera ?? true,
@@ -409,8 +407,8 @@ export class EufyMega extends EventEmitter {
         this.stationReopens.delete(sn);
         this.emit("p2pConnect", sn);
       },
-      onClose: (sn) => {
-        this.emit("p2pClose", sn);
+      onClose: (sn, reason) => {
+        this.emit("p2pClose", sn, reason);
         this.reopenWiredStation(sn);
       },
       onError: (e) => this.reportError(e),
@@ -1204,21 +1202,6 @@ export class EufyMega extends EventEmitter {
   }
 
   /**
-   * List + classify devices across all houses (mega API). Each device is tagged with its API backend
-   * + realtime transport. Camera/HomeBase records still appear here for inventory; driving them is
-   * P2P. Delegates to `DeviceRegistry` (the house-scoped merge/dedupe lives there).
-   *
-   * Side-effect: registers `eufy_home_tuya` devices with the Tuya command router so
-   * the command dispatcher can resolve a eufy SN → Tuya devId without a separate lookup.
-   * The Tuya id is the first non-empty `tuya_uuid`, `tuya_virtual_id`, `tuya_device_id` or
-   * `virtualId` on the raw cloud record, else the device's serial: the app keys its Tuya device by
-   * the eufy device id, and a record that carries none of those fields is read under its serial.
-   *
-   * A partial cloud outage still resolves, with the devices that answered plus the ones already known — but a
-   * session the cloud has rejected REJECTS, with {@link SessionExpiredError}. An empty list would be
-   * indistinguishable from an account with no devices.
-   */
-  /**
    * The app's read on a host device-list fetch, never the poll (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
    * params read over P2P of each root device — a station, or a device on no station — of the security, care and pet
    * categories that has P2P connection data.
@@ -1233,6 +1216,24 @@ export class EufyMega extends EventEmitter {
     }
   }
 
+  /**
+   * List + classify devices across all houses (mega API). Each device is tagged with its API backend
+   * + realtime transport. Camera/HomeBase records still appear here for inventory; driving them is
+   * P2P. Delegates to `DeviceRegistry` (the house-scoped merge/dedupe lives there).
+   *
+   * Side-effect: registers `eufy_home_tuya` devices with the Tuya command router so
+   * the command dispatcher can resolve a eufy SN → Tuya devId without a separate lookup.
+   * The Tuya id is the first non-empty `tuya_uuid`, `tuya_virtual_id`, `tuya_device_id` or
+   * `virtualId` on the raw cloud record, else the device's serial: the app keys its Tuya device by
+   * the eufy device id, and a record that carries none of those fields is read under its serial.
+   *
+   * A partial cloud outage still resolves, with the devices that answered plus the ones already known — but a
+   * session the cloud has rejected REJECTS, with {@link SessionExpiredError}. An empty list would be
+   * indistinguishable from an account with no devices.
+   *
+   * Each call also reads params over P2P from every root device (see `getParamsOnRefresh`), which wakes
+   * standalone battery cameras.
+   */
   async getDevices(): Promise<EufyDevice[]> {
     const devices = await this.registry.getDevices();
     for (const dev of devices) {
@@ -1381,7 +1382,7 @@ export class EufyMega extends EventEmitter {
    * channels — FCM push (account-wide events) + secure MQTT (iff appliances present) — and eagerly warms
    * P2P **only for wired stations** (HomeBases / mains cameras, which don't drain). Battery cameras are
    * left detached: their P2P opens on demand (command / stream, or an opted-in event pre-warm) and
-   * idle-detaches. All channels start concurrently; a single failure surfaces via `error` without
+   * the camera ends it. All channels start concurrently; a single failure surfaces via `error` without
    * aborting the rest.
    */
   private ensureRealtime(): Promise<RealtimeReadiness> {
@@ -1841,7 +1842,7 @@ export class EufyMega extends EventEmitter {
     if (!this.registry.list().some((device) => device.sn === station)) return;
     if (this.rtcRouteFor(station)) return;
     if (!this.prewarmTiers.has(this.stationPower(station))) return;
-    void this.p2p.prewarm(station, this.opts.prewarmMs);
+    void this.p2p.prewarm(station);
   }
 
   /**
@@ -2002,7 +2003,7 @@ export class EufyMega extends EventEmitter {
 
   /**
    * The open P2P sessions, by key. P2P is auto-managed: wired stations are warmed at login, battery
-   * stations open on demand (command / stream, or an opted-in event pre-warm) and idle-detach — so this
+   * stations open on demand (command / stream, or an opted-in event pre-warm) and the camera ends them — so this
    * map grows and shrinks over time.
    *
    * One session per station, keyed by its serial, as the app holds one connection per serial;
@@ -2475,6 +2476,7 @@ export class EufyMega extends EventEmitter {
         payload: ev.payload as Record<string, unknown>,
       };
       const caps = this.capsForEvent(ev.deviceSn);
+      if (caps) this.applyRealtimeReport(ev.deviceSn, decodeCapabilityState(signal, caps));
       const all = decodeCapabilityEvent(signal, caps);
       const repeat = all.some((out) => !STATE_EVENT_FIELDS[out.event]) && this.pushRepeats.repeat(ev);
       const decoded = repeat ? all.filter((out) => STATE_EVENT_FIELDS[out.event]) : all;

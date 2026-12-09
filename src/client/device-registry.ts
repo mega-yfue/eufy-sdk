@@ -414,13 +414,15 @@ export class DeviceRegistry {
    *
    * The very first pass reports no additions at all — the whole account is the baseline, not a
    * pairing burst. {@link getDevices} enumerates what exists.
+   *
+   * The poll reads no params: the app reads them on cold start and resume, never on a timer, and a timed read
+   * wakes every standalone battery camera.
    */
   async pollChanges(): Promise<PollDiff> {
     const base = this.pollSnapshot;
     const params: ParamChange[] = [];
     const added: EufyDevice[] = [];
     const reported: EufyDevice[] = [];
-    // The app reads params on cold start and resume, never on a timer: a timed read wakes every standalone battery camera.
     const devices = await this.getDevices(false);
     for (const dev of devices) {
       const prev = base?.devices.get(dev.sn);

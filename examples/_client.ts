@@ -18,7 +18,7 @@ import { EufyMega, FileSessionStore, LoginStatus, type EufyMegaOptions } from ".
 
 /**
  * Construct a client and drive login to completion, returning the authenticated client. `overrides`
- * are merged over the env-based defaults so an example can pass tuning knobs (e.g. `p2pIdleMs`)
+ * are merged over the env-based defaults so an example can pass tuning knobs (e.g. `prewarmEvents`)
  * without repeating the login boilerplate.
  */
 export async function loginClient(overrides: Partial<EufyMegaOptions> = {}): Promise<EufyMega> {

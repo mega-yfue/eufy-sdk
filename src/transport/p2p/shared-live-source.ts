@@ -35,6 +35,7 @@ import type {
   LiveStreamHandle,
   LiveVideoConfig,
   LiveVideoFrame,
+  P2PCloseReason,
   StreamBudgetNotice,
 } from "../../core/contracts.js";
 
@@ -96,12 +97,11 @@ export interface SharedLiveSourceOptions {
   /** Prefix label for log lines (e.g. the `parentSn:channel` key), for multi-source disambiguation. */
   label?: string;
   /**
-   * Called when the FIRST consumer attaches (0→1). The router uses this to register the source as a
-   * "user" of the station's P2P session (so an active stream cancels the session's idle-detach). Paired
-   * with {@link onIdle}. Optional — omit if the caller doesn't manage session lifecycle.
+   * Called when the FIRST consumer attaches (0→1). The router pings the station without end from here
+   * until {@link onIdle}. Optional — omit if the caller doesn't manage session lifecycle.
    */
   onActive?: () => void;
-  /** Called when the LAST consumer detaches (1→0) — the router releases its session user. See {@link onActive}. */
+  /** Called when the LAST consumer detaches (1→0) — the router's ping window starts. See {@link onActive}. */
   onIdle?: () => void;
   /**
    * Called when a stream is torn down having **never delivered a keyframe**, AFTER consumers have been told.
@@ -309,8 +309,8 @@ class ConsumerImpl extends EventEmitter implements Consumer {
     if (!this.detached && this.listenerCount("error") > 0) this.emit("error", err);
   }
 
-  end(): void {
-    if (!this.detached) this.emit("stop");
+  end(reason?: P2PCloseReason): void {
+    if (!this.detached) this.emit("stop", reason);
   }
 
   budget(notice: StreamBudgetNotice): void {
@@ -717,13 +717,12 @@ export class SharedLiveSource {
   }
 
   /**
-   * Handle a consumer leaving. When the last one detaches (1→0), release the station-session user via
-   * {@link SharedLiveSourceOptions.onIdle} (its own longer idle timer then arms) and, while a stream is
-   * still running, arm its linger teardown.
+   * Handle a consumer leaving. When the last one detaches (1→0), call {@link SharedLiveSourceOptions.onIdle}
+   * (the router's ping window starts) and, while a stream is still running, arm its linger teardown.
    *
    * A source that ended its own stream ends its consumers before tearing down, and a Readable consumer
    * detaches only once it has reached EOF — after that teardown. The source is then already `stopped`,
-   * with its session claim released, and stays so: lingering would make the owner hand it out again
+   * with `onIdle` already called, and stays so: lingering would make the owner hand it out again
    * instead of building a source that holds a session.
    */
   private onDetach(consumer: ConsumerImpl): void {
@@ -814,17 +813,18 @@ export class SharedLiveSource {
   }
 
   /**
-   * Permanent shutdown (session close / router closeAll). Consumers get `stop`; no rebuild.
+   * Permanent shutdown (session close / router closeAll). Consumers get `stop`, with `reason` when the
+   * session's close caused it; no rebuild.
    *
-   * Releases the session user when consumers were still attached: {@link SharedLiveSourceOptions.onActive}
-   * fired on the 0→1 transition, and this is the 1→0 one, so skipping it would leave the station pinned
-   * open for a source that can never serve anyone again.
+   * Calls {@link SharedLiveSourceOptions.onIdle} when consumers were still attached: `onActive` fired on the
+   * 0→1 transition, and this is the 1→0 one, so skipping it would leave the router pinging without end for a
+   * source that can never serve anyone again.
    */
-  dispose(): void {
+  dispose(reason?: P2PCloseReason): void {
     if (this.disposed) return;
     this.disposed = true;
     const held = this.consumers.size > 0;
-    for (const c of [...this.consumers]) c.end();
+    for (const c of [...this.consumers]) c.end(reason);
     this.consumers.clear();
     this.teardown("stopped", false);
     if (held) this.opts.onIdle?.();
