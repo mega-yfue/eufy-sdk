@@ -125,8 +125,9 @@ detaches (after the linger window).
 
 ### Source timing and delivery timing
 
-P2P video events preserve the source header's unsigned 32-bit `sourceTimestamp`.
-Object-mode `openReadable({ objectMode: true })` preserves the same frame metadata;
+P2P video and audio events preserve the source header's unsigned 32-bit `sourceTimestamp`.
+The field is optional because other transports may omit it.
+Object-mode `openReadable({ objectMode: true })` preserves video frame metadata;
 byte-mode `openReadable()` returns only video bytes.
 
 The field carries the source value unchanged. Its unit, clock origin and relation to

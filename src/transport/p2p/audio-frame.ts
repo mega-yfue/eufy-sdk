@@ -7,6 +7,8 @@ export const CMD_AUDIO_FRAME = 1301;
 export const AUDIO_HEADER_LEN = 0x10;
 /** Byte offset of the codec id between the frame-size and frame-number fields. */
 export const AUDIO_TYPE_OFFSET = 0x05;
+/** Source-reported audio timestamp (unsigned 32-bit little-endian). */
+export const AUDIO_TIMESTAMP_OFFSET = 0x08;
 
 /**
  * Codec ids the station puts at {@link AUDIO_TYPE_OFFSET}, as the v6 app maps them

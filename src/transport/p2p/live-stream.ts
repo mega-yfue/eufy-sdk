@@ -27,6 +27,7 @@ import {
   AUDIO_CODECS,
   AUDIO_HEADER_LEN,
   AUDIO_TYPE_OFFSET,
+  AUDIO_TIMESTAMP_OFFSET,
   CMD_AUDIO_FRAME,
   isSealedAudio,
   openSealedAudio,
@@ -364,11 +365,12 @@ export class LiveStream extends EventEmitter {
           if (!codec) {
             this.logger.debug(`[live] dropping audio frame: unknown codec id ${codecId ?? "missing"}`);
           } else {
+            const sourceTimestamp = f.data.readUInt32LE(AUDIO_TIMESTAMP_OFFSET);
             this.emit(
               "audio",
               codec === "aac-eld"
-                ? { codec, data: audio, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG }
-                : { codec, data: audio },
+                ? { codec, data: audio, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG, sourceTimestamp }
+                : { codec, data: audio, sourceTimestamp },
             );
           }
         }
