@@ -2591,9 +2591,10 @@ export class P2PCommandRouter {
   /**
    * Play the **privacy-mode multi-frame burst** over P2P (the `p2p-privacy-burst` command). Privacy
    * does NOT engage as one frame — the app sends a MULTI-CHANNEL BURST of level-2 (signCode 8) frames.
-   * Reversed from a live capture: 1103 precursor on ch255 → 6250 SET on ch0 ×2 → 6250 SET on the
-   * camera channel ×3 → 1103 companion on ch0. Every frame is signCode 8 (a signCode-1 header on a
-   * GCM body is silently dropped).
+   * The sequence is 1103 precursor on ch255 → 6250 SET on the camera channel ×3 → 1103 companion on
+   * ch0. Every frame is signCode 8 (a signCode-1 header on a GCM body is silently dropped). The SET
+   * goes on the camera's own channel only: a HomeBase applies a 6250 SET to the camera on the frame's
+   * channel, so a SET on ch0 also switches whichever camera holds ch0.
    */
   private async sendPrivacyBurst(sn: string, enabled: boolean): Promise<void> {
     const { session, channel, accountId } = await this.resolveSession(sn, { waitLevel2: true });
@@ -2612,10 +2613,6 @@ export class P2PCommandRouter {
 
     session.sendRawLevel2Bytes(STATION_TABLE_QUERY, 255, P2P_ENVELOPE.GET_CAMERA_INFO, 8); // precursor on the station channel
     await gap();
-    for (let i = 0; i < 2; i++) {
-      session.sendRawLevel2Bytes(setJson, 0, P2P_ENVELOPE.SET_PAYLOAD, 8); // SET on ch0 (station scope)
-      await gap();
-    }
     for (let i = 0; i < 3; i++) {
       session.sendRawLevel2Bytes(setJson, channel, P2P_ENVELOPE.SET_PAYLOAD, 8); // SET on the camera channel
       await gap();
