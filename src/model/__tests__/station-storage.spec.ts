@@ -28,6 +28,11 @@ describe("parseStationStorage", () => {
     expect(parseStationStorage(payload({}))).toEqual({});
   });
 
+  it("answers no drive when hdd_info reports a size of 0, as a HomeBase 3 with no drive fitted does", () => {
+    const empty = { disk_size: 0, disk_size_1024: 0, video_size: 0, video_used: 0, hdd_type: 0, parted_status: 0 };
+    expect(parseStationStorage(payload({ hdd_info: empty }))).toEqual({});
+  });
+
   it("throws on a payload with no storage body or a drive figure that is not a number", () => {
     expect(() => parseStationStorage({})).toThrow(/storage/);
     expect(() => parseStationStorage(payload({ hdd_info: { ...HDD, video_used: "x" } }))).toThrow(/video_used/);
