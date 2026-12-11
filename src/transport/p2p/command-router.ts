@@ -160,7 +160,7 @@ const TALKBACK_CODEC_WAIT_MS = 3000;
 const OWN_LIVE_SESSION_MODELS: ReadonlySet<string> = new Set(["T8030"]);
 
 /** Models whose speaker plays `aac-eld` talkback; every other model talks `aac-lc`. */
-const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C"]);
+const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C", "T8215"]);
 
 /** Models whose own-session `ff09` frames go in the clear once the station refuses level-2. */
 const CLEAR_FF09_MODELS: ReadonlySet<string> = new Set(["T8506"]);

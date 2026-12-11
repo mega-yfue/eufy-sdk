@@ -448,15 +448,15 @@ partial recording.
 present only on a camera that reported a speaker, so guard it like the other optional media methods
 (the snippets below assert it once with `!` rather than repeating the guard on each line).
 
-The handle says which codec the speaker plays: `talk.codec`. It is `aac-eld` on a T8410C that
-sends `aac-eld`, and `aac-lc` on every other camera, including another model that sends
+The handle says which codec the speaker plays: `talk.codec`. It is `aac-eld` on a T8410C or T8215
+that sends `aac-eld`, and `aac-lc` on every other camera, including another model that sends
 `aac-eld`, whose speaker codec is not evidenced.
 
 - `aac-lc`: **AAC-LC, 16 kHz, mono, in ADTS frames**, through `write()` / `writable()`. Chunk
   boundaries don't matter; frames are recovered from the stream.
 - `aac-eld`: one raw AAC-ELD access unit with LD-SBR (16 kHz, mono, 512 samples) per `write()`, or
-  per write to `writable()`, which is object-mode for this codec. A T8410C that sends `aac-eld`
-  does not play `aac-lc`.
+  per write to `writable()`, which is object-mode for this codec. A T8410C or T8215 that sends
+  `aac-eld` does not play `aac-lc`.
 
 An `aac-lc` stream at another rate or channel count is rejected with an `error` rather than
 resampled (it would play at the wrong pitch and speed, or not at all). An `aac-eld` unit longer
