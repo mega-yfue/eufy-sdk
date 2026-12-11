@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { EventEmitter } from "node:events";
 import { MqttCommandRouter } from "../command-router.js";
 import type { EufyDevice } from "../../../core/types.js";
-import { LOCK_COMMAND_CODE, CMD_TRANSFER_PAYLOAD } from "../../ff09.js";
+import { LOCK_COMMAND_CODE, CMD_TRANSFER_PAYLOAD, decryptFf09Frame, walkFf09Tlv } from "../../ff09.js";
 import { buildFf09ResponseFrame } from "../../__tests__/ff09-test-fixtures.js";
 
 /**
@@ -44,11 +44,12 @@ interface DecodedTrans {
 }
 
 /** The envelope's trans, its frame's opcode (the cmdEnc low bits, in the clear) and its key time. */
-function decodeEnvelope(body: string): { op: number; time: number; trans: DecodedTrans } {
+function decodeEnvelope(body: string): { op: number; apiCommand: number; time: number; trans: DecodedTrans } {
   const outer = JSON.parse(body);
   const payload = JSON.parse(outer.payload);
   const trans = JSON.parse(Buffer.from(payload.trans, "base64").toString("utf-8")) as DecodedTrans;
-  return { op: parseInt(trans.payload.lock_payload.slice(14, 18), 16) & 0x3fff, time: trans.payload.time, trans };
+  const op = parseInt(trans.payload.lock_payload.slice(14, 18), 16) & 0x3fff;
+  return { op, apiCommand: trans.payload.apiCommand, time: trans.payload.time, trans };
 }
 
 function makeRouter(plain: Buffer, opts: { noReply?: boolean; deviceType?: number } = {}) {
@@ -75,7 +76,7 @@ function makeRouter(plain: Buffer, opts: { noReply?: boolean; deviceType?: numbe
   fakeMqtt.publish = vi.fn().mockImplementation(async (_topic: string, body: string) => {
     if (opts.noReply) return;
     const { op, time } = decodeEnvelope(body);
-    if (op === LOCK_COMMAND_CODE.GET_SETTINGS) {
+    if (op === LOCK_COMMAND_CODE.GET_SETTINGS || op === 0x24) {
       const lockPayload = buildResponseFrame(plain, time);
       // Mirror SecureMqtt's REAL "message" event shape (a JSON payload STRING wrapping
       // {trans: base64(innerTransObject)}) so parseFf09SettingsResponseTrans's real unwrap runs.
@@ -129,5 +130,35 @@ describe("MqttCommandRouter.getAutoLockState (ff09-mqtt read-only GET)", () => {
     const assertion = expect(p).rejects.toThrow(/no settings GET reply/);
     await vi.advanceTimersByTimeAsync(15_000);
     await assertion;
+  });
+});
+
+describe("MqttCommandRouter.exchangeFf09", () => {
+  it("publishes the opcode with its fields after time and account id, and answers the decrypted reply", async () => {
+    const { router, fakeMqtt } = makeRouter(Buffer.from("00a1020007", "hex"));
+    const req = {
+      adminUserId: ADMIN,
+      deviceSn: SN,
+      commandCode: 0x24,
+      apiCommand: 6012,
+      fields: [Buffer.from("1357")],
+    };
+
+    const reply = await router.exchangeFf09(SN, req);
+
+    expect(reply.status).toBe(0);
+    expect(reply.fields.get(0xa1)?.toString("hex")).toBe("0007");
+    const { apiCommand, time, trans } = decodeEnvelope(vi.mocked(fakeMqtt.publish).mock.calls[0]![1]);
+    expect(apiCommand).toBe(6012);
+    expect(trans.payload.lock_payload.slice(14, 18)).toBe("4024");
+    const plain = decryptFf09Frame({
+      lockPayload: trans.payload.lock_payload,
+      keyTime: time,
+      adminUserId: ADMIN,
+      deviceSn: SN,
+    });
+    const tlv = walkFf09Tlv(plain, 0, plain.length);
+    expect(tlv.get(0xa2)?.toString("ascii")).toBe(ADMIN);
+    expect(tlv.get(0xa3)?.toString("ascii")).toBe("1357");
   });
 });

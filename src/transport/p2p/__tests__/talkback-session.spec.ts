@@ -827,8 +827,8 @@ describe("Talkback wiring installed by the router", () => {
     expect(sink.frames).toEqual([]);
   });
 
-  it("opens an aac-eld talkback for a camera that sends aac-eld", async () => {
-    const { router, sink } = routerWithFakeSource({ audio: ELD_AUDIO });
+  it.each(["T8410C", "T8215"])("opens an aac-eld talkback for a %s that sends aac-eld", async (model) => {
+    const { router, sink } = routerWithFakeSource({ audio: ELD_AUDIO, model });
     const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
     expect(talk.codec).toBe("aac-eld");
     await vi.advanceTimersByTimeAsync(0); // start_intercom answered: the mic opens

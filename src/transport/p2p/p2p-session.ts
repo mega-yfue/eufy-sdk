@@ -233,6 +233,10 @@ interface RetainedDatagram {
 const CMD_SET_PAYLOAD = 1350;
 /** The longest command answer whose body the app's `zx_p2p_get_exec_result` reads a code from. */
 const RESULT_BODY_MAX = 132;
+/** CMD_NOTIFY_PAYLOAD (1351) — the station's unsolicited JSON notification. */
+const CMD_NOTIFY_PAYLOAD = 1351;
+/** The inner `cmd` a `CMD_STORAGE_INFO_HB3` request carries. */
+const STORAGE_INFO_QUERY = 11001;
 
 /** Serial prefixes the app's native `isStation` names: such a session takes the level-1 key at sign mode <= 0. */
 const LEVEL1_AT_SIGN0_PREFIXES = ["T8001", "T8002", "T8010", "T8030", "T8021", "T8025"];
@@ -1706,6 +1710,45 @@ export class P2PSession extends EventEmitter {
 
   /** Whether a {@link readDatabase} is accumulating; see {@link queryDatabase} for what it bars. */
   private dbReadInFlight = false;
+
+  /**
+   * Ask the station for its storage report (`CMD_STORAGE_INFO_HB3`) and answer the payload of the
+   * `CMD_NOTIFY_PAYLOAD` reply that carries it. Rejects when `signal` aborts, when `timeoutMs` (default
+   * {@link DB_TABLE_TIMEOUT_MS}) elapses with no reply, and when the station answers a non-zero `mIntRet`.
+   */
+  async readStorageInfo(opts: { accountId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<unknown> {
+    if (opts.signal?.aborted) throw new Error("readStorageInfo: aborted");
+    this.sendSetPayload(
+      CommandType.CMD_STORAGE_INFO_HB3,
+      { version: 0, cmd: STORAGE_INFO_QUERY },
+      { accountId: opts.accountId, channel: STATION_CHANNEL },
+    );
+    return new Promise<unknown>((resolve, reject) => {
+      const onData = (frame: P2PFrame): void => {
+        if (frame.commandId !== CMD_NOTIFY_PAYLOAD || frame.json?.cmd !== CommandType.CMD_STORAGE_INFO_HB3) return;
+        const payload = frame.json.payload as { mIntRet?: unknown } | undefined;
+        if (payload?.mIntRet !== 0)
+          settle(() =>
+            reject(new Error(`readStorageInfo: ${this.cfg.stationSn} refused: ${String(payload?.mIntRet)}`)),
+          );
+        else settle(() => resolve(payload));
+      };
+      const timer = setTimeout(
+        () => settle(() => reject(new Error(`readStorageInfo: ${this.cfg.stationSn} sent no storage report`))),
+        opts.timeoutMs ?? DB_TABLE_TIMEOUT_MS,
+      );
+      const onAbort = (): void => settle(() => reject(new Error("readStorageInfo: aborted")));
+      const settle = (finish: () => void): void => {
+        clearTimeout(timer);
+        this.off("data", onData);
+        opts.signal?.removeEventListener("abort", onAbort);
+        finish();
+      };
+
+      this.on("data", onData);
+      opts.signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
 
   /**
    * Request the **face feature rows** over P2P (`face_feature_info`, inner `cmd 10000`). Each row
