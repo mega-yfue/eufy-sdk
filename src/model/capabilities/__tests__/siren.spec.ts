@@ -235,6 +235,7 @@ describe("siren capability module", () => {
     it.each([
       { deviceType: DeviceType.STATION, model: "T8010" },
       { deviceType: DeviceType.HB3, model: "T8030" },
+      { deviceType: DeviceType.MINIBASE_CHIME, model: "T8023" },
     ])(
       "binds the verified duration trigger and zero-duration stop on the station channel ($model)",
       async ({ deviceType, model }) => {
