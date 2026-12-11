@@ -108,8 +108,7 @@ const ALARM_TYPES_ARG = {
 /**
  * The live view's alarm: one `{open, type}` per type on this device's own `set_alarm_type`, sound (0) with light
  * (1) sent as one 2. A station whose description lists the HomeBase sound (3) sends only that; a station that lists
- * no 3 (a T8020/T8021/T8023, sound only) sends the types it lists, as its bundle frames them. None on a sensor-codec
- * siren, which has no live view.
+ * no 3 sends the types it lists, as its bundle frames them. None on a sensor-codec siren, which has no live view.
  */
 function liveAlarm(open: boolean, types: readonly number[], ctx: CommandContext): (Command | undefined)[] {
   if (isSensorCodec(ctx)) return [];
