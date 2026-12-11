@@ -114,13 +114,13 @@ function cameraFolder(channel: number): string | undefined {
 
 /**
  * The path a HomeBase 2 stores a camera's recording under: its {@link cameraFolder}, then the recording's name
- * as `yyyyMMddHHmmss` or `h265_yyyyMMddHHmmss`. Answers `undefined` for any other name, and for a channel
- * {@link cameraFolder} refuses. Both forms are digits behind one fixed prefix, so the anchored test lets no
- * `..`, slash or other character that could reach another path on the station through.
+ * as `yyyyMMddHHmmss`, `h264_yyyyMMddHHmmss` or `h265_yyyyMMddHHmmss`. Answers `undefined` for any other name,
+ * and for a channel {@link cameraFolder} refuses. Every form is digits behind at most one fixed prefix, so the
+ * anchored test lets no `..`, slash or other character that could reach another path on the station through.
  */
 export function homeBase2RecordingPath(channel: number, recording: string): string | undefined {
   const folder = cameraFolder(channel);
-  if (!folder || !/^(?:h265_)?\d{14}$/.test(recording)) return undefined;
+  if (!folder || !/^(?:h26[45]_)?\d{14}$/.test(recording)) return undefined;
   return `/media/mmcblk0p1/${folder}/${recording}.dat`;
 }
 
