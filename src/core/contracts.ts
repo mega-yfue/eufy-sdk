@@ -714,6 +714,8 @@ export type LiveAudioFrame =
       /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`. */
       data: Buffer;
       config?: undefined;
+      /** Source-reported unsigned 32-bit timestamp, when supplied by the transport. */
+      sourceTimestamp?: number;
     }
   | {
       /** Codec declared in the frame header. */
@@ -722,6 +724,8 @@ export type LiveAudioFrame =
       data: Buffer;
       /** AudioSpecificConfig (ISO/IEC 14496-3) that decodes `data`. */
       config: Buffer;
+      /** Source-reported unsigned 32-bit timestamp, when supplied by the transport. */
+      sourceTimestamp?: number;
     };
 
 /**
