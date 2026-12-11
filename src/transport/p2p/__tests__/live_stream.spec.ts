@@ -159,14 +159,17 @@ describe("LiveStream", () => {
     expect(frames[0].codec).toBe("h264");
   });
 
-  it("emits audio with its 16-byte header stripped, carrying the declared codec", () => {
+  it("emits audio with its 16-byte header stripped, carrying the declared codec and source timestamp", () => {
     const { session, live } = mk();
     const audio: any[] = [];
     live.on("audio", (f) => audio.push(f));
     live.start();
     const payload = Buffer.from([10, 11, 12, 13]);
-    session.push(p2pAudioFrame(0, payload) as any);
+    const frame = p2pAudioFrame(0, payload);
+    frame.data?.writeUInt32LE(1033788751, 8);
+    session.push(frame as any);
     expect(audio).toHaveLength(1);
+    expect(audio[0].sourceTimestamp).toBe(1033788751);
     expect(audio[0].codec).toBe("aac-lc");
     expect(audio[0].data.equals(payload)).toBe(true);
   });

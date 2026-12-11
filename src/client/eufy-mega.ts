@@ -51,6 +51,7 @@ import type { CommandContext } from "../model/capabilities/types.js";
 import { CapabilityNotSupportedError } from "../model/capabilities/types.js";
 import { type DpCatalog, EMPTY_DP_CATALOG, parseDpCatalog } from "../model/capabilities/dp-catalog.js";
 import { type CleanRecordPage, EMPTY_CLEAN_RECORD_PAGE, parseCleanRecords } from "../model/clean-records.js";
+import { parseStationStorage, type StationStorage } from "../model/station-storage.js";
 import {
   commandObservation,
   commandReflection,
@@ -59,6 +60,7 @@ import {
   StationUnreachableError,
   type Command,
   type CommandSink,
+  type DeviceUserDirectory,
   type Ff09SettingsReader,
   type MediaProvider,
   type TuyaDpInbound,
@@ -219,6 +221,9 @@ export interface EufyMega {
   off<E extends EufyMegaEvent>(event: E, listener: (...args: EufyMegaEventMap[E]) => void): this;
   emit<E extends EufyMegaEvent>(event: E, ...args: EufyMegaEventMap[E]): boolean;
 }
+
+/** Station models whose storage report {@link EufyMega.readStationStorage} reads. */
+const STORAGE_REPORT_MODELS: ReadonlySet<string> = new Set(["T8030"]);
 
 /**
  * The package entry point — one client per Anker eufy account. Handles the {@link login} state machine
@@ -709,6 +714,7 @@ export class EufyMega extends EventEmitter {
         this.mediaProviderFor(sn),
         this.ff09SettingsReaderFor(sn, ctx),
         rawDpCodec,
+        this.deviceUsersFor(sn, ctx),
       );
       this.boundParamIds.set(sn, new Set([...(this.boundParamIds.get(sn) ?? []), ...ctx.paramIds]));
       this.emit("deviceState", this.deviceState(sn));
@@ -1341,6 +1347,7 @@ export class EufyMega extends EventEmitter {
       this.mediaProviderFor(sn),
       this.ff09SettingsReaderFor(sn, ctx),
       rawDpCodec,
+      this.deviceUsersFor(sn, ctx),
     );
     this.boundParamIds.set(sn, ctx.paramIds);
     return dev;
@@ -1360,19 +1367,34 @@ export class EufyMega extends EventEmitter {
    * It earns its own boundary because `GET_SETTINGS` is a request/reply query that neither
    * `CommandSink` (write-only) nor `MediaProvider.p2pQuery` (P2P-only, no decrypt) fits. Named for the
    * frame family rather than the capability, so this facade stays capability-neutral like the layers
-   * below it — see `CapabilityModule.actions`'s doc before adding another.
+   * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` is bound only where
+   * the device's `ff09` frames ride MQTT.
    */
   private ff09SettingsReaderFor(sn: string, ctx: CommandContext): Ff09SettingsReader | undefined {
     if (!ctx.adminUserId) return undefined;
     const adminUserId = ctx.adminUserId;
     const deviceSn = ctx.serial ?? "";
+    const wire = this.ff09OverMqtt(this.registry.require(sn));
+    const overMqtt = !ctx.hasP2p || wire;
     return {
-      getAutoLockState: () => {
-        const wire = this.ff09OverMqtt(this.registry.require(sn));
-        return ctx.hasP2p && !wire
-          ? this.p2p.getAutoLockState(sn, { adminUserId, deviceSn })
-          : this.mqtt.getAutoLockState(sn, { adminUserId, deviceSn, ...(wire === "native" && { lockService: true }) });
-      },
+      getAutoLockState: () =>
+        overMqtt
+          ? this.mqtt.getAutoLockState(sn, { adminUserId, deviceSn, ...(wire === "native" && { lockService: true }) })
+          : this.p2p.getAutoLockState(sn, { adminUserId, deviceSn }),
+      ...(overMqtt && {
+        exchange: (commandCode: number, apiCommand: number, fields: readonly Buffer[]) =>
+          this.mqtt.exchangeFf09(sn, { adminUserId, deviceSn, commandCode, apiCommand, fields }),
+      }),
+    };
+  }
+
+  /** The {@link DeviceUserDirectory} of one device, kept under its serial and its parent station's, empty for none. */
+  private deviceUsersFor(sn: string, ctx: CommandContext): DeviceUserDirectory {
+    const stationSn = ctx.stationSerial ?? "";
+    return {
+      addUser: (nickName) => this.mega.addDeviceLocalUser(sn, stationSn, nickName),
+      savePassword: (shortUserId, passwordId, schedule) =>
+        this.mega.saveDevicePassword(sn, stationSn, shortUserId, passwordId, schedule),
     };
   }
 
@@ -1722,6 +1744,7 @@ export class EufyMega extends EventEmitter {
         this.mediaProviderFor(sn),
         this.ff09SettingsReaderFor(sn, ctx),
         rawDpCodec,
+        this.deviceUsersFor(sn, ctx),
       );
       this.boundParamIds.set(sn, ctx.paramIds);
       this.emit("deviceCapabilities", { deviceSn: sn, gained, capabilities: [...dev.capabilities] });
@@ -2029,6 +2052,23 @@ export class EufyMega extends EventEmitter {
   async getStationFaces(stationSn: string, opts: StationReadOptions = {}): Promise<StationFace[]> {
     const rows = await this.readStationTable(stationSn, "person_basic_info", opts);
     return rows.filter((row): row is StationFace => typeof row === "object" && row !== null);
+  }
+
+  /**
+   * A HomeBase 3's storage report, read over its P2P session.
+   *
+   * Rejects on a serial not in the device list, on a station other than a T8030, on a record stating no
+   * `admin_user_id`, on a station that cannot be reached, on a report the station refuses, and on the
+   * reply not arriving in time.
+   */
+  async readStationStorage(stationSn: string, opts: StationReadOptions = {}): Promise<StationStorage> {
+    const { station, accountId } = await this.stationReadTarget("readStationStorage", stationSn);
+    const model = this.registry.list().find((d) => d.sn === station)?.model;
+    if (!model || !STORAGE_REPORT_MODELS.has(model)) throw new Error(`readStationStorage: ${station} is not a T8030`);
+    await this.p2p.ensureStation(station, opts.signal);
+    const session = this.p2p.getSessions().get(station);
+    if (!session) throw new Error(`readStationStorage: no P2P session for ${station}`);
+    return parseStationStorage(await session.readStorageInfo({ accountId, ...opts }));
   }
 
   /**

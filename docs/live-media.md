@@ -101,8 +101,9 @@ detaches (after the linger window).
 
 ### Source timing and delivery timing
 
-P2P video events preserve the source header's unsigned 32-bit `sourceTimestamp`.
-Object-mode `openReadable({ objectMode: true })` preserves the same frame metadata;
+P2P video and audio events preserve the source header's unsigned 32-bit `sourceTimestamp`.
+The field is optional because other transports may omit it.
+Object-mode `openReadable({ objectMode: true })` preserves video frame metadata;
 byte-mode `openReadable()` returns only video bytes.
 
 The field carries the source value unchanged. Its unit, clock origin and relation to
@@ -435,14 +436,14 @@ present only on a camera that reported a speaker, so guard it like the other opt
 
 The handle says which codec the speaker plays: `talk.codec`. On a station the app reaches over its RTC client (and
 on those HomeBase 3 / T8025 cameras) it is the codec the live view's audio carries, as the app's encoder follows what
-its decoder detected, `aac-lc` when no audio arrives. Elsewhere it is `aac-eld` on a T8410C that sends `aac-eld`, and
+its decoder detected, `aac-lc` when no audio arrives. Elsewhere it is `aac-eld` on a T8410C or T8215 that sends `aac-eld`, and
 `aac-lc` on every other camera, including another model that sends `aac-eld`, whose speaker codec is not evidenced.
 
 - `aac-lc`: **AAC-LC, 16 kHz, mono, in ADTS frames**, through `write()` / `writable()`. Chunk
   boundaries don't matter; frames are recovered from the stream.
 - `aac-eld`: one raw AAC-ELD access unit with LD-SBR (16 kHz, mono, 512 samples) per `write()`, or
   per write to `writable()`, which is object-mode for this codec; over RTC 480 samples (30 ms), as the
-  app's encoder frames it. A T8410C that sends `aac-eld` does not play `aac-lc`.
+  app's encoder frames it. A T8410C or T8215 that sends `aac-eld` does not play `aac-lc`.
 
 Over RTC talkback rides the camera's live view, which it opens and holds, and starts once that view shows video.
 

@@ -145,7 +145,7 @@ describe("authenticated ECC decoder dispatch", () => {
         s.session.push(encryptedFrame(cam.publicKey, mediaKey, Buffer.concat([START_CODE, Buffer.from([0x65, 1])])));
         s.session.push(sealedAudio(mediaKey, adts));
         expect(s.audio).toHaveBeenCalledOnce();
-        expect(s.audio.mock.calls[0][0]).toEqual({ codec: "aac-lc", data: adts });
+        expect(s.audio.mock.calls[0][0]).toEqual({ codec: "aac-lc", data: adts, sourceTimestamp: 0 });
       } finally {
         s.live.stop();
       }
@@ -161,7 +161,7 @@ describe("authenticated ECC decoder dispatch", () => {
         s.session.push(sealedAudio(randomBytes(32), adts));
         s.session.push(plainAudio(adts));
         expect(s.audio).toHaveBeenCalledOnce();
-        expect(s.audio.mock.calls[0][0]).toEqual({ codec: "aac-lc", data: adts });
+        expect(s.audio.mock.calls[0][0]).toEqual({ codec: "aac-lc", data: adts, sourceTimestamp: 0 });
       } finally {
         s.live.stop();
       }

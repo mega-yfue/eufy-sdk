@@ -215,7 +215,7 @@ const NO_RECONNECT_PREFIXES = (
 export const TALKBACK_CODEC_WAIT_MS = 3000;
 
 /** Models whose speaker plays `aac-eld` talkback; every other model talks `aac-lc`. */
-const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C"]);
+const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C", "T8215"]);
 
 /**
  * The codec a camera's speaker plays: `aac-eld` when the first audio frame `consumer` delivers is `aac-eld`, otherwise
