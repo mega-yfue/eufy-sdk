@@ -25,6 +25,7 @@ import type { BizMapFrame } from "../transport/mqtt/biz-stream.js";
 import { decodeMapFrame } from "./map-channels.js";
 import { VacuumMapStore } from "../model/index.js";
 import { type P2PSession, type P2PFrame } from "../transport/p2p/p2p-session.js";
+import { P2PDataType } from "../transport/p2p/codec.js";
 import { P2PCommandRouter } from "../transport/p2p/command-router.js";
 import { RtcCommandRouter, type RtcRoute } from "../transport/rtc/command-router.js";
 import { jpegGeometry } from "../transport/p2p/media.js";
@@ -84,7 +85,7 @@ import {
 } from "../model/index.js";
 import { isHomeBase, isTuyaVacuum, lockMqttWire } from "../model/device-family.js";
 import { cameraPowerTier } from "../model/capabilities/battery.js";
-import { liveFrames, rtcLiveFrames } from "../model/capabilities/bundle.js";
+import { decodeBundleControlParams, liveFrames, rtcLiveFrames } from "../model/capabilities/bundle.js";
 import { lensIds } from "../model/capabilities/camera.js";
 import {
   armedWithHouse,
@@ -838,14 +839,15 @@ export class EufyMega extends EventEmitter {
     this.emit("p2p", f);
     const caps = this.registry.capabilitiesForFrame(stationSn, f.channel);
     const deviceSn = this.registry.serialForFrame(stationSn, f.channel);
-    const signal = {
-      source: "p2p-frame" as const,
-      ...f,
-      deviceType: deviceSn
-        ? (this.registry.require(deviceSn).raw as { device_type?: number } | undefined)?.device_type
-        : undefined,
-    };
-    if (f.params) this.applyRealtimeState(deviceSn, f.params);
+    const device = deviceSn ? this.registry.require(deviceSn) : undefined;
+    const deviceType = (device?.raw as { device_type?: number } | undefined)?.device_type;
+    const signal = { source: "p2p-frame" as const, ...f, deviceType };
+    const params =
+      f.params ??
+      (f.dataType === P2PDataType.CONTROL
+        ? decodeBundleControlParams({ model: device?.model, deviceType }, f.commandId, f.data)
+        : undefined);
+    if (params) this.applyRealtimeState(deviceSn, params);
     for (const [channel, params] of Object.entries(f.channelParams ?? {}))
       this.applyRealtimeState(this.registry.serialForFrame(stationSn, Number(channel)), params);
     this.applyRealtimeReport(deviceSn, decodeCapabilityState(signal, caps));

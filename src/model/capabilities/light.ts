@@ -129,19 +129,22 @@ function autoSpotlightCommand(on: boolean, ctx: CommandContext, opts: AutoSpotli
  *    FLOODLIGHT_8425, wall-light cams (incl. the Wall Light Cam S4, T86C1, deviceType 298), indoor pan/tilt (31/35) and CAMERA_4G_S330.
  *  - `"int-string"`: level-1 int+string — indoor/outdoor 1080p/2K siblings, outdoor-PT/solo-E30,
  *    E330 Pro (T8600, deviceType 24), and the Cam2C/Cam2/Cam3 families.
+ *    T8420 (device type 3) uses this format.
  *  - {@link ATTACHED_INT_STRING_MODELS} switch by topology: `"int-string"` only on a HomeBase.
  * NOTE: this is FRAME SHAPE only, not encryption LEVEL. The level (L1 vs L2) is a runtime topology
  * trait resolved at send time — never fixed by family here. The switch shape happens to be L1 for
- * both branches; brightness/colorTemp (below) are a separate, pinned case.
+ * the JSON and int-string branches; brightness/colorTemp (below) are a separate, pinned case.
  * The switch WIRE is a vendor-family trait no reported param distinguishes (a T8425 and a T8442
  * both report 1400 yet send it differently).
  */
 function lightSwitchWire(ctx: AvailabilityContext): "json" | "int-string" | undefined {
-  if (ATTACHED_INT_STRING_MODELS.has(ctx.model ?? "") && ctx.homeBaseAttached === true) return "int-string";
   const t = ctx.deviceType;
+  const model = ctx.model ?? "";
+  if (t !== DeviceType.FLOODLIGHT && ctx.homeBaseAttached === true && ATTACHED_INT_STRING_MODELS.has(model))
+    return "int-string";
   if (t === undefined) return undefined;
   if (LIGHT_SWITCH_JSON_TYPES.has(t)) return "json";
-  if (LIGHT_SWITCH_INT_STRING_TYPES.has(t)) return "int-string";
+  if (LIGHT_SWITCH_INT_STRING_TYPES.has(t) || LIGHT_SWITCH_INT_STRING_MODELS.get(model) === t) return "int-string";
   return undefined;
 }
 
@@ -160,6 +163,9 @@ const LIGHT_SWITCH_JSON_TYPES: ReadonlySet<number> = new Set<number>([
 
 /** Models whose switch frame follows topology: bare 1400 `"int-string"` on a HomeBase, 1700-wrapped standalone. */
 const ATTACHED_INT_STRING_MODELS: ReadonlySet<string> = new Set(["T8214", "T8217"]);
+
+/** Exact model and device-type pairs that use the int+string switch. */
+const LIGHT_SWITCH_INT_STRING_MODELS: ReadonlyMap<string, number> = new Map([["T8420", DeviceType.FLOODLIGHT]]);
 
 /** DeviceTypes whose floodlight switch (1400) uses the level-1 int+string wire. */
 const LIGHT_SWITCH_INT_STRING_TYPES: ReadonlySet<number> = new Set<number>([

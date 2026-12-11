@@ -7,6 +7,7 @@
  * @module model/capabilities/bundle
  */
 import { asBool, isStationSerial } from "../../core/util.js";
+import { isFloodlight8420Gen1 } from "../device-family.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
 import { aiotDp, setJson, setPayload } from "./access.js";
 import type { AvailabilityContext, CommandContext } from "./types.js";
@@ -564,6 +565,17 @@ function timezoneRead(s: string): string {
     entries.find(([id, [rule]]) => rule === s || id === s) ??
     entries.find(([id]) => id === last);
   return hit?.[0] ?? s;
+}
+
+/** Recover a parameter from a bundle control report carrying a 32-bit boolean and a zero word. */
+export function decodeBundleControlParams(
+  ctx: Pick<AvailabilityContext, "deviceType" | "model">,
+  commandId: number,
+  data?: Buffer,
+): Record<number, string> | undefined {
+  if (!isFloodlight8420Gen1(ctx) || commandId !== 1400 || data?.length !== 8) return undefined;
+  const value = data.readBigUInt64LE(0);
+  return value <= 1n ? { [commandId]: String(value) } : undefined;
 }
 
 /**
