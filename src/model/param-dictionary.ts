@@ -22,6 +22,15 @@ export interface ParamDef {
   encoding?: ParamEncoding;
 }
 
+/** Care state observed on the wearable or its base. */
+export const CARE_PARAMS: Record<number, ParamDef> = {
+  1101: { name: "battery", type: "number" },
+  1141: { name: "rssi", type: "number" },
+  1176: { name: "ipAddress", type: "string" },
+  2111: { name: "charging", type: "bool" },
+  3503: { name: "sockSample", type: "string" },
+};
+
 /** eufy P2P security param space (ids 1000+). */
 export const SECURITY_PARAMS: Record<number, ParamDef> = {
   0: {

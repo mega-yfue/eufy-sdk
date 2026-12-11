@@ -12,11 +12,18 @@
  * @module model/param-namespace
  */
 import type { Codec } from "./types.js";
-import { SECURITY_PARAMS, CLEAN_PARAMS, MOWER_PARAMS, type ParamDef, DISPLAY_PARAMS } from "./param-dictionary.js";
+import {
+  CARE_PARAMS,
+  SECURITY_PARAMS,
+  CLEAN_PARAMS,
+  MOWER_PARAMS,
+  type ParamDef,
+  DISPLAY_PARAMS,
+} from "./param-dictionary.js";
 import { LIFE_PARAMS } from "./life-params.js";
 
 /** The param id spaces this SDK models. */
-export type ParamNamespace = "security" | "clean" | "mower" | "life" | "print" | "display" | "tracker";
+export type ParamNamespace = "security" | "clean" | "mower" | "life" | "print" | "display" | "tracker" | "care";
 
 const TABLES: Record<ParamNamespace, Record<number, ParamDef>> = {
   security: SECURITY_PARAMS,
@@ -35,6 +42,7 @@ const TABLES: Record<ParamNamespace, Record<number, ParamDef>> = {
   // the tracker codec resolves to its OWN namespace rather than decoding a tracker's ids against
   // SECURITY_PARAMS.
   tracker: {},
+  care: CARE_PARAMS,
 };
 
 /** Look up a param def in the given namespace. */
@@ -74,6 +82,7 @@ const NAMESPACE_BY_CODEC: Record<Codec, ParamNamespace> = {
   printer: "print",
   display: "display",
   tracker: "tracker",
+  care: "care",
 };
 
 /** The param namespace a device's ids live in, from its codec, via the module-local `NAMESPACE_BY_CODEC` table. */
