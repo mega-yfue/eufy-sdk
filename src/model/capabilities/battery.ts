@@ -572,8 +572,15 @@ export const BATTERY: CapabilityModule = {
   description: "Battery level, charging, health, temperature and solar input; a sensor's low-battery flag.",
   members: BATTERY_MEMBERS,
   properties: propertiesOf(BATTERY_MEMBERS),
-  /** A reported battery-level param (1101) is the proof the device is battery-powered. */
-  detection: { evidenceParams: [BATTERY_PARAM.BATTERY] },
+  /**
+   * A reported battery-level param (1101) is the proof the device is battery-powered. A thing description
+   * listing `battery_value` proves a battery before 1101 is reported. No mains camera lists it, and
+   * {@link notMainsCamera} still gates the per-member reads.
+   */
+  detection: {
+    evidenceParams: [BATTERY_PARAM.BATTERY],
+    detect: (rec) => rec.things !== undefined && "battery_value" in rec.things.properties,
+  },
   /**
    * `batteryAlert` is an FCM threshold push (`CusPushEvent` 6 LOW / 7 HOT / 11 FULL) — a STATE with no
    * level value, whose `payload.state` says which fired. That threshold crossing is what earns it a name:
