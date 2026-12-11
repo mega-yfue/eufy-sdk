@@ -606,8 +606,17 @@ export const BATTERY: CapabilityModule = {
   description: "Battery level, charging, health, temperature and solar input; a sensor's low-battery flag.",
   members: BATTERY_MEMBERS,
   properties: propertiesOf(BATTERY_MEMBERS),
-  /** A reported battery-level param (1101) is the verified proof the device is battery-powered. */
-  detection: { evidenceParams: [BATTERY_PARAM.BATTERY] },
+  /**
+   * A reported battery-level param (1101) is the verified proof the device is battery-powered. A product
+   * whose thing description lists `battery_value` is one too, which holds before it has reported — a
+   * HomeBase-attached cell camera (T8162/T8172/T8160/T8161/T8173/T814X) answers 1101 over P2P, not in the
+   * cloud record at resolve time, so it would otherwise resolve `wired` with no battery. No mains camera
+   * lists `battery_value`; `notMainsCamera` still gates the per-member reads either way.
+   */
+  detection: {
+    evidenceParams: [BATTERY_PARAM.BATTERY],
+    detect: (rec) => rec.things !== undefined && "battery_value" in rec.things.properties,
+  },
   /**
    * `batteryAlert` is an FCM threshold push (`CusPushEvent` 6 LOW / 7 HOT / 11 FULL) — a STATE with no
    * level value, whose `payload.state` says which fired. That threshold crossing is what earns it a name:
