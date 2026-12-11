@@ -6,7 +6,7 @@ import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
 import { DeviceType } from "../../device-types.js";
 import { parseThingsList } from "../thing-description.js";
-import type { Command } from "../../../core/contracts.js";
+import { commandReflection, type Command } from "../../../core/contracts.js";
 
 /**
  * Resolve an intent the way a device does. A control's write lives on the control, so the barrel — not
@@ -262,6 +262,18 @@ describe("light capability module", () => {
         param: LIGHT_CMD.SPOTLIGHT_BRIGHTNESS,
         value: 40,
       });
+    });
+
+    it.each([ctx(), jsonCtx()])("reflects successful on/off writes like set(boolean)", async (context) => {
+      const { acts, sent } = bind<LightActions>("light", context);
+      await acts.on!();
+      await acts.off!();
+      await acts.set!(true);
+      await acts.set!(false);
+
+      const on = { param: LIGHT_CMD.FLOODLIGHT_SWITCH, raw: "1" };
+      const off = { param: LIGHT_CMD.FLOODLIGHT_SWITCH, raw: "0" };
+      expect(sent.map(commandReflection)).toEqual([on, off, on, off]);
     });
 
     it("setAutoSpotlight(on) sends the 1422 composite; opts override the carried brightness/time/mode", async () => {

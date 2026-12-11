@@ -3,7 +3,7 @@ import { DeviceType } from "../device-types.js";
 import { WALL_LIGHT_TYPES } from "../device-family.js";
 import { setScalar, setJson, setPayload } from "./access.js";
 import type { CapabilityModule, CapabilityActions, CommandContext, AvailabilityContext } from "./types.js";
-import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
+import { memberWrite, propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import type { Command } from "../../core/contracts.js";
 
 /**
@@ -313,8 +313,8 @@ export const LIGHT: CapabilityModule = {
     const wire = lightSwitchWire(ctx);
     return {
       ...(wire && {
-        on: () => sink.dispatch(switchCommand(true, wire, ctx)),
-        off: () => sink.dispatch(switchCommand(false, wire, ctx)),
+        on: () => sink.dispatch(memberWrite("isOn", LIGHT_MEMBERS.isOn, true, ctx)),
+        off: () => sink.dispatch(memberWrite("isOn", LIGHT_MEMBERS.isOn, false, ctx)),
       }),
       setAutoSpotlight: (on: boolean, opts?: AutoSpotlightOptions) =>
         sink.dispatch(autoSpotlightCommand(asBool(on), ctx, opts)),
