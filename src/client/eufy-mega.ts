@@ -40,6 +40,7 @@ import {
   STATE_EVENT_FIELDS,
   STATION_PARAM_EVENTS,
   decodeState as decodeCapabilityState,
+  decodeAddressedState,
   buildRealtimeInit,
   hasRealtimeReads,
   needsRealtimeInit,
@@ -850,8 +851,11 @@ export class EufyMega extends EventEmitter {
       this.applyRealtimeState(this.registry.serialForFrame(stationSn, Number(channel)), params);
     this.applyRealtimeReport(deviceSn, decodeCapabilityState(signal, caps));
     const stationCaps = this.registry.capabilitiesForDevice(stationSn);
-    if (stationCaps)
+    if (stationCaps) {
       this.applyRealtimeReport(stationSn, decodeCapabilityState(signal, stationCaps, true), STATION_PARAM_EVENTS);
+      for (const report of decodeAddressedState(signal, stationCaps, (sn) => this.registry.capabilitiesForDevice(sn)))
+        this.applyRealtimeState(report.deviceSn, report.params);
+    }
     for (const ev of decodeCapabilityEvent(signal, caps))
       this.emitSemantic(ev.event, deviceSn ? { deviceSn, ...ev.payload } : ev.payload, { edge: true });
   }

@@ -1,6 +1,6 @@
 import { CAPABILITY_MODULES, detectCapabilities } from "../index.js";
 import { MODEL_REGISTRY } from "../../registry.js";
-import { SECURITY_PARAMS, CLEAN_PARAMS, DISPLAY_PARAMS, MOWER_PARAMS } from "../../param-dictionary.js";
+import { CARE_PARAMS, SECURITY_PARAMS, CLEAN_PARAMS, DISPLAY_PARAMS, MOWER_PARAMS } from "../../param-dictionary.js";
 import { namespaceForCodec } from "../../param-namespace.js";
 import { LIFE_PARAMS } from "../../life-params.js";
 import type { CapabilityModule } from "../types.js";
@@ -29,6 +29,7 @@ const KNOWN_IDS = new Set<number>([
   ...Object.keys(LIFE_PARAMS).map(Number),
   ...Object.keys(DISPLAY_PARAMS).map(Number),
   ...Object.keys(MOWER_PARAMS).map(Number),
+  ...Object.keys(CARE_PARAMS).map(Number),
 ]);
 
 /**

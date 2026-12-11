@@ -22,6 +22,7 @@ import type {
   EventMapping,
   CapabilityEvent,
   DecodedState,
+  AddressedState,
   ProductLine,
   InboundSignal,
   CapabilityActions,
@@ -63,6 +64,7 @@ import { AUDIO } from "./audio.js";
 import { DOORBELL } from "./doorbell.js";
 import { CONTACT } from "./contact.js";
 import { LEAK } from "./leak.js";
+import { SMART_SOCK, type SmartSockActions } from "./smart-sock.js";
 import { SMOKE } from "./smoke.js";
 import { LINK } from "./link.js";
 import { SIREN } from "./siren.js";
@@ -133,6 +135,7 @@ const MODULES: CapabilityModule[] = [
   DOORBELL,
   CONTACT,
   LEAK,
+  SMART_SOCK,
   SMOKE,
   SIREN,
   LOCK,
@@ -251,6 +254,7 @@ const CODEC_LINE: Record<Codec, ProductLine> = {
   printer: "print",
   display: "display",
   tracker: "tracker",
+  care: "care",
 };
 
 /**
@@ -572,6 +576,23 @@ export function decodeState(
 }
 
 /**
+ * Decode a station's explicitly addressed report only when both devices in
+ * the roster support its capability. @internal
+ */
+export function decodeAddressedState(
+  signal: InboundSignal,
+  from: ReadonlySet<Capability>,
+  capabilitiesForDevice: (sn: string) => ReadonlySet<Capability> | undefined,
+): AddressedState[] {
+  const reports: AddressedState[] = [];
+  for (const cap of from) {
+    const report = BY_CAP.get(cap)?.decodeAddressedState?.(signal);
+    if (report && capabilitiesForDevice(report.deviceSn)?.has(cap)) reports.push(report);
+  }
+  return reports;
+}
+
+/**
  * Resolve a semantic `action` into a transport-neutral {@link Command} for a device, using
  * {@link CommandContext} to pick the right variant. The first module that handles the action wins
  * (module order = precedence). `undefined` if no module has a recipe.
@@ -801,6 +822,7 @@ export interface DeviceEventMap {
  * with the type. (Only capabilities whose module defines `actions()` appear.)
  */
 export interface DeviceActionMap {
+  smartSock: SmartSockActions;
   /** Pan/tilt/zoom control: `rotate(dir, step)` + `left`/`right`/`up`/`down`, `rotate360`, `zoom`, preset() namespace (goto/preview/save/setDefault/delete/list/image). */
   ptz: PtzActions;
   /** Floodlight/spotlight: `on`/`off`/`set`, `setBrightness`/`setColorTemp`/`setEnabled`, `setAutoSpotlight`. */

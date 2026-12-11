@@ -24,6 +24,7 @@ const EXPECTED_LINE: Record<Codec, string> = {
   printer: "print",
   display: "display",
   tracker: "tracker",
+  care: "care",
 };
 
 /** A name stuffed with trigger words from every line at once — the adversarial case. */
@@ -122,9 +123,10 @@ describe("product-line partition", () => {
     expect(CAPABILITY_MODULES.suction.line).toBe("clean");
     expect(CAPABILITY_MODULES.locate.line).toBe("clean");
     expect(CAPABILITY_MODULES.display.line).toBe("display");
+    expect(CAPABILITY_MODULES.smart_sock.line).toBe("care");
     expect(CAPABILITY_MODULES.info.line).toBe("any");
     for (const cap of Object.keys(CAPABILITY_MODULES) as Capability[]) {
-      expect(["security", "life", "clean", "print", "display", "any"]).toContain(lineOf(cap));
+      expect(["security", "life", "clean", "print", "display", "care", "any"]).toContain(lineOf(cap));
     }
   });
 });
