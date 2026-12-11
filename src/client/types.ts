@@ -16,6 +16,7 @@ import type { BizMapFrame } from "../transport/mqtt/biz-stream.js";
 import type { VacuumMapSnapshot } from "../model/index.js";
 import type { PushEvent, RawPushMessage } from "../transport/push/types.js";
 import type { AvailabilityObservation, EufyDevice, RealtimeMessage } from "../core/types.js";
+import type { P2PCloseReason } from "../core/contracts.js";
 
 /** Count-only startup status for one auto-managed realtime transport plane. */
 export interface RealtimePlaneReadiness {
@@ -82,21 +83,23 @@ export interface EufyMegaOptions extends MegaClientConfig {
    */
   noBroadcast?: boolean;
   /**
+   * Camera wall: each live pull of a camera behind a station gets a connection of its own (a P2P connection, or a PM
+   * call on the station's RTC client), so several cameras on one station stream at once (default `true`). `false` holds one
+   * connection per station and streams one camera at a time on it, as the app does. A media connection carries that
+   * camera's media alone and closes with its pull.
+   */
+  sessionPerCamera?: boolean;
+  /**
    * Auto-manage connectivity (default `true`). When on, a successful {@link EufyMega.login} brings up
    * the always-on event channels itself — FCM push + secure MQTT (if the account has appliances) — and
-   * eagerly warms P2P only for **wired** stations (HomeBases / mains cameras). Battery cameras stay
-   * detached until a command / stream — or a pre-warm the caller opted into via {@link
-   * EufyMegaOptions.prewarmEvents} — needs them, and idle-detach afterwards. The host calls no
+   * eagerly warms P2P only for **wired** stations (HomeBases / mains cameras). Battery cameras are reached when a
+   * command, a stream, a pre-warm opted into via {@link EufyMegaOptions.prewarmEvents} or a {@link EufyMega.getDevices}
+   * params read needs them, and end their session themselves afterwards; a session that ends is reopened at once
+   * unless the station's model is on the app's no-reconnect list. The host calls no
    * `connect*` — connectivity is transport-agnostic. Set `false` to manage nothing automatically
    * (advanced/testing).
    */
   autoRealtime?: boolean;
-  /**
-   * Read-through cache freshness window in ms (default 15000). A `getProperty`/`getProperties` read of
-   * a value older than this schedules ONE coalesced background refresh and returns the last-known value
-   * immediately; realtime (push/P2P) updates keep values fresh so a live device rarely refetches.
-   */
-  cacheTtlMs?: number;
   /**
    * How long {@link EufyMega.getDevice} waits (ms, default `4000`) for a device whose state exists ONLY
    * on its realtime wire to make its first report, before resolving it.
@@ -108,20 +111,6 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * cloud record never wait.
    */
   stateSnapshotMs?: number;
-  /**
-   * Idle window in ms before an on-demand P2P session to a **battery** station is closed so the device
-   * can sleep (default 300000 = 5 min). Wired stations stay persistent.
-   */
-  p2pIdleMs?: number;
-  /**
-   * How long a speculative pre-warm holds the session it opened, in ms (default 28000). Applies only to
-   * the events {@link EufyMegaOptions.prewarmEvents} opts into; pre-warm is off until then.
-   *
-   * When the window expires with nothing attached, the session does not close — the hold is released and
-   * the station's own idle window takes over, which for a battery station is {@link
-   * EufyMegaOptions.p2pIdleMs} (5 min by default). Budget an unattended pre-warm at the sum of the two.
-   */
-  prewarmMs?: number;
   /**
    * How often to re-read the cloud device list and emit a semantic event for each param that changed
    * (default 600000 = 10 min). Set `0` to disable polling entirely.
@@ -146,14 +135,13 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * events. An event from a device that is not a camera pre-warms the station behind it, which for an
    * attached sensor is its HomeBase.
    *
-   * **One camera pays for it.** Wired stations are warmed at login and never idle-detach, and an attached
+   * **One camera pays for it.** Wired stations are warmed at login and stay open, and an attached
    * camera's session lives on its wired base — so the only station a pre-warm genuinely opens is a
    * standalone battery camera, the device class the on-demand session lifecycle exists to let sleep.
    * {@link EufyMegaOptions.prewarmTiers} is how that class is spared while keeping the opt-in.
    *
-   * **An unwatched pre-warm costs more than its window**, per {@link EufyMegaOptions.prewarmMs}: the hold
-   * expiring arms the station's idle window instead of closing the session, and a second qualifying event
-   * inside that tail restarts it.
+   * **An unwatched pre-warm lasts until the camera ends the session**, after the ping window runs out; a
+   * second qualifying event inside it starts the window again.
    *
    * **Frequency is a property of the installation, not of the event name.** A camera set to report human
    * detection only fires `personDetected` as often as a busier one fires raw `motion`, so the rate is the
@@ -166,7 +154,7 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * pre-warmed as `wired`, because that base's session is the one being held.
    *
    * `["wired"]` keeps the opt-in and spends no battery: it is close to a no-op, since wired stations are
-   * already warmed at login and never idle-detach, so it only bites after a session drops.
+   * already warmed at login and stay open, so it only bites after a session drops.
    */
   prewarmTiers?: PowerTier[];
   /**
@@ -180,10 +168,9 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * Opt into unverified Tuya DP writes for `eufy_home_tuya` clean-line devices (G-series / X8).
    *
    * By default `TuyaCommandRouter` refuses to send `dp.publish` because the request shape
-   * has been reversed but not yet confirmed from a live on-device capture — a wrong shape comes back
-   * as a generic Tuya error indistinguishable from an actual device rejection. `true` sends it anyway,
-   * which is sound only where the full round-trip has been confirmed on a real device, or that
-   * ambiguity is accepted.
+   * has been reversed but not pinned against the app's exchange — a wrong shape comes back as a
+   * generic Tuya error indistinguishable from an actual device rejection. `true` sends it anyway and
+   * accepts that ambiguity.
    */
   tuyaAllowUnverified?: boolean;
   /**
@@ -196,6 +183,22 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * path is not probed, so a wrong one surfaces as the media call's own "not runnable" rejection.
    */
   ffmpegPath?: string;
+}
+
+/**
+ * One station's part in {@link EufyMega.setHouseMode}: `skipped` where it was offline or already in the mode
+ * and nothing was sent, `answered` where it answered the write with success, else `failed` with the reason.
+ */
+export interface HouseModeResult {
+  sn: string;
+  /** The station's name, as the device list carries it. */
+  name?: string;
+  /** The guard mode the station is left in, by its `armingMode` label: the mode written once answered, else its own. */
+  mode: string;
+  /** That mode's arm delay in seconds as the station reports it, 0 where it reports none. */
+  armDelay: number;
+  result: "skipped" | "answered" | "failed";
+  error?: unknown;
 }
 
 /**
@@ -347,7 +350,8 @@ export type EufyMegaEventMap = {
   availability: [observation: AvailabilityObservation];
   // P2P lifecycle + raw frame.
   p2pConnect: [stationSn: string];
-  p2pClose: [stationSn: string];
+  /** A station's P2P session closed, and why: see {@link P2PCloseReason}. */
+  p2pClose: [stationSn: string, reason: P2PCloseReason];
   p2pLevel2Ready: [info: { stationSn: string; cipherId: number }];
   p2p: [frame: P2PFrame];
   // Push lifecycle + raw normalized push.
@@ -363,32 +367,10 @@ export type EufyMegaEventMap = {
    * reports the SET step's fire-and-forget ack. `dispatch()`/`lock()`/`unlock()`/`setAutoLock()` stay
    * `Promise<void>` and never throw on a missing SET ack (fire-and-forget, same as every other write) —
    * this event is the optional channel for delivery visibility, without the dispatch
-   * contract itself changing shape. Secure-MQTT DP writes use the persistent account connection and
-   * report broker publication (`acked: true`) without an `instanceIp`; that is not device convergence.
+   * contract itself changing shape. A lock's `mqtt-dp` write reports whether the device's reply came within the
+   * descriptor's timeout; a light's DP write reports broker publication (`acked: true`), not device convergence.
    */
-  commandAck: [info: { sn: string; kind: string; acked: boolean; instanceIp?: string; getAcked?: boolean }];
-  /**
-   * A write was acknowledged and its declared observation then never converged, so the device never
-   * reported the state the write asked for.
-   *
-   * This is the answer to the question `dispatch` deliberately does not wait for. A command resolves once the
-   * transport has carried it, and the observation a member declares decides separately whether the device
-   * applied it; where that observation times out, the wire accepted the write and the device ignored it — seen
-   * on a battery camera whose power write is acknowledged and never acted on. It is reported here rather than
-   * on `error` because it is an outcome and not a fault, for the same reason `commandAck` has its own
-   * channel. `observed` is what the param read when the deadline passed, absent where the
-   * device reported none at all.
-   */
-  commandUnconfirmed: [
-    info: {
-      sn: string;
-      property: string;
-      param: number;
-      expected: boolean | number | string;
-      observed?: boolean | number | string;
-      timeoutMs: number;
-    },
-  ];
+  commandAck: [info: { sn: string; kind: string; acked: boolean; getAcked?: boolean }];
   /**
    * The cloud session was kicked or invalidated — another client logged into the same account, or the
    * token expired. The SDK has already cleared the persisted session, so recovery is a fresh `login()`

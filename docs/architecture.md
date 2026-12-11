@@ -40,7 +40,7 @@ login()                      // on success, realtime starts automatically (push 
    │
    ├── on("motion" | "contactState" | "doorbellPress" | …)   // typed semantic events, flowing
    ├── getDevices()                                           // resolve the account's devices
-   └── getDevice(sn) → dev.camera?.()?.live()                   // opens P2P on demand, idle-detaches
+   └── getDevice(sn) → dev.camera?.()?.live()                   // opens P2P on demand
    │
    ▼
 disconnect()                 // tear the channels down; the login session stays valid
@@ -50,7 +50,7 @@ disconnect()                 // tear the channels down; the login session stays 
 
 A restored session (via a `store`) skips straight past login. Connectivity is SDK-managed: the event
 channels come up on login and a camera's P2P session opens only when a command / stream / doorbell ring
-needs it, then idle-detaches so battery cameras sleep. See [Connectivity & battery](/connectivity).
+needs it; a battery camera ends its session itself once the pings stop. See [Connectivity & battery](/connectivity).
 
 ## Devices are capability-driven, not subclassed
 

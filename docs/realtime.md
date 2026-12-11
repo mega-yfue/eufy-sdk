@@ -24,7 +24,7 @@ carries each class, not a set of calls to make:
 
 Connectivity is transport-agnostic and SDK-owned. A successful `login()` brings up the event channels
 (push + secure MQTT) automatically; P2P to a camera opens on demand the moment a command, live stream,
-or doorbell ring needs it, and detaches when idle so battery cameras can sleep. Just log in, read
+or doorbell ring needs it, and a battery camera ends it when idle. Just log in, read
 devices, and send actions:
 
 ```ts
