@@ -6,7 +6,7 @@
 
 /** A station's storage report. */
 export interface StationStorage {
-  /** The fitted drive, absent when the report carries none. */
+  /** The fitted drive, absent when the report carries none or one of size 0. */
   readonly drive?: StationDrive;
 }
 
@@ -23,7 +23,7 @@ export function parseStationStorage(payload: unknown): StationStorage {
   const body = (payload as { body?: unknown } | null)?.body;
   if (!isRecord(body)) throw new Error("station storage: the reply carries no storage body");
   const hdd = body.hdd_info;
-  if (!isRecord(hdd)) return {};
+  if (!isRecord(hdd) || hdd.disk_size_1024 === 0) return {};
   return {
     drive: {
       sizeMiB: num(hdd, "disk_size_1024"),
