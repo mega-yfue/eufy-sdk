@@ -77,6 +77,16 @@ describe("classify (device_type → codec)", () => {
     expect(resolveDevice({ model: "T8L77" }).capabilities).toContain("smart_light");
   });
 
+  it("maps the S1 (T8L6x) multi-lens CAMERA to camera, NOT the T8L smart-light line", () => {
+    // The S1 shares the T8L prefix but speaks the security stack. Without the pinned T8L6 exception it
+    // falls into the `/^T8L/` smart-light arm and is left with only light entities — no camera, stream
+    // or detection. It must win over the smart-light arm and over a colliding security device_type.
+    expect(classify({ model: "T8L60" })).toBe("camera");
+    expect(classify({ model: "T8L60P" })).toBe("camera"); // suffixed variant, no registry row
+    expect(resolveDevice({ model: "T8L60" }).capabilities).toContain("camera");
+    expect(resolveDevice({ model: "T8L60" }).capabilities).not.toContain("smart_light");
+  });
+
   it("maps the T87Ax Smart Display line to display — model wins over a colliding security device_type", () => {
     // device_type 1 (confirmed live on a T87A0) falls inside the security residual range — the model
     // code must be checked first, or this would silently resolve to "camera" and pick up capabilities
@@ -348,6 +358,20 @@ describe("doorbell — confirmed against real T8214", () => {
     expect(r.capabilities).toContain("smoke");
     expect(r.capabilities).not.toContain("camera");
     expect(r.capabilities).not.toContain("video");
+  });
+
+  it("types the T90xx E10/E20 accessory band as sensor, never camera (key fob, motion, entry)", () => {
+    // Un-rowed T90 codes previously fell through codecFromModel to the camera default, so e.g. the
+    // Key Fob E10 (T90K0) was built with the whole camera baseline (~50 bogus entities).
+    for (const model of ["T90K0", "T90M0", "T90E0", "T90R0"]) {
+      const r = resolveDevice({ model });
+      expect(r.codec, model).toBe("sensor");
+      for (const bogus of ["camera", "video", "snapshot", "person_detection"]) {
+        expect(r.capabilities, `${model} must not get ${bogus}`).not.toContain(bogus);
+      }
+    }
+    // Regression guard: the T9000 HomeBase family still classifies as station, not sensor.
+    expect(classify({ model: "T9000" })).toBe("station");
   });
 
   it("types the battery T8213 as a doorbell", () => {
