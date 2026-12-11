@@ -3,15 +3,17 @@ import { DeviceType } from "../../model/device-types.js";
 import { EufyMega } from "../eufy-mega.js";
 
 /**
- * `readStationTable` and `readStationImage` resolve which station, which transport and which account
- * id, and hand the read to that transport, which owns assembling the reply and is specced with it.
- * These cover the facade's half: a HomeBase S1 Pro (T9000) reads over its control channel, a table on
- * any other station over its P2P session, an image only on a T9000, and both refuse a station they
- * cannot name.
+ * `readStationTable`, `readStationImage` and `readStationStorage` resolve which station, which transport
+ * and which account id, and hand the read to that transport, which owns assembling the reply and is
+ * specced with it. These cover the facade's half: a HomeBase S1 Pro (T9000) reads over its control
+ * channel, a table on any other station over its P2P session, an image only on a T9000, a storage report
+ * only on a T8030, and all refuse a station they cannot name.
  */
 const HUB = "T8010P0000000000";
 const T9000 = "T9000P0000000001";
 const CAMERA = "T8000P0000000002";
+const HB3 = "T8030P0000000003";
+const STORAGE = { mIntRet: 0, body: { hdd_info: { disk_size_1024: 953869, video_size: 899752, video_used: 800489 } } };
 const THUMB = "/zx/hdd_data0/Camera020000/event/202604/20260410/20260410153000_thumb.jpg";
 const ROWS = [{ device_sn: CAMERA, record_id: 7, thumb_path: THUMB }];
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -19,7 +21,8 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 function harness(opts: { adminUserId?: string; session?: null } = {}) {
   const eufy = new EufyMega({ email: "t@example.com", password: "x", autoRealtime: false, pollMs: 0 });
   const readDatabase = vi.fn().mockResolvedValue(ROWS);
-  const session = opts.session === null ? null : { readDatabase };
+  const readStorageInfo = vi.fn().mockResolvedValue(STORAGE);
+  const session = opts.session === null ? null : { readDatabase, readStorageInfo };
   const internals = eufy as unknown as {
     registry: { list: () => unknown[] };
     rtc: { readTable: unknown; readImage: unknown };
@@ -34,6 +37,7 @@ function harness(opts: { adminUserId?: string; session?: null } = {}) {
     { sn: HUB, model: "T8010", raw: { device_type: DeviceType.STATION, member } },
     { sn: T9000, model: "T9000", raw: { device_type: DeviceType.STATION_9000, member } },
     { sn: CAMERA, model: "T8425", stationSn: T9000, raw: { parent_sn: T9000, device_channel: 2 } },
+    { sn: HB3, model: "T8030", raw: { device_type: DeviceType.HB3, member } },
   ]);
   const rtcTable = vi
     .spyOn(internals.rtc as { readTable: () => Promise<unknown[]> }, "readTable")
@@ -42,9 +46,9 @@ function harness(opts: { adminUserId?: string; session?: null } = {}) {
   internals.p2p = {
     stationKeyOf: (sn: string) => (sn === CAMERA ? T9000 : sn),
     ensureStation: async () => undefined,
-    getSessions: () => new Map(session ? [[HUB, session]] : []),
+    getSessions: () => new Map(session ? [HUB, HB3].map((sn) => [sn, session]) : []),
   };
-  return { eufy, readDatabase, rtcTable, rtcImage };
+  return { eufy, readDatabase, readStorageInfo, rtcTable, rtcImage };
 }
 
 describe("readStationTable", () => {
@@ -105,5 +109,23 @@ describe("readStationImage", () => {
     await expect(unnamed.readStationImage(T9000, THUMB)).rejects.toThrow(/admin_user_id/);
     expect(rtcImage).not.toHaveBeenCalled();
     expect(unnamedImage).not.toHaveBeenCalled();
+  });
+});
+
+describe("readStationStorage", () => {
+  it("reads a T8030's storage report over its P2P session, scoped to the station's admin id", async () => {
+    const { eufy, readStorageInfo } = harness();
+    expect(await eufy.readStationStorage(HB3, { timeoutMs: 500 })).toEqual({
+      drive: { sizeMiB: 953869, videoSizeMiB: 899752, videoUsedMiB: 800489 },
+    });
+    expect(readStorageInfo).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", timeoutMs: 500 });
+  });
+
+  it("refuses a station other than a T8030 and one with no session", async () => {
+    const { eufy, readStorageInfo } = harness();
+    await expect(eufy.readStationStorage(HUB)).rejects.toThrow(/is not a T8030/);
+    const { eufy: sessionless } = harness({ session: null });
+    await expect(sessionless.readStationStorage(HB3)).rejects.toThrow(/no P2P session/);
+    expect(readStorageInfo).not.toHaveBeenCalled();
   });
 });
