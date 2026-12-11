@@ -318,6 +318,32 @@ describe("siren capability module", () => {
         })),
       );
     });
+
+    it("sounds and stops a MiniBase Chime (T8023), which lists sound only, as its bundle frames it", async () => {
+      const { acts, sent } = sirenOf({
+        channel: 0,
+        codec: "station",
+        deviceType: DeviceType.MINIBASE_CHIME,
+        model: "T8023",
+        serial: "T8023P0000000001",
+        capabilities: new Set(["siren"]),
+        paramIds: new Set(),
+        things: alarmThings("T8023", ["0"]),
+      });
+      expect(acts.trigger).toBeDefined();
+      expect(acts.stop).toBeDefined();
+      await acts.trigger!([0]);
+      await acts.stop!([0]);
+      expect(sent).toEqual(
+        [{ time_out: 30 }, { time_out: 0 }].map((payload) => ({
+          kind: "set-payload",
+          cmd: 1201,
+          payload: { ...payload, transaction: expect.any(String) },
+          channel: 255,
+          mValue3: 0,
+        })),
+      );
+    });
   });
 
   describe("camera alarm output", () => {
