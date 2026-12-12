@@ -127,6 +127,9 @@ export const isIndoorPanTiltS350 = (ctx: FamilyContext): boolean => has(INDOOR_P
 export const isOutdoorPanTilt = (ctx: FamilyContext): boolean => has(OUTDOOR_PT_TYPES, ctx.deviceType);
 /** Floodlight cam family. */
 export const isFloodLight = (ctx: FamilyContext): boolean => has(FLOODLIGHT_TYPES, ctx.deviceType);
+/** The original T8420; the T8420X shares its vendor device type. */
+export const isFloodlight8420Gen1 = (ctx: FamilyContext): boolean =>
+  ctx.deviceType === DeviceType.FLOODLIGHT && ctx.model === "T8420";
 /** HomeBase-family hub (has a speaker/alarm) — a station EXCLUDING the NVRs, per `HOMEBASE_TYPES`. */
 export const isHomeBase = (ctx: FamilyContext): boolean => has(HOMEBASE_TYPES, ctx.deviceType);
 /** Gets `doorbell` but has run no doorbell write: the C30/C31 and the video locks T85V0/T85M0. */
