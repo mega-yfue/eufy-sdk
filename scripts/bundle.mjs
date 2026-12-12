@@ -14,7 +14,8 @@
  * The settings bundles' wire table (`bundle-wires.generated.json`) is not inlined either: it ships beside the
  * bundle and stays a JSON module import, which Node parses as JSON. Measured on Node 24 x86-64, importing the
  * package costs +21 to +25 MB that way and +39 MB with the table inlined as an object literal, which V8 parses as code
- * and whose source it keeps.
+ * and whose source it keeps. The table itself is small: it points into `bundle-wires.generated.bin`, the same data cut
+ * per product, which is copied beside it and read a product at a time (`wiresOf` in `model/capabilities/bundle.ts`).
  *
  * Declarations are untouched: `tsc` emits the `.d.ts` tree, `exports.types` still points at
  * `dist/index.d.ts`, and the relative specifiers inside it resolve against files this script leaves
@@ -30,6 +31,7 @@ const ENTRY = join(DIST, "index.js");
 const KEEP = ["index.js", "index.js.map", "catalog.js", "catalog.js.map"];
 const CATALOG = join("model", "capabilities", "things-catalog.generated.json");
 const WIRES = join("model", "capabilities", "bundle-wires.generated.json");
+const WIRE_PARTS = join("model", "capabilities", "bundle-wires.generated.bin");
 
 const wiresFromFile = {
   name: "wires-from-file",
@@ -77,6 +79,8 @@ for (const file of readdirSync(DIST, { recursive: true, encoding: "utf8" })) {
 }
 copyFileSync(join("src", CATALOG), join(DIST, CATALOG));
 copyFileSync(join("src", WIRES), join(DIST, WIRES));
+// Never imported, so tsc does not emit it: the per-product data the wire table's `at` points into.
+copyFileSync(join("src", WIRE_PARTS), join(DIST, WIRE_PARTS));
 
 const bytes = statSync(ENTRY).size;
 console.log(`bundled dist/index.js (${(bytes / 1024 / 1024).toFixed(2)} MB, external: ${external.join(", ")})`);
