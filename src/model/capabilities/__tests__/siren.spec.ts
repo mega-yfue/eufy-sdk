@@ -294,9 +294,10 @@ describe("siren capability module", () => {
     });
 
     it.each([
-      ["T8010", { time_out: 30 }, { time_out: 0 }],
-      ["T9000", { time_out: 30, user_name: "" }, { time_out: 0, user_name: "", open: false }],
-    ])("sounds and stops a %s as the live view's HomeBase sound, on the station channel", async (model, on, off) => {
+      ["T8010", ["0", "3"], 3, { time_out: 30 }, { time_out: 0 }],
+      ["T9000", ["0", "3"], 3, { time_out: 30, user_name: "" }, { time_out: 0, user_name: "", open: false }],
+      ["T8023", ["0"], 0, { time_out: 30 }, { time_out: 0 }],
+    ])("sounds and stops a %s with the type it lists, on the station channel", async (model, listed, type, on, off) => {
       const { acts, sent } = sirenOf({
         channel: 0,
         codec: "station",
@@ -304,38 +305,12 @@ describe("siren capability module", () => {
         serial: `${model}P0000000001`,
         capabilities: new Set(["siren"]),
         paramIds: new Set(),
-        things: alarmThings(model, ["0", "3"]),
+        things: alarmThings(model, listed),
       });
-      await acts.trigger!([3]);
-      await acts.stop!([3]);
+      await acts.trigger!([type]);
+      await acts.stop!([type]);
       expect(sent).toEqual(
         [on, off].map((payload) => ({
-          kind: "set-payload",
-          cmd: 1201,
-          payload: { ...payload, transaction: expect.any(String) },
-          channel: 255,
-          mValue3: 0,
-        })),
-      );
-    });
-
-    it("sounds and stops a MiniBase Chime (T8023), which lists sound only, as its bundle frames it", async () => {
-      const { acts, sent } = sirenOf({
-        channel: 0,
-        codec: "station",
-        deviceType: DeviceType.MINIBASE_CHIME,
-        model: "T8023",
-        serial: "T8023P0000000001",
-        capabilities: new Set(["siren"]),
-        paramIds: new Set(),
-        things: alarmThings("T8023", ["0"]),
-      });
-      expect(acts.trigger).toBeDefined();
-      expect(acts.stop).toBeDefined();
-      await acts.trigger!([0]);
-      await acts.stop!([0]);
-      expect(sent).toEqual(
-        [{ time_out: 30 }, { time_out: 0 }].map((payload) => ({
           kind: "set-payload",
           cmd: 1201,
           payload: { ...payload, transaction: expect.any(String) },
