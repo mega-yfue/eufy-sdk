@@ -219,6 +219,9 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
  */
 const ADD_PASSCODE = { code: 0x24, readBack: 0x27, apiCommand: 6012 } as const;
 
+/** The `ff09` opcode that deletes a keypad user and every code stored under it, sent under the same `apiCommand`. */
+const DELETE_USER = 0x2d;
+
 /** The cloud schedule the app records for a permanent code. */
 const PERMANENT_SCHEDULE = JSON.stringify({
   startDate: 0,
@@ -282,6 +285,27 @@ async function addPasscode(
     );
   });
   return { shortUserId, passwordId };
+}
+
+/**
+ * Delete a keypad user as the app does: the lock drops the user `shortUserId` and every code stored under it,
+ * answering status `0`, then the cloud drops the user's record and the passwords recorded under it. A lock refusal
+ * rejects with its status before the cloud is touched. A short id that is not 4 hex digits, and the acting account's
+ * own `ownShortUserId`, reject before anything is sent.
+ */
+async function deleteUser(
+  users: DeviceUserDirectory,
+  exchange: NonNullable<Ff09SettingsReader["exchange"]>,
+  ownShortUserId: string,
+  shortUserId: string,
+): Promise<void> {
+  if (!/^[0-9a-fA-F]{4}$/.test(shortUserId)) throw new Error("lock.deleteUser: a short id is 4 hex digits");
+  if (shortUserId.toLowerCase() === ownShortUserId.toLowerCase()) {
+    throw new Error("lock.deleteUser: refusing to delete the account's own user");
+  }
+  const reply = await exchange(DELETE_USER, ADD_PASSCODE.apiCommand, [Buffer.from(shortUserId, "hex")]);
+  if (reply.status !== 0) throw new Error(`lock.deleteUser: device result ${reply.status}`);
+  await users.deleteUser(shortUserId);
 }
 
 /**
@@ -423,6 +447,23 @@ export const LOCK_MEMBERS = {
         : undefined;
     },
     "Add a permanent keypad passcode for a new user.",
+  ),
+
+  /**
+   * Delete the keypad user `shortUserId` (see {@link deleteUser}), the 4-hex-digit id `addPasscode` answers and the
+   * cloud's user list carries, from a Smart Lock C33 and the cloud, with every code stored under it. Installed where
+   * the acting account's own short id is known, which it refuses.
+   */
+  deleteUser: provided(
+    "deviceUsers",
+    (users, { ctx, ff09Settings }) => {
+      const exchange = ff09Settings?.exchange?.bind(ff09Settings);
+      const own = ctx.shortUserId;
+      return ctx.deviceType === DeviceType.LOCK_85L0 && exchange && own
+        ? (shortUserId: string) => deleteUser(users, exchange, own, shortUserId)
+        : undefined;
+    },
+    "Delete a keypad user and every code stored under it.",
   ),
 
   /** Read the current device-reported state; undefined means no settled locked/unlocked state. */

@@ -1222,4 +1222,6 @@ export interface DeviceUserDirectory {
   addUser(nickName: string): Promise<string>;
   /** Record the keypad code the device stored as `passwordId` under `shortUserId`, with the cloud's `schedule` JSON. */
   savePassword(shortUserId: string, passwordId: string, schedule: string): Promise<void>;
+  /** Remove the local user `shortUserId`'s record, and the passwords recorded under it. */
+  deleteUser(shortUserId: string): Promise<void>;
 }
