@@ -1161,7 +1161,7 @@ export class P2PCommandRouter {
         throw new Error(`talkback: ${sn} was closed while its media session was warming`);
       }
       const media = this.liveMedia.get(key);
-      if (this.deps.sessionPerCamera && resolved.homeBaseAttached && media) {
+      if (media) {
         pull = this.manager.get(media) ?? session;
         request = this.liveRequest(sn, { ...resolved, session: pull });
       }

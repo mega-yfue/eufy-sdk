@@ -710,7 +710,6 @@ describe("Talkback wiring installed by the router", () => {
       onError: () => {},
       onLevel2Ready: () => {},
       onFrame: () => {},
-      sessionPerCamera: opts.media !== undefined,
     });
     const parentSn = opts.parentSn ?? "T8000P0000000000";
     const stub = router as unknown as {
@@ -724,7 +723,7 @@ describe("Talkback wiring installed by the router", () => {
       parentSn,
       channel: 0,
       accountId: "",
-      homeBaseAttached: opts.media !== undefined,
+      homeBaseAttached: false,
     });
     stub.sharedLiveSourceFor = async () => {
       await opts.warm;
