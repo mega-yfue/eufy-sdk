@@ -141,8 +141,7 @@ function lightSwitchWire(ctx: AvailabilityContext): "json" | "int-string" | unde
   const t = ctx.deviceType;
   if (t === undefined) return undefined;
   if (LIGHT_SWITCH_JSON_TYPES.has(t)) return "json";
-  if (LIGHT_SWITCH_INT_STRING_TYPES.has(t) || LIGHT_SWITCH_INT_STRING_MODELS.get(ctx.model ?? "") === t)
-    return "int-string";
+  if (LIGHT_SWITCH_INT_STRING_TYPES.has(t)) return "int-string";
   return undefined;
 }
 
@@ -162,11 +161,9 @@ const LIGHT_SWITCH_JSON_TYPES: ReadonlySet<number> = new Set<number>([
 /** Models whose switch frame follows topology: bare 1400 `"int-string"` on a HomeBase, 1700-wrapped standalone. */
 const ATTACHED_INT_STRING_MODELS: ReadonlySet<string> = new Set(["T8214", "T8217"]);
 
-/** Exact model and device-type pairs using the int+string switch command. */
-const LIGHT_SWITCH_INT_STRING_MODELS: ReadonlyMap<string, number> = new Map([["T8420", DeviceType.FLOODLIGHT]]);
-
 /** DeviceTypes whose floodlight switch (1400) uses the level-1 int+string wire. */
 const LIGHT_SWITCH_INT_STRING_TYPES: ReadonlySet<number> = new Set<number>([
+  DeviceType.FLOODLIGHT,
   DeviceType.FLOODLIGHT_CAMERA_8423,
   DeviceType.INDOOR_OUTDOOR_CAMERA_1080P_NO_LIGHT,
   DeviceType.INDOOR_OUTDOOR_CAMERA_2K,
@@ -306,22 +303,6 @@ export const LIGHT: CapabilityModule = {
       record.things
         ? "spotlight_switch" in record.things.properties
         : [1400, 1401, 1403, 6080, 6082, 1413].some((param) => Object.hasOwn(record.params ?? {}, param)),
-  },
-  /**
-   * Confirmed on a standalone T8420, the manual switch report carries a boolean word followed by a
-   * zero word. This decoder accepts the same format from other light-capable devices and ignores
-   * all other formats, leaving their existing handling unchanged.
-   */
-  decodeState(signal) {
-    if (
-      signal.source === "p2p-frame" &&
-      signal.commandId === LIGHT_CMD.FLOODLIGHT_SWITCH &&
-      signal.data?.length === 8
-    ) {
-      const value = signal.data.readBigUInt64LE(0);
-      if (value <= 1n) return { params: { [signal.commandId]: String(value) } };
-    }
-    return null;
   },
   /**
    * Only what the member table cannot express: `on`/`off` as no-argument verbs over the same wire as the

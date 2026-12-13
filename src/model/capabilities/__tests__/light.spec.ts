@@ -246,32 +246,14 @@ describe("light capability module", () => {
   });
 
   describe("actions → dispatch the resolved Command through the sink", () => {
-    it.each(["T8420X", undefined])("keeps the type-3 manual switch read-only for model %s", (model) => {
+    it.each(["T8420", "T8420X", undefined])("uses the station-account scalar for type 3 (model %s)", async (model) => {
       const floodlight = {
         ...ctx(),
         model,
         deviceType: DeviceType.FLOODLIGHT,
         paramIds: new Set([LIGHT_CMD.FLOODLIGHT_SWITCH]),
       };
-      const { acts } = bind<LightActions>("light", floodlight, {
-        read: (name) => (name === "light" ? { value: false } : undefined),
-      });
-      expect(acts.isOn).toBe(false);
-      expect(acts.on).toBeUndefined();
-      expect(acts.off).toBeUndefined();
-      expect(acts.set).toBeUndefined();
-      expect(() => intent("light", true, floodlight)).toThrow(/light: isOn write wire unverified/);
-      expect(() => intent("light", false, floodlight)).toThrow(/light: isOn write wire unverified/);
-    });
-
-    it("uses the existing station-account scalar for the T8420 manual switch", async () => {
-      const t8420 = {
-        ...ctx(),
-        model: "T8420",
-        deviceType: DeviceType.FLOODLIGHT,
-        paramIds: new Set([LIGHT_CMD.FLOODLIGHT_SWITCH]),
-      };
-      const { acts, sent } = bind<LightActions>("light", t8420);
+      const { acts, sent } = bind<LightActions>("light", floodlight);
       const on = {
         kind: "set-param",
         param: LIGHT_CMD.FLOODLIGHT_SWITCH,
@@ -286,8 +268,8 @@ describe("light capability module", () => {
       await acts.set!(true);
       await acts.set!(false);
       expect(sent).toEqual([on, off, on, off]);
-      expect(intent("light", true, t8420)).toEqual(on);
-      expect(intent("light", false, t8420)).toEqual(off);
+      expect(intent("light", true, floodlight)).toEqual(on);
+      expect(intent("light", false, floodlight)).toEqual(off);
     });
 
     it("on() dispatches the resolved switch command; the derived setBrightness → direct-binary", async () => {
