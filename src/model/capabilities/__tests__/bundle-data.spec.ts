@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { inflateRawSync } from "node:zlib";
 import { frameCommand, thingRead, thingWrite, type BundleFrame } from "../bundle.js";
 import { byteCodec } from "./proto-bytes.js";
 import type { ThingDescription, ThingProperty } from "../thing-description.js";
@@ -42,15 +45,29 @@ const STATIONS = {
 } as const;
 
 type Grouped<T> = Record<string, T>;
-const data = DATA as unknown as {
-  frames?: BundleFrame[];
-  wires: Grouped<
-    Grouped<{
-      write?: Grouped<Grouped<BundleFrame | number>>;
-      read?: Grouped<{ map?: Grouped<Grouped<string>>; exact?: { record: [number, string][]; ui: string }[] }>;
-    }>
-  >;
-};
+type Wires = Grouped<
+  Grouped<{
+    write?: Grouped<Grouped<BundleFrame | number>>;
+    read?: Grouped<{ map?: Grouped<Grouped<string>>; exact?: { record: [number, string][]; ui: string }[] }>;
+  }>
+>;
+/** The shipped data whole: every product's part of the `.bin`, its frame indexes resolved, under its own keys. */
+const packed = readFileSync(new URL("../bundle-wires.generated.bin", import.meta.url));
+const data: { frames: BundleFrame[]; wires: Wires } = { frames: [], wires: {} };
+for (const [offset, length] of Object.values((DATA as unknown as { at: Grouped<[number, number]> }).at)) {
+  const part = JSON.parse(inflateRawSync(packed.subarray(offset, offset + length)).toString()) as {
+    frames: BundleFrame[];
+    wires: Wires;
+  };
+  // Each distinct frame once, as the data held them before it was cut per product.
+  for (const f of part.frames) if (!data.frames.some((g) => isDeepStrictEqual(f, g))) data.frames.push(f);
+  for (const [identifier, byProduct] of Object.entries(part.wires))
+    for (const [products, entry] of Object.entries(byProduct)) {
+      for (const values of Object.values(entry.write ?? {}))
+        for (const [k, f] of Object.entries(values)) values[k] = typeof f === "number" ? part.frames[f]! : f;
+      (data.wires[identifier] ??= {})[products] = entry;
+    }
+}
 const frameOf = (f: BundleFrame | number) => (typeof f === "number" ? data.frames![f]! : f);
 
 /** A description listing `identifier` (resolved to `variant`) with the given type. */
@@ -221,7 +238,7 @@ describe("the shipped data", () => {
 /** `SecurityOutdoorModeAction` writes outdoor mode: the bundle's parser reads an object payload the bool cannot carry. */
 describe("device_set_outdoor_mode", () => {
   it("is written by the app's Java action, so the data sends nothing for it", () => {
-    expect(data.wires.device_set_outdoor_mode).toEqual({ "T8115 T814X": { override: "java" } });
+    expect(data.wires.device_set_outdoor_mode).toEqual({ T8115: { override: "java" }, T814X: { override: "java" } });
   });
 });
 
@@ -717,7 +734,7 @@ describe("named transforms, as the parsers apply them", () => {
 
 describe("a templated protobuf data point", () => {
   const PROTO = ["hex", "hex-len", "base64"];
-  const protos = data.frames!.filter((f) => PROTO.includes(f.encoding!) && f.template);
+  const protos = data.frames.filter((f) => PROTO.includes(f.encoding!) && f.template);
   /** The standalone frame of `identifier` on the product group listing `product`. */
   const robot = (identifier: string, product: string) =>
     frameOf(
@@ -764,7 +781,7 @@ describe("a templated protobuf data point", () => {
     }
   });
   it("sets a T2801 bool in its wrapper as the bundle does, false an empty message", () => {
-    const f = frameOf(data.wires.ecl_mow_defogger_control!["T2801 T280B T2880 T2880B"]!.write!.standalone!["*"]!);
+    const f = frameOf(data.wires.ecl_mow_defogger_control!["T2801"]!.write!.standalone!["*"]!);
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const sent = (on: boolean) => frameCommand(f, JSON.stringify({ force_heating: on }), ctx);
     expect(sent(true)).toEqual({
@@ -856,7 +873,7 @@ describe("a templated protobuf data point", () => {
     });
   });
   it("sets T2070's custom fan and water as its bundle builds it, a false leaving its message empty", () => {
-    const f = frameOf(data.wires.ecl_custom_fan_water!["T2070 T2071 T2081 T2280 T2351"]!.write!.standalone!["*"]!);
+    const f = frameOf(data.wires.ecl_custom_fan_water!["T2070"]!.write!.standalone!["*"]!);
     // The bundle's `controlDevice` answers for {seq, mapId, isCleaningScheduledTask, isEnable: 1, smartMode: 1}.
     expect(frameCommand(f, '{"seq":7,"mapId":3,"isCleaningScheduledTask":false,"smartMode":1}', ctx)).toEqual({
       kind: "aiot-dp",
