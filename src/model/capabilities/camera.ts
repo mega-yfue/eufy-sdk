@@ -3,7 +3,7 @@ import { IndoorPushEvent } from "../push-events.js";
 import { isVideoSmartLock } from "../device-family.js";
 import { setScalar, setJson, isCameraCodec } from "./access.js";
 import { described } from "./thing-description.js";
-import { bundled, bundleEntry, liveFrames, thingReadback } from "./bundle.js";
+import { bundled, bundleEntry, thingReadback } from "./bundle.js";
 import { AUDIO_CMD } from "./audio.js";
 import { cameraPowerTier } from "./battery.js";
 import { method, propertiesOf, provided, type Members, type Surface, type MemberDeps } from "./members.js";
@@ -508,25 +508,23 @@ export const CAMERA_MEMBERS = {
     "Download a recording the station holds → H.264 or H.265 and AAC elementary streams.",
   ),
   /**
-   * Push audio from the host to this camera's speaker. Gated on the **speaker** param (`AUDIO_SPEAKER`
-   * 1241) or a product bundle that defines `talkStart`/`talkStop` (some doorbells such as `T8200` and
-   * `T8201` omit `1241` from their reported params despite supporting talkback) — not the `audio`
-   * capability, which resolves on a microphone alone and would advertise a speaker the device never
-   * reported. Talkback holds a media session open for its duration, so it carries the same power hint
-   * `live` does; without it a battery camera talked to with no stream running would stream unbounded.
+   * Push audio from the host to this camera's speaker. Gated on the **speaker** param specifically
+   * or the live toolbar the description lists offers the speaker — not the `audio` capability, which
+   * resolves on a microphone alone and would advertise a speaker the device never reported. Talkback
+   * holds a media session open for its duration, so it carries the same power hint `live` does;
+   * without it a battery camera talked to with no stream running would stream unbounded.
    */
   talkback: provided(
     "media",
-    (m, { ctx }) => {
-      const live = ctx.model ? liveFrames(ctx.model, ctx.stationSerial ?? ctx.serial ?? "", []) : undefined;
-      return (
-        isCameraCodec(ctx) &&
-        m.talkback &&
-        (ctx.paramIds.has(AUDIO_CMD.AUDIO_SPEAKER) || Boolean(live?.talkStart && live?.talkStop)) &&
-        ((opts?: Parameters<NonNullable<MediaProvider["talkback"]>>[0]) =>
-          m.talkback!({ powered: poweredOf(ctx), ...opts }))
-      );
-    },
+    (m, { ctx }) =>
+      isCameraCodec(ctx) &&
+      m.talkback &&
+      (ctx.paramIds.has(AUDIO_CMD.AUDIO_SPEAKER) ||
+        !!ctx.things?.properties.live_bottom_toolbar_list?.members.some(
+          (member) => member.desc === "BCTabBarFunctionSpeaker",
+        )) &&
+      ((opts?: Parameters<NonNullable<MediaProvider["talkback"]>>[0]) =>
+        m.talkback!({ powered: poweredOf(ctx), ...opts })),
     "Push audio from the host to the camera's speaker.",
   ),
 } as const satisfies Members;

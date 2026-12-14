@@ -704,15 +704,26 @@ describe("camera capability module", () => {
       expect(camera(ctx(), mediaWithTalkback()).acts.talkback).toBeUndefined();
     });
 
-    it("is offered when the product bundle defines talkStart/talkStop even without AUDIO_SPEAKER (T8200/T8201)", () => {
-      for (const model of ["T8200", "T8201"]) {
-        const { acts } = camera(ctx(0, { model, paramIds: new Set([AUDIO_MICROPHONE]) }), mediaWithTalkback());
-        expect(acts.talkback).toBeTypeOf("function");
-      }
+    it("is offered when live_bottom_toolbar_list offers BCTabBarFunctionSpeaker even without AUDIO_SPEAKER", () => {
+      const { acts } = camera(
+        ctx(0, {
+          paramIds: new Set([AUDIO_MICROPHONE]),
+          things: things({ live_bottom_toolbar_list: ["1=BCTabBarFunctionSpeaker"] }),
+        }),
+        mediaWithTalkback(),
+      );
+      expect(acts.talkback).toBeTypeOf("function");
     });
 
-    it("is withheld when the product bundle has no talkback and AUDIO_SPEAKER is absent", () => {
-      const { acts } = camera(ctx(0, { model: "T8500" }), mediaWithTalkback());
+    it("is withheld when the model has bundle talk frames but no AUDIO_SPEAKER or speaker toolbar button", () => {
+      const { acts } = camera(
+        ctx(0, {
+          model: "T8200",
+          paramIds: new Set([AUDIO_MICROPHONE]),
+          things: things({ live_bottom_toolbar_list: ["1=BCTabBarFunctionScreenshot"] }),
+        }),
+        mediaWithTalkback(),
+      );
       expect(acts.talkback).toBeUndefined();
     });
 
