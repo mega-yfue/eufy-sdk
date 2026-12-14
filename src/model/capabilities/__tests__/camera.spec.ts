@@ -704,6 +704,18 @@ describe("camera capability module", () => {
       expect(camera(ctx(), mediaWithTalkback()).acts.talkback).toBeUndefined();
     });
 
+    it("is offered when the product bundle defines talkStart/talkStop even without AUDIO_SPEAKER (T8200/T8201)", () => {
+      for (const model of ["T8200", "T8201"]) {
+        const { acts } = camera(ctx(0, { model, paramIds: new Set([AUDIO_MICROPHONE]) }), mediaWithTalkback());
+        expect(acts.talkback).toBeTypeOf("function");
+      }
+    });
+
+    it("is withheld when the product bundle has no talkback and AUDIO_SPEAKER is absent", () => {
+      const { acts } = camera(ctx(0, { model: "T8500" }), mediaWithTalkback());
+      expect(acts.talkback).toBeUndefined();
+    });
+
     it("carries the power hint, so a battery camera talked to is still bounded", async () => {
       const calls: string[] = [];
       const { acts } = camera(
