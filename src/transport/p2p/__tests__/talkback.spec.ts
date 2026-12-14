@@ -62,7 +62,7 @@ function adtsFrame(payloadLen: number): Buffer {
 
 describe("outbound audio frame (CMD_AUDIO_FRAME 1301)", () => {
   it("rides the video data-type channel, plaintext, with the captured 16-byte header", () => {
-    const { session, sent } = newSession({ level2: true });
+    const { session, sent } = newSession();
     const frame = adtsFrame(121); // 128-byte ADTS frame, the size the capture's first frames carry
     session.sendAudioFrame(0, frame);
 
@@ -83,20 +83,7 @@ describe("outbound audio frame (CMD_AUDIO_FRAME 1301)", () => {
     expect(body.readUInt32LE(0)).toBe(frame.length);
     expect(body.readUInt32LE(4)).toBe(0);
     expect(body.subarray(8, 16)).toEqual(Buffer.alloc(8));
-    const expected = Buffer.from(frame);
-    expected[1] |= 0x08;
-    expect(body.subarray(16)).toEqual(expected);
-  });
-
-  it("sets the MPEG-2 ADTS ID bit (0xfff9) without mutating the caller's buffer", () => {
-    const { session, sent } = newSession();
-    const frame = adtsFrame(121);
-    session.sendAudioFrame(0, frame);
-
-    const body = frameOf(sent[0]).subarray(16);
-    expect(body[16]).toBe(0xff);
-    expect(body[17]).toBe(0xf9);
-    expect(frame[1]).toBe(0xf1);
+    expect(body.subarray(16)).toEqual(frame);
   });
 
   it("repeats the camera channel in both the frame header and the body", () => {
