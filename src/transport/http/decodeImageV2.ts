@@ -176,6 +176,22 @@ interface Decoded {
  */
 const PROBE_MEMORY_MB = 24;
 
+/**
+ * What `jpeg-js` will count against {@link PROBE_MEMORY_MB} for a frame, by its own bookkeeping.
+ *
+ * The decoder refuses on a running total, so a frame over the ceiling is turned away only after most
+ * of the ceiling has been allocated: measured on a refused 1920×1080 frame, 25 MB of typed arrays and
+ * 19 MB of heap were taken before the throw. Counting first makes the refusal free. Per MCU the decoder
+ * counts 256 bytes a coefficient block and 64 a block of samples, then 3 and 4 bytes a pixel for the
+ * two output copies.
+ */
+export function probeBytes(width: number, height: number, subsampling: number): number {
+  const [mcuPixelWidth, mcuPixelHeight] = MCU[subsampling]!;
+  const blocksPerMcu = (mcuPixelWidth * mcuPixelHeight) / 64 + 2;
+  const mcus = Math.ceil(width / mcuPixelWidth) * Math.ceil(height / mcuPixelHeight);
+  return mcus * blocksPerMcu * (256 + 64) + width * height * (3 + 4);
+}
+
 /** Decode a spliced header+tail; null when it is not a decodable baseline JPEG after all. */
 function decodeSpliced(header: Buffer, tail: Buffer): Decoded | null {
   try {
@@ -414,6 +430,7 @@ export function decodeImageV2(data: Buffer): Buffer | null {
   if (!geometry) return null;
 
   const { width, height, subsampling } = geometry;
+  if (probeBytes(width, height, subsampling) > PROBE_MEMORY_MB * 1024 * 1024) return null;
   const reference = buildHeader(width, height, subsampling, REFERENCE_QUALITY);
   const probe = decodeSpliced(reference, tail);
   if (!probe) return null;
