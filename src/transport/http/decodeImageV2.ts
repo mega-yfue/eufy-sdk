@@ -177,7 +177,7 @@ interface Decoded {
 const PROBE_MEMORY_MB = 24;
 
 /**
- * What `jpeg-js` will count against {@link PROBE_MEMORY_MB} for a frame, by its own bookkeeping.
+ * What `jpeg-js` will count against `PROBE_MEMORY_MB` for a frame, by its own bookkeeping.
  *
  * The decoder refuses on a running total, so a frame over the ceiling is turned away only after most
  * of the ceiling has been allocated: measured on a refused 1920×1080 frame, 25 MB of typed arrays and
