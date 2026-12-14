@@ -79,10 +79,13 @@ export interface RecordingFrame {
 export interface RecordingStation {
   /**
    * The path the station stores the recording named `recording` of the camera on station channel `channel`
-   * under. Answers `undefined` for a name the station could not hold. The SDK builds every path from these two
-   * values, so a request never reaches outside the camera's own folder.
+   * under. Answers `undefined` for a name the station could not hold. With `storagePath`, the path the station's
+   * own record names for the recording, it answers that path when it names the same camera folder, month and
+   * recording on a volume the station stores on, and `undefined` otherwise; a station whose record path is
+   * unconfirmed answers `undefined` for any `storagePath`. A request therefore never reaches outside the
+   * camera's own folder.
    */
-  readonly path: (channel: number, recording: string) => string | undefined;
+  readonly path: (channel: number, recording: string, storagePath?: string) => string | undefined;
   /**
    * Whether the station stores a recording sealed under its event's cipher, which opens with that cipher's ECC
    * private key, or in the clear, which reads no key. The frame layouts of each are in this module's
@@ -114,27 +117,46 @@ function cameraFolder(channel: number): string | undefined {
 
 /**
  * The path a HomeBase 2 stores a camera's recording under: its {@link cameraFolder}, then the recording's name
- * as `yyyyMMddHHmmss` or `h265_yyyyMMddHHmmss`. Answers `undefined` for any other name, and for a channel
- * {@link cameraFolder} refuses. Both forms are digits behind one fixed prefix, so the anchored test lets no
- * `..`, slash or other character that could reach another path on the station through.
+ * as `yyyyMMddHHmmss` or `h265_yyyyMMddHHmmss`. Answers `undefined` for any other name, for a channel
+ * {@link cameraFolder} refuses, and for any `storagePath`, which this station's path does not take. Both forms
+ * are digits behind one fixed prefix, so the anchored test lets no `..`, slash or other character that could
+ * reach another path on the station through.
  */
-export function homeBase2RecordingPath(channel: number, recording: string): string | undefined {
+export function homeBase2RecordingPath(channel: number, recording: string, storagePath?: string): string | undefined {
   const folder = cameraFolder(channel);
-  if (!folder || !/^(?:h265_)?\d{14}$/.test(recording)) return undefined;
+  if (storagePath !== undefined || !folder || !/^(?:h265_)?\d{14}$/.test(recording)) return undefined;
   return `/media/mmcblk0p1/${folder}/${recording}.dat`;
 }
 
 /**
- * The path a HomeBase 3 stores a camera's recording under:
- * `/zx/emmcdata/<cameraFolder>/<yyyyMM>/<name>/<name>.zxvideo`, where the name is the recording's start as
- * `yyyyMMddHHmmss`, whatever the codec, and `<yyyyMM>` is its first six digits. Answers `undefined` for any
- * other name (a codec prefix, an extension or a path included), and for a channel {@link cameraFolder}
- * refuses. The anchored test lets no character but digits through.
+ * The volumes a HomeBase 3 stores recordings on, as its `history_record_info` rows name them in `storage_path`:
+ * `emmcdata`, its internal storage, and `hdd_dataN`, an installed drive.
  */
-export function homeBase3RecordingPath(channel: number, recording: string): string | undefined {
+const HOMEBASE3_STORAGE_PATH =
+  /^\/zx\/(?:emmcdata|hdd_data\d{1,2})\/(Camera\d{2})\/(\d{6})\/(\d{14})\/(\d{14})\.zxvideo$/;
+
+/**
+ * The path a HomeBase 3 stores a camera's recording under:
+ * `/zx/<volume>/<cameraFolder>/<yyyyMM>/<name>/<name>.zxvideo`, where the name is the recording's start as
+ * `yyyyMMddHHmmss`, whatever the codec, and `<yyyyMM>` is its first six digits. Without `storagePath` the volume
+ * is `emmcdata`, the station's internal storage. A station with a drive installed stores on `hdd_dataN` instead
+ * and names that path in the row's `storage_path`; given as `storagePath`, it is answered when its volume is
+ * `emmcdata` or `hdd_dataN` and its camera folder, month and both names are the ones built from `channel` and
+ * `recording`. Answers `undefined` for any other name (a codec prefix, an extension or a path included), for a
+ * channel {@link cameraFolder} refuses, and for a `storagePath` of any other shape. Both anchored tests let no
+ * `..` or character outside that shape through.
+ */
+export function homeBase3RecordingPath(channel: number, recording: string, storagePath?: string): string | undefined {
   const folder = cameraFolder(channel);
   if (!folder || !/^\d{14}$/.test(recording)) return undefined;
-  return `/zx/emmcdata/${folder}/${recording.slice(0, 6)}/${recording}/${recording}.zxvideo`;
+  if (storagePath === undefined) {
+    return `/zx/emmcdata/${folder}/${recording.slice(0, 6)}/${recording}/${recording}.zxvideo`;
+  }
+  const m = HOMEBASE3_STORAGE_PATH.exec(storagePath);
+  if (!m || m[1] !== folder || m[2] !== recording.slice(0, 6) || m[3] !== recording || m[4] !== recording) {
+    return undefined;
+  }
+  return storagePath;
 }
 
 /**
@@ -143,7 +165,7 @@ export function homeBase3RecordingPath(channel: number, recording: string): stri
  * `T8010`, HomeBase 2: `/media/mmcblk0p1/CameraNN/<name>.dat`, sealed under the event's cipher, finish tagged
  * with channel 0, split pictures filled to {@link STATION_CHUNK_BYTES}.
  *
- * `T8030`, HomeBase 3: `/zx/emmcdata/CameraNN/<yyyyMM>/<name>/<name>.zxvideo`, in the clear, finish tagged
+ * `T8030`, HomeBase 3: `/zx/<emmcdata|hdd_dataN>/CameraNN/<yyyyMM>/<name>/<name>.zxvideo`, in the clear, finish tagged
  * with {@link STATION_CHANNEL}, a keyframe over 400000 bytes split at exactly 400000, a missing recording
  * answered with -111.
  */
