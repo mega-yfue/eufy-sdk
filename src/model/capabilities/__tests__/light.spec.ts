@@ -246,6 +246,32 @@ describe("light capability module", () => {
   });
 
   describe("actions → dispatch the resolved Command through the sink", () => {
+    it.each(["T8420", "T8420X", undefined])("uses the station-account scalar for type 3 (model %s)", async (model) => {
+      const floodlight = {
+        ...ctx(),
+        model,
+        deviceType: DeviceType.FLOODLIGHT,
+        paramIds: new Set([LIGHT_CMD.FLOODLIGHT_SWITCH]),
+      };
+      const { acts, sent } = bind<LightActions>("light", floodlight);
+      const on = {
+        kind: "set-param",
+        param: LIGHT_CMD.FLOODLIGHT_SWITCH,
+        value: 1,
+        channel: 0,
+        stationAccount: true,
+      };
+      const off = { ...on, value: 0 };
+
+      await acts.on!();
+      await acts.off!();
+      await acts.set!(true);
+      await acts.set!(false);
+      expect(sent).toEqual([on, off, on, off]);
+      expect(intent("light", true, floodlight)).toEqual(on);
+      expect(intent("light", false, floodlight)).toEqual(off);
+    });
+
     it("on() dispatches the resolved switch command; the derived setBrightness → direct-binary", async () => {
       const { acts, sent } = bind<LightActions>("light", ctx(2)); // int-string family
       await acts.on!();
