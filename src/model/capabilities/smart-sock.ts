@@ -75,7 +75,7 @@ function decodeAddressedSample(signal: InboundSignal): AddressedState | undefine
 }
 
 /** Read-only wearable state. @internal */
-const SMART_SOCK_MEMBERS = {
+export const SMART_SOCK_MEMBERS = {
   /** The shared wearable report backing the decoded reads. */
   sockSample: {
     param: CARE_SAMPLE,

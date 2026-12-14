@@ -1138,6 +1138,8 @@ export { DoorbellRingtone, type DoorbellRingtoneValue } from "./doorbell.js";
 export type { AudioActions } from "./audio.js";
 export { VACUUM_DOCK_MEMBERS } from "./vacuum-dock.js";
 export type { VacuumDockActions } from "./vacuum-dock.js";
+export { SMART_SOCK_MEMBERS } from "./smart-sock.js";
+export type { SmartSockActions } from "./smart-sock.js";
 /**
  * The dock's activity is the declared return of the public `dev.vacuumDock()?.dockState` getter, so the
  * union is published — and the list it is taken from, since it names its own.
