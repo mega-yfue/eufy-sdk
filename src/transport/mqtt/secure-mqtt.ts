@@ -158,6 +158,8 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
         clean: true,
         reconnectPeriod: backoff ? backoff.minS * 1000 : (this.o.reconnectPeriod ?? 5000),
         rejectUnauthorized: true,
+        // mqtt.js otherwise builds 65,536 two-byte Buffers on the first packet: 6.6 MB of heap, held for good.
+        writeCache: false,
       });
       if (backoff) {
         client.on("connect", () => {
