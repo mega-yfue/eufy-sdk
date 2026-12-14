@@ -426,14 +426,18 @@ describe("lock capability — keypad passcodes", () => {
     expect([empty, silent].map((k) => vi.mocked(k.deviceUsers.savePassword).mock.calls.length)).toEqual([0, 0]);
   });
 
-  it("is present only on a C33 bound to the cloud's users and an ff09 exchange", () => {
+  it("is present only on a C33 or C30 bound to the cloud's users and an ff09 exchange", () => {
     const { ff09Settings, deviceUsers } = keypad(answer(0));
     const { exchange: _exchange, ...readOnly } = ff09Settings;
     const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
       "addPasscode" in bind<LockActions>("lock", ctx, deps).acts;
 
     expect(has(c33Ctx, { ff09Settings, deviceUsers })).toBe(true);
+    expect(has({ ...mqttCtx, deviceType: DeviceType.LOCK_85D0 }, { ff09Settings, deviceUsers })).toBe(true);
     expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
+    expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_85V0, model: "T85V0" }, { ff09Settings, deviceUsers })).toBe(
+      false,
+    );
     expect(has(c33Ctx, { ff09Settings })).toBe(false);
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
   });
