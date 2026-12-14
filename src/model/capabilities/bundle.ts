@@ -218,7 +218,8 @@ function readPart(offset: number, length: number): Buffer {
   const fd = openSync(PARTS_FILE, "r");
   try {
     const part = Buffer.alloc(length);
-    readSync(fd, part, 0, length, offset);
+    if (readSync(fd, part, 0, length, offset) !== length)
+      throw new Error("bundle-wires.generated.bin is shorter than the bundle wire table says");
     return part;
   } finally {
     closeSync(fd);
