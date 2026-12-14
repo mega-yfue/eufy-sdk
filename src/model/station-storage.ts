@@ -6,6 +6,8 @@
 
 /** A station's storage report. */
 export interface StationStorage {
+  /** The storage built into the station, absent when the report carries none. */
+  readonly internal?: StationInternalStorage;
   /** The fitted drive, absent when the report carries none or one of size 0. */
   readonly drive?: StationDrive;
 }
@@ -18,18 +20,35 @@ export interface StationDrive {
   readonly videoUsedMiB: number;
 }
 
-/** Parse the payload of a storage reply. Throws when it carries no storage body or a drive figure is not a number. */
+/** A station's internal storage, in MB as the station reports it. */
+export interface StationInternalStorage {
+  readonly sizeMB: number;
+  /** The share of the internal storage set aside for recordings. */
+  readonly videoSizeMB: number;
+  readonly videoUsedMB: number;
+}
+
+/** Parse the payload of a storage reply. Throws when it carries no storage body or a figure is not a number. */
 export function parseStationStorage(payload: unknown): StationStorage {
   const body = (payload as { body?: unknown } | null)?.body;
   if (!isRecord(body)) throw new Error("station storage: the reply carries no storage body");
-  const hdd = body.hdd_info;
-  if (!isRecord(hdd) || hdd.disk_size_1024 === 0) return {};
+  const { emmc_info: emmc, hdd_info: hdd } = body;
   return {
-    drive: {
-      sizeMiB: num(hdd, "disk_size_1024"),
-      videoSizeMiB: num(hdd, "video_size"),
-      videoUsedMiB: num(hdd, "video_used"),
-    },
+    ...(isRecord(emmc) && {
+      internal: {
+        sizeMB: num(emmc, "disk_size"),
+        videoSizeMB: num(emmc, "video_size"),
+        videoUsedMB: num(emmc, "video_used"),
+      },
+    }),
+    ...(isRecord(hdd) &&
+      hdd.disk_size_1024 !== 0 && {
+        drive: {
+          sizeMiB: num(hdd, "disk_size_1024"),
+          videoSizeMiB: num(hdd, "video_size"),
+          videoUsedMiB: num(hdd, "video_used"),
+        },
+      }),
   };
 }
 
