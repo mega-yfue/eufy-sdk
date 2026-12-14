@@ -294,9 +294,10 @@ describe("siren capability module", () => {
     });
 
     it.each([
-      ["T8010", { time_out: 30 }, { time_out: 0 }],
-      ["T9000", { time_out: 30, user_name: "" }, { time_out: 0, user_name: "", open: false }],
-    ])("sounds and stops a %s as the live view's HomeBase sound, on the station channel", async (model, on, off) => {
+      ["T8010", ["0", "3"], 3, { time_out: 30 }, { time_out: 0 }],
+      ["T9000", ["0", "3"], 3, { time_out: 30, user_name: "" }, { time_out: 0, user_name: "", open: false }],
+      ["T8023", ["0"], 0, { time_out: 30 }, { time_out: 0 }],
+    ])("sounds and stops a %s with the type it lists, on the station channel", async (model, listed, type, on, off) => {
       const { acts, sent } = sirenOf({
         channel: 0,
         codec: "station",
@@ -304,10 +305,10 @@ describe("siren capability module", () => {
         serial: `${model}P0000000001`,
         capabilities: new Set(["siren"]),
         paramIds: new Set(),
-        things: alarmThings(model, ["0", "3"]),
+        things: alarmThings(model, listed),
       });
-      await acts.trigger!([3]);
-      await acts.stop!([3]);
+      await acts.trigger!([type]);
+      await acts.stop!([type]);
       expect(sent).toEqual(
         [on, off].map((payload) => ({
           kind: "set-payload",
