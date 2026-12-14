@@ -69,6 +69,7 @@ describe("SecureMqtt.connect — reconnect lifecycle", () => {
     (await nextClient(fakeClients)).emit("connect");
     await p;
     expect(connectOptsSeen[0].reconnectPeriod).toBe(5000);
+    expect(connectOptsSeen[0].writeCache).toBe(false);
   });
 
   it("reconnects as the app's MqttConnectOption: 4 s doubling to 64 s, ending after 10 attempts", async () => {
