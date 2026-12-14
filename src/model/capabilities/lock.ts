@@ -215,7 +215,7 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 
 /**
  * The `ff09` opcodes that add a keypad code and read one back by its password id (QUERY_PW, the code in `a1`), and
- * the envelope `apiCommand` the app sends a C33's commands under.
+ * the envelope `apiCommand` the app sends a C33's and a C30's commands under.
  */
 const ADD_PASSCODE = { code: 0x24, readBack: 0x27, apiCommand: 6012 } as const;
 
@@ -437,12 +437,12 @@ export const LOCK_MEMBERS = {
     speaksFf09Settings,
   ),
 
-  /** Add a permanent keypad code for a new user on a Smart Lock C33; answers its short id and password id. */
+  /** Add a permanent keypad code for a new user on a Smart Lock C33 or C30; answers its short id and password id. */
   addPasscode: provided(
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
-      return ctx.deviceType === DeviceType.LOCK_85L0 && exchange
+      return (ctx.deviceType === DeviceType.LOCK_85L0 || ctx.deviceType === DeviceType.LOCK_85D0) && exchange
         ? (name: string, passcode: string) => addPasscode(users, exchange, name, passcode)
         : undefined;
     },
