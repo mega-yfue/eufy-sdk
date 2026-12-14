@@ -2025,8 +2025,8 @@ export class P2PSession extends EventEmitter {
    * ECC and the RSA key apart) and no negotiation is in flight, the reply starts one (async, fire-and-forget);
    * a reply landing while one is in flight is ignored.
    *
-   * A `CMD_DATABASE` (1306) reply opened with the session key is emitted as that opened text; a level-1 pass
-   * over its raw bytes would be noise.
+   * A `CMD_DATABASE` (1306) reply opened with the session key, or at version 8 sign 1 with {@link userIdKey}, is
+   * emitted as that opened text; a level-1 pass over its raw bytes would be noise.
    */
   private handleFrame(header: P2PDataFrameHeader, payload: Buffer, dataType: number): void {
     if (dataType !== P2PDataType.CONTROL) return this.dispatchFrame(header, payload, dataType);
@@ -2058,14 +2058,14 @@ export class P2PSession extends EventEmitter {
     // decodeVideoFrame and strips the audio header itself.
     const isMedia = header.commandId === CMD_VIDEO_FRAME || header.commandId === CMD_AUDIO_FRAME;
     if (!isMedia && payload.length > 0) data = this.openFrame(header, payload);
-    const openedLevel2 = data !== payload && header.signCode >= 2;
+    const openedWhole = data !== payload && (header.signCode >= 2 || header.version === 8);
     if (header.commandId === CMD_GATEWAYINFO) {
       this.logger.debug(
         `[p2p] ${this.cfg.stationSn} level-2 gateway info v${header.version} ch ${header.channel} sign ${header.signCode} ${data.length}B (cipher_id ${data.length >= 4 ? data.readInt32LE(0) : 0})`,
       );
       this.negotiateLevel2Key(data, header.version);
     }
-    if (header.commandId === CMD_DATABASE && openedLevel2) {
+    if (header.commandId === CMD_DATABASE && openedWhole) {
       this.emit("dbChunk", { stationSn: this.cfg.stationSn, text: data.toString("latin1") });
     } else if (header.commandId === CMD_DATABASE && header.signCode > 0) {
       // Otherwise the reply chunks are level-1 encrypted with a trailing byte past the block boundary, which
