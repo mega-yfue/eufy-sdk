@@ -181,6 +181,12 @@ interface BundleWires {
 
 const BUNDLE_WIRES = DATA as unknown as BundleWires;
 
+/**
+ * The product a record's model names: a `device_model` with a `-` suffix (`T8113-Z`) is the product before it. No
+ * product code in the wire data carries one.
+ */
+const productOf = (model: string): string => model.split("-")[0]!;
+
 const NO_WIRES: BundleWires = { wires: {} };
 const products = new Map<string, BundleWires>();
 
@@ -239,7 +245,7 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
  * of the topologies its probes ran on; a device on another has none, and nothing is sent or read for it.
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
-  const model = ctx.model ?? "";
+  const model = productOf(ctx.model ?? "");
   const data = wiresOf(model);
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
@@ -505,6 +511,7 @@ export function liveFrames(
   params: readonly (Readonly<Record<number, string>> | undefined)[],
   parentFirmware?: string,
 ): LiveFrames | undefined {
+  model = productOf(model);
   const data = wiresOf(model);
   const byTopology = memberOf(data.live, model);
   const topology = topologyOf(parentSn);
@@ -540,6 +547,7 @@ export function rtcLiveFrames(
 ):
   | (Record<"start" | "stop", RtcLiveFrame> & Partial<Record<"startTB" | "talkStart" | "talkStop", RtcLiveFrame>>)
   | undefined {
+  model = productOf(model);
   const data = wiresOf(model);
   const byTopology = memberOf(data.rtcLive, model);
   const topology = topologyOf(parentSn);
