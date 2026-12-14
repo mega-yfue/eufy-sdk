@@ -24,13 +24,10 @@ export interface StationDrive {
   /** The share of the drive set aside for recordings. */
   readonly videoSizeMiB: number;
   readonly videoUsedMiB: number;
-  readonly temperatureC: number;
   /** 0 normal, 1 warning, 2 critical, 3 bad. */
   readonly health: number;
   /** 1 an SSD, 2 a hard disk, 3 eMMC, 4 a USB drive. */
   readonly type: number;
-  /** How many days of recordings it holds. */
-  readonly recordedDays: number;
 }
 
 /** A station's internal storage, its sizes in MB as the station reports them. */
@@ -63,10 +60,8 @@ export function parseStationStorage(payload: unknown): StationStorage {
           sizeMiB: num(hdd, "disk_size_1024"),
           videoSizeMiB: num(hdd, "video_size"),
           videoUsedMiB: num(hdd, "video_used"),
-          temperatureC: num(hdd, "cur_temperate"),
           health: num(hdd, "health"),
           type: num(hdd, "hdd_type"),
-          recordedDays: num(body, "storage_days"),
         },
       }),
     ...(isRecord(hdd) && { driveStatus: num(hdd, "parted_status") }),

@@ -11,7 +11,6 @@ const HDD = {
   disk_size_1024: 1907729,
   video_size: 1800000,
   video_used: 1400000,
-  cur_temperate: 41,
   health: 1,
   hdd_type: 2,
   parted_status: 1,
@@ -25,18 +24,16 @@ const DRIVE = {
   sizeMiB: 1907729,
   videoSizeMiB: 1800000,
   videoUsedMiB: 1400000,
-  temperatureC: 41,
   health: 1,
   type: 2,
-  recordedDays: 120,
 };
 
 function payload(body: Record<string, unknown>): unknown {
-  return { cmd: 11001, version: 0, mIntRet: 0, body: { storage_days: 120, ...body } };
+  return { cmd: 11001, version: 0, mIntRet: 0, body };
 }
 
 describe("parseStationStorage", () => {
-  it("reads the drive's size and its recording area in MiB, its temperature, health and type, and the days of recordings it holds", () => {
+  it("reads the drive's size and its recording area in MiB, and its health and type", () => {
     expect(parseStationStorage(payload({ hdd_info: HDD }))).toEqual({ drive: DRIVE, driveStatus: 1 });
   });
 

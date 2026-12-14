@@ -17,12 +17,11 @@ const HDD = {
   disk_size_1024: 953869,
   video_size: 899752,
   video_used: 800489,
-  cur_temperate: 41,
   health: 0,
   hdd_type: 1,
   parted_status: 1,
 };
-const STORAGE = { mIntRet: 0, body: { storage_days: 120, hdd_info: HDD } };
+const STORAGE = { mIntRet: 0, body: { hdd_info: HDD } };
 const THUMB = "/zx/hdd_data0/Camera020000/event/202604/20260410/20260410153000_thumb.jpg";
 const ROWS = [{ device_sn: CAMERA, record_id: 7, thumb_path: THUMB }];
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -154,10 +153,8 @@ describe("readStationStorage", () => {
         sizeMiB: 953869,
         videoSizeMiB: 899752,
         videoUsedMiB: 800489,
-        temperatureC: 41,
         health: 0,
         type: 1,
-        recordedDays: 120,
       },
       driveStatus: 1,
     });
