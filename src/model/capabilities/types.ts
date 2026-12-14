@@ -61,7 +61,7 @@ export interface DetectionSpec {
  *
  * `any` is for the handful of capabilities that are genuinely line-independent (device identity).
  */
-export type ProductLine = "security" | "life" | "clean" | "print" | "display" | "tracker" | "any";
+export type ProductLine = "security" | "life" | "clean" | "print" | "display" | "tracker" | "care" | "any";
 
 /**
  * A structural subset of a P2P frame. Deliberately NOT `import`ed from `p2p/*` — keeping it
@@ -208,6 +208,11 @@ export interface CapabilityEvent {
  */
 export interface DecodedState {
   params: Record<number, string>;
+}
+
+/** State a station relays with an explicit device serial instead of a channel. @internal */
+export interface AddressedState extends DecodedState {
+  deviceSn: string;
 }
 
 /**
@@ -523,6 +528,8 @@ export interface CapabilityModule {
    * readable state. A module that decodes both shares one private parser between the hooks.
    */
   decodeState?(signal: InboundSignal): DecodedState | null;
+  /** Decode a station report explicitly addressed to a device rather than a channel. @internal */
+  decodeAddressedState?(signal: InboundSignal): AddressedState | undefined;
   /**
    * Commands to send once this device's realtime channel is up — e.g. a state-snapshot request, for a
    * line whose state is pushed on change with no periodic heartbeat, so the typed reads are populated
