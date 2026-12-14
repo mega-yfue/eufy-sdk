@@ -262,7 +262,7 @@ export class DeviceRegistry {
    * failing house/body call so a partial outage still yields devices — but the result is then a
    * SUBSET, so a missing device is not a removal.
    */
-  private lastRefreshPartial = false;
+  lastRefreshPartial = false;
   /**
    * The roster {@link pollChanges} last diffed against, and whether it was complete.
    *

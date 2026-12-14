@@ -1254,6 +1254,15 @@ export class EufyMega extends EventEmitter {
     return devices;
   }
 
+  /**
+   * Whether the last device-list refresh ({@link getDevices} or a poll) lost at least one cloud query. The
+   * list it produced is then a subset of the account, with devices it missed kept from the refresh before.
+   * Cleared by the next refresh where every query answered. `false` before the first refresh.
+   */
+  get lastRefreshPartial(): boolean {
+    return this.registry.lastRefreshPartial;
+  }
+
   /** Devices that this client drives over MQTT (transport ≠ p2p). */
   getMqttDevices(): EufyDevice[] {
     return this.registry.mqttDevices();

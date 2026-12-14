@@ -1,4 +1,5 @@
 import { DeviceRegistry } from "../device-registry.js";
+import { EufyMega } from "../eufy-mega.js";
 import { SessionExpiredError, type MegaHttpClient } from "../../transport/http/mega-client.js";
 
 /**
@@ -883,5 +884,34 @@ describe("DeviceRegistry — a robot's cloud data points", () => {
     await expect(new DeviceRegistry({ mega, onError: () => {} }).getDevices()).rejects.toBeInstanceOf(
       SessionExpiredError,
     );
+  });
+});
+
+describe("EufyMega.lastRefreshPartial", () => {
+  it("is true after a refresh that lost a query, false after one where every query answered", async () => {
+    const outcomes = [false, true, false];
+    let round = -1;
+    const eufy = new EufyMega({ email: "t@example.com", password: "x" });
+    (eufy as any).registry = new DeviceRegistry({
+      mega: fakeMega({
+        post: async (_s, path, body) => {
+          if (path.endsWith("get_house_list")) {
+            round++;
+            return { house_infos: [{ house_id: "H1" }] };
+          }
+          if (outcomes[round] && (body as { house_id?: string }).house_id) throw new Error("house query down");
+          return { devices: [rawDevice("A")] };
+        },
+      }),
+      onError: () => {},
+    });
+
+    const seen: boolean[] = [];
+    for (const _ of outcomes) {
+      await eufy.getDevices();
+      seen.push(eufy.lastRefreshPartial);
+    }
+
+    expect(seen).toEqual(outcomes);
   });
 });
