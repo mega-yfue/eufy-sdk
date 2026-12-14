@@ -89,8 +89,13 @@ function isSensorCodec(ctx: AvailabilityContext): boolean {
  * `set_alarm_type` written with `payload` as the product's settings bundle sends it, the frame the one it answered
  * `key` with; `undefined` where the description lists no `set_alarm_type` or the bundle frames none.
  */
-function alarmWrite(payload: string, ctx: CommandContext, key = payload): Command | undefined {
-  return ctx.things?.properties.set_alarm_type ? thingWrite("set_alarm_type", payload, ctx, key) : undefined;
+function alarmWrite(
+  payload: string,
+  ctx: CommandContext,
+  key = payload,
+  fields?: Record<string, unknown>,
+): Command | undefined {
+  return ctx.things?.properties.set_alarm_type ? thingWrite("set_alarm_type", payload, ctx, key, fields) : undefined;
 }
 
 /** The live view's alarm types: 0 sound, 1 light, 2 sound and light, 3 HomeBase sound. */
@@ -109,13 +114,20 @@ const ALARM_TYPES_ARG = {
  * The live view's alarm: one `{open, type}` per type on this device's own `set_alarm_type`, sound (0) with light
  * (1) sent as one 2. A station whose description lists the HomeBase sound (3) sends only that; a station that lists
  * no 3 sends the types it lists, as its bundle frames them. None on a sensor-codec siren, which has no live view.
+ * `seconds` replaces the frame's own `time_out` (30).
  */
-function liveAlarm(open: boolean, types: readonly number[], ctx: CommandContext): (Command | undefined)[] {
+function liveAlarm(
+  open: boolean,
+  types: readonly number[],
+  ctx: CommandContext,
+  seconds?: number,
+): (Command | undefined)[] {
   if (isSensorCodec(ctx)) return [];
   const homeBaseSound = isStationSerial(ctx.serial ?? "") && alarmTypes(ctx).includes(3);
   const set = new Set(types.filter((t) => t === 3 || !homeBaseSound));
   const final = set.has(0) && set.has(1) ? new Set([2, ...[...set].filter((t) => t > 1)]) : set;
-  return [...final].map((type) => alarmWrite(JSON.stringify({ open, type }), ctx));
+  const fields = seconds === undefined ? undefined : { time_out: seconds };
+  return [...final].map((type) => alarmWrite(JSON.stringify({ open, type }), ctx, undefined, fields));
 }
 
 /** Whether `identifier` reads on: an undescribed one counts as on, a described one with no value as off. */
@@ -147,18 +159,27 @@ function lowBattery(ctx: CommandContext): boolean {
 /**
  * The live view's alarm for `types`, each one the description's `set_alarm_type` lists; starting refuses a low battery,
  * sound (0, 2) needs `speaker_on_off` on and light (1, 2) `spotlight_status`, as the app refuses otherwise.
+ * `seconds`, a positive whole number, replaces the 30 s the app's frame sounds for.
  */
-function liveAlarmFor(open: boolean, type: number | readonly number[], ctx: CommandContext): Command[] {
+function liveAlarmFor(
+  open: boolean,
+  type: number | readonly number[],
+  ctx: CommandContext,
+  seconds?: number,
+): Command[] {
   const types = typeof type === "number" ? [type] : type;
   const listed = alarmTypes(ctx);
   if (!types.length || types.some((t) => !listed.includes(t)))
     throw new Error(`siren: alarm types must be some of ${listed.join("/")}`);
+  // Rejected, not clamped: the write is fire-and-forget, so a malformed duration would look like it worked.
+  if (seconds !== undefined && (!Number.isSafeInteger(seconds) || seconds <= 0))
+    throw new Error(`siren: duration ${String(seconds)} is not a positive whole number of seconds`);
   if (open && lowBattery(ctx)) throw new Error("siren: the battery is low");
   if (open && types.some((t) => t === 0 || t === 2) && !readsOn("speaker_on_off", ctx))
     throw new Error("siren: the speaker is off");
   if (open && types.some((t) => t === 1 || t === 2) && !readsOn("spotlight_status", ctx))
     throw new Error("siren: the light is off");
-  const cmds = liveAlarm(open, types, ctx);
+  const cmds = liveAlarm(open, types, ctx, seconds);
   if (!cmds.length || cmds.some((c) => c === undefined))
     throw new Error(`siren: this device's bundle sends no alarm of type ${types.join("/")}`);
   return cmds as Command[];
@@ -305,18 +326,27 @@ export const SIREN_MEMBERS = {
     ),
     args: [{ name: "open", kind: "boolean", optional: true, description: "False ends a sensor siren's test." }],
   },
-  /** Sound the alarm as the live view does: the bundle's `time_out` (30 s), no duration of the host's. */
+  /** Sound the alarm as the live view does, for the bundle's `time_out` (30 s) unless `seconds` states another. */
   trigger: {
     ...method(
       ({ ctx, sink }) =>
-        async (types: number | readonly number[]) => {
-          for (const cmd of liveAlarmFor(true, types, ctx)) await sink.dispatch(cmd);
+        async (types: number | readonly number[], seconds?: number) => {
+          for (const cmd of liveAlarmFor(true, types, ctx, seconds)) await sink.dispatch(cmd);
         },
       "Sound the alarm types given (0 sound, 1 light, 2 both, 3 HomeBase sound; the ones the device lists) as the " +
-        "app's live view does; it stops itself after the device's time-out.",
+        "app's live view does; it stops itself after `seconds`, 30 where none is given.",
       (ctx) => liveAlarm(true, alarmTypes(ctx), ctx).some(Boolean),
     ),
-    args: [ALARM_TYPES_ARG],
+    args: [
+      ALARM_TYPES_ARG,
+      {
+        name: "seconds",
+        kind: "seconds",
+        min: 1,
+        optional: true,
+        description: "How long it sounds; 30 where omitted.",
+      },
+    ],
     writeDomainFor: alarmTypes,
   },
   /** Stop a sounding alarm as the app does: a sensor siren's ringing stop, else the live view's `types` closed. */

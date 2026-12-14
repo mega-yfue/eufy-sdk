@@ -369,6 +369,22 @@ describe("siren capability module", () => {
       );
     });
 
+    it.each([
+      ["T8134", true, (c: unknown) => (c as { payload: { time_out: number } }).payload.time_out],
+      ["T8410", false, (c: unknown) => (c as { value: number }).value],
+      ["T8114", true, (c: unknown) => (c as { value: number }).value],
+    ])(
+      "sounds a %s (attached %s) for the seconds given, and refuses a malformed duration",
+      async (model, attached, of) => {
+        const { acts, sent } = sirenOf(camera(model, attached));
+        await acts.trigger!([0], 120);
+        await acts.stop!([0]);
+        expect(sent.map(of)).toEqual([120, 0]);
+        for (const bad of [0, -5, 1.5, Number.NaN]) await expect(acts.trigger!([0], bad)).rejects.toThrow(/duration/);
+        expect(sent).toHaveLength(2);
+      },
+    );
+
     it("sends one type given bare as the same type given as a list", async () => {
       const bare = sirenOf(camera("T8410", false));
       const listed = sirenOf(camera("T8410", false));
@@ -661,7 +677,10 @@ const _setVolumeOptional: Exact<undefined extends typeof sn.setVolume ? true : f
 const _testOptional: Exact<undefined extends typeof sn.test ? true : false, true> = true;
 const _testArgs: Exact<Parameters<NonNullable<typeof sn.test>>, [open?: boolean]> = true;
 const _triggerOptional: Exact<undefined extends typeof sn.trigger ? true : false, true> = true;
-const _triggerArgs: Exact<Parameters<NonNullable<typeof sn.trigger>>, [types: number | readonly number[]]> = true;
+const _triggerArgs: Exact<
+  Parameters<NonNullable<typeof sn.trigger>>,
+  [types: number | readonly number[], seconds?: number]
+> = true;
 const _stopOptional: Exact<undefined extends typeof sn.stop ? true : false, true> = true;
 const _stopArgs: Exact<Parameters<NonNullable<typeof sn.stop>>, [types?: number | readonly number[]]> = true;
 
