@@ -172,6 +172,12 @@ interface BundleWires {
 
 const BUNDLE_WIRES = DATA as unknown as BundleWires;
 
+/**
+ * The product a record's model names: a `device_model` with a `-` suffix (`T8113-Z`) is the product before it. No
+ * product code in the wire data carries one.
+ */
+const productOf = (model: string): string => model.split("-")[0]!;
+
 /** What {@link bundleEntry} selects: the write frames by value, the read, and whether the app's Java overrides both. */
 type BundleEntry = { write?: Record<string, BundleFrame>; read?: BundleRead; override?: string };
 
@@ -193,7 +199,7 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
   const groups = BUNDLE_WIRES.wires[identifier];
-  const model = ctx.model ?? "";
+  const model = productOf(ctx.model ?? "");
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
   const attached = ctx.homeBaseAttached ?? ctx.stationSerial !== undefined;
   const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
@@ -457,6 +463,7 @@ export function liveFrames(
   params: readonly (Readonly<Record<number, string>> | undefined)[],
   parentFirmware?: string,
 ): LiveFrames | undefined {
+  model = productOf(model);
   const byTopology = memberOf(BUNDLE_WIRES.live, model);
   const topology = topologyOf(parentSn);
   const entry =
@@ -491,6 +498,7 @@ export function rtcLiveFrames(
 ):
   | (Record<"start" | "stop", RtcLiveFrame> & Partial<Record<"startTB" | "talkStart" | "talkStop", RtcLiveFrame>>)
   | undefined {
+  model = productOf(model);
   const byTopology = memberOf(BUNDLE_WIRES.rtcLive, model);
   const topology = topologyOf(parentSn);
   // A `>4.2.0.0` entry holds only the frames that differ there.
