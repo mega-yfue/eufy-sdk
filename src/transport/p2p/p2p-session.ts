@@ -1255,10 +1255,16 @@ export class P2PSession extends EventEmitter {
     const header = Buffer.alloc(AUDIO_SEND_HEADER_BYTES);
     header.writeUInt32LE(frame.length, 0);
     header.writeUInt32LE(channel >>> 0, 4);
+    let payloadFrame = frame;
+    // The Eufy app's AacEncode sets the MPEG-2 ADTS ID bit (0xfff9); observed on T8200/T8201/T8420X/T8424 (sign=0) and T8222-Z (sign=8).
+    if (frame.length >= 2 && frame[0] === 0xff && (frame[1] & 0xf6) === 0xf0) {
+      payloadFrame = Buffer.from(frame);
+      payloadFrame[1] |= 0x08;
+    }
     const seq = this.videoSeqNumber;
     const data = Buffer.concat([
       buildCommandHeader(seq, CMD_AUDIO_FRAME, P2PDataTypeHeader.VIDEO),
-      buildRawCommandPayload(Buffer.concat([header, frame]), channel, 0),
+      buildRawCommandPayload(Buffer.concat([header, payloadFrame]), channel, 0),
     ]);
     this.videoSeqNumber = (this.videoSeqNumber + 1) & 0xffff;
     const sentAt = Date.now();
