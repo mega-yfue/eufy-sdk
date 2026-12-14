@@ -164,7 +164,9 @@ const ATTACHED_INT_STRING_MODELS: ReadonlySet<string> = new Set(["T8214", "T8217
 /** DeviceTypes whose floodlight switch (1400) uses the level-1 int+string wire. */
 const LIGHT_SWITCH_INT_STRING_TYPES: ReadonlySet<number> = new Set<number>([
   DeviceType.FLOODLIGHT,
+  DeviceType.FLOODLIGHT_CAMERA_8422,
   DeviceType.FLOODLIGHT_CAMERA_8423,
+  DeviceType.FLOODLIGHT_CAMERA_8424,
   DeviceType.INDOOR_OUTDOOR_CAMERA_1080P_NO_LIGHT,
   DeviceType.INDOOR_OUTDOOR_CAMERA_2K,
   DeviceType.INDOOR_OUTDOOR_CAMERA_1080P,

@@ -246,11 +246,17 @@ describe("light capability module", () => {
   });
 
   describe("actions → dispatch the resolved Command through the sink", () => {
-    it.each(["T8420", "T8420X", undefined])("uses the station-account scalar for type 3 (model %s)", async (model) => {
+    it.each([
+      [DeviceType.FLOODLIGHT, "T8420"],
+      [DeviceType.FLOODLIGHT, "T8420X"],
+      [DeviceType.FLOODLIGHT, undefined],
+      [DeviceType.FLOODLIGHT_CAMERA_8422, "T8422"],
+      [DeviceType.FLOODLIGHT_CAMERA_8424, "T8424"],
+    ])("uses the station-account scalar for type %s (model %s)", async (deviceType, model) => {
       const floodlight = {
         ...ctx(),
         model,
-        deviceType: DeviceType.FLOODLIGHT,
+        deviceType,
         paramIds: new Set([LIGHT_CMD.FLOODLIGHT_SWITCH]),
       };
       const { acts, sent } = bind<LightActions>("light", floodlight);
