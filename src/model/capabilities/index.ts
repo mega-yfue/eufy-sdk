@@ -822,6 +822,7 @@ export interface DeviceEventMap {
  * with the type. (Only capabilities whose module defines `actions()` appear.)
  */
 export interface DeviceActionMap {
+  /** Wearable measurements and status codes received from its paired base. */
   smartSock: SmartSockActions;
   /** Pan/tilt/zoom control: `rotate(dir, step)` + `left`/`right`/`up`/`down`, `rotate360`, `zoom`, preset() namespace (goto/preview/save/setDefault/delete/list/image). */
   ptz: PtzActions;

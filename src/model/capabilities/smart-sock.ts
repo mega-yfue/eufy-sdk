@@ -4,56 +4,26 @@ import { propertiesOf, type Members, type Surface } from "./members.js";
 import type { AddressedState, AvailabilityContext, CapabilityModule, InboundSignal } from "./types.js";
 
 const CARE_SAMPLE = 3503;
-const BATTERY = 1101;
-const SIGNAL_STRENGTH = 1141;
-const CHARGING = 2111;
 const wearable = ({ model }: AvailabilityContext) => model === "T8340";
-const base = ({ model }: AvailabilityContext) => model === "T8351";
-const sleepLabels = new Map([
-  [1, "Moving around"],
-  [3, "Drifting off to sleep"],
-  [6, "Calm"],
-  [8, "Wiggly"],
-]);
-const movementLabels = new Map([
-  [0, "No sustained movement"],
-  [16, "Calming movement"],
-  [17, "Lots of movement"],
-]);
 
 /** Return a reported integer in range, leaving absent and malformed readings undefined. */
 function integer(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max ? value : undefined;
 }
 
-/** Decode a nonzero epoch-seconds field to an ISO timestamp. */
-function timestamp(value: unknown): string | undefined {
-  const seconds = integer(value, 1, 8.64e12);
-  return seconds === undefined ? undefined : new Date(seconds * 1000).toISOString();
-}
-
-/** Filter the base's wearable report to its verified readings, without copying its device identity. */
+/** Filter the base's wearable report to its verified readings. */
 function decodeSockSample(payload: Record<string, unknown>) {
-  const heartRate = integer(payload.hr, 1, 254);
-  const bloodOxygen = integer(payload.oxy, 1, 100);
-  const sleepCode = integer(payload.sleep_state);
-  const movementCode = integer(payload.move);
-  const wearCode = integer(payload.wear);
   return {
-    lastLiveSample: timestamp(payload.time),
-    vitalsReporting: heartRate !== undefined && bloodOxygen !== undefined,
-    heartRate,
-    bloodOxygen,
-    sleepState: sleepCode === undefined ? undefined : (sleepLabels.get(sleepCode) ?? String(sleepCode)),
-    sleepStart: timestamp(payload.cur_sleep_start),
-    sleepEnd: timestamp(payload.cur_sleep_end),
+    lastLiveSample: integer(payload.time, 1),
+    heartRate: integer(payload.hr, 1, 254),
+    bloodOxygen: integer(payload.oxy, 1, 100),
+    sleepState: integer(payload.sleep_state),
+    sleepStart: integer(payload.cur_sleep_start, 1),
+    sleepEnd: integer(payload.cur_sleep_end, 1),
     sleepDurationRaw: integer(payload.cur_sleep_duration, 1),
-    movement: movementCode !== undefined && movementLabels.has(movementCode) ? movementCode !== 0 : undefined,
-    movementStatus: movementCode === undefined ? undefined : movementLabels.get(movementCode),
-    movementCode,
+    movementCode: integer(payload.move),
     movementValue: integer(payload.move_val),
-    wearStatus: wearCode !== undefined && [16, 17, 18].includes(wearCode) ? "Not worn properly" : undefined,
-    wearCode,
+    wearCode: integer(payload.wear),
     wearValue: integer(payload.wear_val),
     wearThreshold: integer(payload.wear_threshold),
     chargeCode: integer(payload.charge),
@@ -62,16 +32,15 @@ function decodeSockSample(payload: Record<string, unknown>) {
   };
 }
 
-/** Add a typed field of the shared report to the read-only member table. */
-function sampleReading<T extends "string" | "number" | "boolean">(
+/** Add a numeric field of the shared report to the read-only member table. */
+function sampleReading(
   field: keyof ReturnType<typeof decodeSockSample>,
-  type: T,
   kind: ValueKind,
   description: string,
   unit?: string,
 ) {
   return {
-    type: type === "boolean" ? "bool" : (type as Exclude<T, "boolean">),
+    type: "number",
     kind,
     description,
     unit,
@@ -80,7 +49,7 @@ function sampleReading<T extends "string" | "number" | "boolean">(
     available: wearable,
     decode: (raw: unknown) => {
       const value = jsonObject(raw)?.[field];
-      return typeof value === type ? (value as { string: string; number: number; boolean: boolean }[T]) : undefined;
+      return typeof value === "number" ? value : undefined;
     },
   } as const;
 }
@@ -89,7 +58,6 @@ function sampleReading<T extends "string" | "number" | "boolean">(
 function decodeAddressedSample(signal: InboundSignal): AddressedState | undefined {
   if (
     signal.source !== "p2p-frame" ||
-    !signal.stationSn.startsWith("T8351") ||
     signal.channel !== 255 ||
     signal.commandId !== 1351 ||
     signal.json?.cmd !== CARE_SAMPLE
@@ -99,18 +67,14 @@ function decodeAddressedSample(signal: InboundSignal): AddressedState | undefine
   const payload = signal.json.payload;
   if (!payload || typeof payload !== "object" || !("sn" in payload)) return undefined;
   const deviceSn = payload.sn;
-  if (typeof deviceSn !== "string" || !deviceSn.startsWith("T8340")) return undefined;
+  if (typeof deviceSn !== "string" || !deviceSn) return undefined;
   const sample = decodeSockSample(payload as Record<string, unknown>);
   if (!sample.lastLiveSample) return undefined;
 
-  const params: Record<number, string> = { [CARE_SAMPLE]: JSON.stringify(sample) };
-  if (sample.battery !== undefined) params[BATTERY] = String(sample.battery);
-  if (sample.rssi !== undefined) params[SIGNAL_STRENGTH] = String(sample.rssi);
-  if (sample.chargeCode === 0) params[CHARGING] = "2";
-  return { deviceSn, params };
+  return { deviceSn, params: { [CARE_SAMPLE]: JSON.stringify(sample) } };
 }
 
-/** Wearable and base read-only state. @internal */
+/** Read-only wearable state. @internal */
 const SMART_SOCK_MEMBERS = {
   /** The shared wearable report backing the decoded reads. */
   sockSample: {
@@ -123,84 +87,45 @@ const SMART_SOCK_MEMBERS = {
     description: "Normalized wearable report.",
   },
   /** Wearable charge in percent. */
-  battery: {
-    param: BATTERY,
-    type: "number",
-    kind: "percent",
-    unit: "%",
-    available: wearable,
-    description: "Battery charge.",
-  },
+  battery: sampleReading("battery", "percent", "Battery charge.", "%"),
   /** Wearable signal strength in dBm. */
-  rssi: {
-    param: SIGNAL_STRENGTH,
-    type: "number",
-    kind: "dbm",
-    unit: "dBm",
-    available: wearable,
-    description: "Received signal strength.",
-  },
-  /** The wearable reports a charging state. */
-  charging: {
-    param: CHARGING,
-    type: "bool",
-    kind: "boolean",
-    available: wearable,
-    coerce: (value) => Number.isInteger(Number(value)) && Number(value) !== 0 && Number(value) !== 2,
-    description: "Battery is charging.",
-  },
-  /** Network address reported by the base. */
-  ipAddress: {
-    param: 1176,
-    type: "string",
-    kind: "text",
-    available: base,
-    description: "Base IP address.",
-  },
-  /** The device timestamp of the last sample. */
-  lastLiveSample: sampleReading("lastLiveSample", "string", "timestamp", "Time of the last wearable sample."),
-  /** Both vital measurements were valid in the last sample. */
-  vitalsReporting: sampleReading("vitalsReporting", "boolean", "boolean", "Both vital readings are present."),
+  rssi: sampleReading("rssi", "dbm", "Received signal strength.", "dBm"),
+  /** Device time of the last sample, in Unix seconds. */
+  lastLiveSample: sampleReading("lastLiveSample", "timestamp", "Time of the last wearable sample, in Unix seconds."),
   /** Reported heart rate in beats per minute. */
-  heartRate: sampleReading("heartRate", "number", "scalar", "Heart rate.", "bpm"),
+  heartRate: sampleReading("heartRate", "scalar", "Heart rate.", "bpm"),
   /** Reported oxygen saturation in percent. */
-  bloodOxygen: sampleReading("bloodOxygen", "number", "percent", "Blood oxygen saturation.", "%"),
-  /** The sleep code's observed label, or the original code as a string. */
-  sleepState: sampleReading("sleepState", "string", "text", "Reported sleep status."),
-  /** Start of the reported sleep session, when set. */
-  sleepStart: sampleReading("sleepStart", "string", "timestamp", "Reported sleep start."),
-  /** End of the reported sleep session, when set. */
-  sleepEnd: sampleReading("sleepEnd", "string", "timestamp", "Reported sleep end."),
+  bloodOxygen: sampleReading("bloodOxygen", "percent", "Blood oxygen saturation.", "%"),
+  /** The sleep classification code reported by the wearable. */
+  sleepState: sampleReading("sleepState", "enum", "Reported sleep code."),
+  /** Start of the reported sleep session in Unix seconds, when set. */
+  sleepStart: sampleReading("sleepStart", "timestamp", "Reported sleep start, in Unix seconds."),
+  /** End of the reported sleep session in Unix seconds, when set. */
+  sleepEnd: sampleReading("sleepEnd", "timestamp", "Reported sleep end, in Unix seconds."),
   /** Session duration in the device's own scale. */
-  sleepDurationRaw: sampleReading("sleepDurationRaw", "number", "measurement", "Sleep duration as reported."),
-  /** Whether the sample reports sustained movement. */
-  movement: sampleReading("movement", "boolean", "boolean", "Sustained movement detected."),
-  /** The reported level of sustained movement. */
-  movementStatus: sampleReading("movementStatus", "string", "text", "Reported movement status."),
+  sleepDurationRaw: sampleReading("sleepDurationRaw", "measurement", "Sleep duration as reported."),
   /** The original movement classification. */
-  movementCode: sampleReading("movementCode", "number", "identifier", "Raw movement code."),
+  movementCode: sampleReading("movementCode", "enum", "Raw movement code."),
   /** The device's sustained movement level. */
-  movementValue: sampleReading("movementValue", "number", "measurement", "Sustained movement level."),
-  /** A wear warning when the reported code has a known interpretation. */
-  wearStatus: sampleReading("wearStatus", "string", "text", "Reported wear status."),
+  movementValue: sampleReading("movementValue", "measurement", "Sustained movement level."),
   /** The original wear classification. */
-  wearCode: sampleReading("wearCode", "number", "identifier", "Raw wear code."),
+  wearCode: sampleReading("wearCode", "enum", "Raw wear code."),
   /** The device's raw wear reading. */
-  wearValue: sampleReading("wearValue", "number", "measurement", "Raw wear value."),
-  /** Movement intensity as reported by the wearable. */
-  wearThreshold: sampleReading("wearThreshold", "number", "measurement", "Raw movement intensity."),
-  /** The original charge classification. */
-  chargeCode: sampleReading("chargeCode", "number", "identifier", "Raw charge code."),
+  wearValue: sampleReading("wearValue", "measurement", "Raw wear value."),
+  /** The wear threshold reported by the wearable. */
+  wearThreshold: sampleReading("wearThreshold", "measurement", "Raw wear threshold."),
+  /** The charge classification reported by the wearable. */
+  chargeCode: sampleReading("chargeCode", "enum", "Raw charge code."),
 } as const satisfies Members;
 
-/** Bound read-only Smart Sock or Sock Base telemetry. */
+/** Bound read-only Smart Sock telemetry. */
 export type SmartSockActions = Surface<typeof SMART_SOCK_MEMBERS>;
 
 /** Care devices with read-only wearable telemetry. */
 export const SMART_SOCK: CapabilityModule = {
   capability: "smart_sock",
   line: "care",
-  description: "Smart Sock readings and Sock Base diagnostics.",
+  description: "Smart Sock readings relayed by its base.",
   detection: { codecs: ["care"] },
   members: SMART_SOCK_MEMBERS,
   properties: propertiesOf(SMART_SOCK_MEMBERS),
