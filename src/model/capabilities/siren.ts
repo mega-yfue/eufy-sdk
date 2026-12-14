@@ -107,11 +107,13 @@ const ALARM_TYPES_ARG = {
 
 /**
  * The live view's alarm: one `{open, type}` per type on this device's own `set_alarm_type`, sound (0) with light
- * (1) sent as one 2; a station sends only its HomeBase sound (3). None on a sensor-codec siren, which has no live view.
+ * (1) sent as one 2. A station whose description lists the HomeBase sound (3) sends only that; a station that lists
+ * no 3 sends the types it lists, as its bundle frames them. None on a sensor-codec siren, which has no live view.
  */
 function liveAlarm(open: boolean, types: readonly number[], ctx: CommandContext): (Command | undefined)[] {
   if (isSensorCodec(ctx)) return [];
-  const set = new Set(types.filter((t) => t === 3 || !isStationSerial(ctx.serial ?? "")));
+  const homeBaseSound = isStationSerial(ctx.serial ?? "") && alarmTypes(ctx).includes(3);
+  const set = new Set(types.filter((t) => t === 3 || !homeBaseSound));
   const final = set.has(0) && set.has(1) ? new Set([2, ...[...set].filter((t) => t > 1)]) : set;
   return [...final].map((type) => alarmWrite(JSON.stringify({ open, type }), ctx));
 }
