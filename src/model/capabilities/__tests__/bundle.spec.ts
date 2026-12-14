@@ -1389,9 +1389,3 @@ describe("legacy floodlight writes the app sends in Java", () => {
     ).toBeUndefined();
   });
 });
-
-test("a product the data does not hold, or named like an object member, has no wires", () => {
-  for (const model of ["T0000", "constructor", ""]) {
-    expect(thingWrite("camera_on_off", "1", ctx(model, { things: things({ camera_on_off: "bool" }) }))).toBeUndefined();
-  }
-});

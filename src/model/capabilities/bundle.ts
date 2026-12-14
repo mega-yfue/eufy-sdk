@@ -201,12 +201,15 @@ function wiresOf(model: string): BundleWires {
   return own;
 }
 
-/** `length` bytes at `offset` of the per-product data: beside this module, or where the build puts it beside the bundle. */
+/** The per-product data: beside this module, or where the build puts it beside the bundle. */
+const PARTS_FILE = ["./bundle-wires.generated.bin", "./model/capabilities/bundle-wires.generated.bin"]
+  .map((path) => new URL(path, import.meta.url))
+  .find((url) => existsSync(url));
+
+/** `length` bytes at `offset` of the per-product data. */
 function readPart(offset: number, length: number): Buffer {
-  const file = ["./bundle-wires.generated.bin", "./model/capabilities/bundle-wires.generated.bin"]
-    .map((path) => new URL(path, import.meta.url))
-    .find((url) => existsSync(url))!;
-  const fd = openSync(file, "r");
+  if (!PARTS_FILE) throw new Error("bundle-wires.generated.bin is missing beside the bundle wire table");
+  const fd = openSync(PARTS_FILE, "r");
   try {
     const part = Buffer.alloc(length);
     readSync(fd, part, 0, length, offset);
