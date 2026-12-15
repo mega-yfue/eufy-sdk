@@ -98,6 +98,7 @@ describe("CMD_GATEWAYINFO re-sent by the notify reader's check", () => {
     onConnected(addr: object, socket: unknown): void;
     send(addr: unknown, type: unknown, payload?: Buffer): void;
     handleFrame(h: object, p: Buffer, t: number): void;
+    aliveMisses: number;
   };
   const CONTROL = 2;
   const notify = (target: P2PSession, commandId: number, payload: Buffer): void =>
@@ -122,6 +123,7 @@ describe("CMD_GATEWAYINFO re-sent by the notify reader's check", () => {
       };
       const start = Date.now();
       internals.onConnected({ host: "<cam-lan-ip>", port: 32100 }, undefined);
+      setInterval(() => (internals.aliveMisses = 0), 1_000); // the peer answers every ALIVE
       expect(asked).toEqual([start]);
 
       await vi.advanceTimersByTimeAsync(10_000);

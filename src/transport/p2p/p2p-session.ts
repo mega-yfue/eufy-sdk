@@ -2146,16 +2146,19 @@ export class P2PSession extends EventEmitter {
     this.unackedCommands.clear();
     this.resetInboundSequencing();
     const socket = this.socket;
-    if (socket && this.connectAddress) {
-      await new Promise<void>((resolve) =>
-        this.send(this.connectAddress!, RequestMessageType.END, undefined, socket, resolve),
-      );
-    }
-    await new Promise<void>((resolve) => {
-      if (!socket) return resolve();
-      socket.close(() => resolve());
-    });
+    const address = this.connectAddress;
     this.socket = undefined;
-    this.emit("close", reason);
+    this.connectAddress = undefined;
+    try {
+      if (socket && address) {
+        await new Promise<void>((resolve) => this.send(address, RequestMessageType.END, undefined, socket, resolve));
+      }
+      await new Promise<void>((resolve) => {
+        if (!socket) return resolve();
+        socket.close(() => resolve());
+      });
+    } finally {
+      this.emit("close", reason);
+    }
   }
 }
