@@ -3,6 +3,7 @@ import { LIVE_FRAMES } from "./live-source-fixtures.js";
 import { P2PCommandRouter } from "../command-router.js";
 import type { P2PSession } from "../p2p-session.js";
 import { answeredSendFrame, connectedSession } from "./session-fixtures.js";
+import { LiveStreamStartError } from "../../../core/contracts.js";
 
 const STATION = "T8000P0000000000";
 const CAMERA = "T8000P0000000001";
@@ -22,6 +23,9 @@ function session() {
 /** How many media starts a connection received. */
 const starts = (s: ReturnType<typeof session>) =>
   s.sendFrame.mock.calls.filter(([f]) => f === LIVE_FRAMES.start).length;
+
+/** How many media stops a connection received. */
+const stops = (s: ReturnType<typeof session>) => s.sendFrame.mock.calls.filter(([f]) => f === LIVE_FRAMES.stop).length;
 
 /** Two connections to one station, with the second available after the first is closed. */
 function setup() {
@@ -79,5 +83,39 @@ describe("a cached pull when its P2P path is replaced", () => {
     await vi.waitFor(() => expect(starts(replacement)).toBe(1));
     newConsumer.detach();
     newSource.dispose();
+  });
+
+  /** The app's player reports a view with no first keyframe as failed (frame-arrival timeout), never as a plain stop. */
+  it("fails a consumer still awaiting its first keyframe when the session drops, then stops it", async () => {
+    const { router, first } = setup();
+    const signals: string[] = [];
+    const consumer = (await router.sharedLiveSourceFor(CAMERA)).attach();
+    consumer.on("error", (e) => signals.push(`error:${(e as LiveStreamStartError).reason}`));
+    consumer.on("stop", () => signals.push("stop"));
+    await vi.waitFor(() => expect(starts(first)).toBe(1));
+
+    first.isClosed = true;
+    (router as unknown as { tearDownStation: (sn: string, reason: string) => void }).tearDownStation(
+      STATION,
+      "timed-out",
+    );
+
+    expect(signals).toEqual(["error:source-ended", "stop"]);
+  });
+
+  /** The app's close connects inside the request and goes out on the new connection. */
+  it("sends the stop of a view whose session dropped on the replacement session", async () => {
+    const { router, first, replacement } = setup();
+    (await router.sharedLiveSourceFor(CAMERA)).attach().on("error", () => {});
+    await vi.waitFor(() => expect(starts(first)).toBe(1));
+
+    first.isClosed = true;
+    (router as unknown as { tearDownStation: (sn: string, reason: string) => void }).tearDownStation(
+      STATION,
+      "timed-out",
+    );
+
+    await vi.waitFor(() => expect(stops(replacement)).toBe(1));
+    expect(stops(first)).toBe(0);
   });
 });

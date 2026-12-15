@@ -814,7 +814,8 @@ export class SharedLiveSource {
 
   /**
    * Permanent shutdown (session close / router closeAll). Consumers get `stop`, with `reason` when the
-   * session's close caused it; no rebuild.
+   * session's close caused it; no rebuild. A consumer still waiting for its first keyframe then gets the
+   * `source-ended` start failure first, as an upstream end gives it.
    *
    * Calls {@link SharedLiveSourceOptions.onIdle} when consumers were still attached: `onActive` fired on the
    * 0→1 transition, and this is the 1→0 one, so skipping it would leave the router pinging without end for a
@@ -824,6 +825,10 @@ export class SharedLiveSource {
     if (this.disposed) return;
     this.disposed = true;
     const held = this.consumers.size > 0;
+    if (reason && held && this.stream && !this.delivered.keyframe) {
+      const error = this.startFailure("source-ended");
+      for (const c of [...this.consumers]) c.fail(error);
+    }
     for (const c of [...this.consumers]) c.end(reason);
     this.consumers.clear();
     this.teardown("stopped", false);

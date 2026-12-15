@@ -73,9 +73,9 @@ export interface LiveStreamOptions {
   homeBaseAttached?: boolean;
   /**
    * Sends a start or stop as the app's request does, `send` writing it: the start answered, its result only logged,
-   * the stop `unread`. Without it both are written straight to the session.
+   * the stop `unread` and written on the session `send` is given. Without it both are written straight to the session.
    */
-  request?: (frame: SessionFrame, send: () => void, unread: boolean) => Promise<unknown>;
+  request?: (frame: SessionFrame, send: (session?: P2PSession) => void, unread: boolean) => Promise<unknown>;
   /** Diagnostics sink. Omit for silence. */
   logger?: Logger;
 }
@@ -167,7 +167,8 @@ export class LiveStream extends EventEmitter {
     this.session.off("videoGap", this.videoGapHandler);
     this.awaitingKeyframeAfterGap = false;
     try {
-      const send = () => this.session.sendFrame(this.opts.frames.stop, this.channel, this.opts.accountId);
+      const send = (session = this.session) =>
+        session.sendFrame(this.opts.frames.stop, this.channel, this.opts.accountId);
       if (this.opts.request) void this.opts.request(this.opts.frames.stop, send, true).catch(() => undefined);
       else send();
     } catch (e) {

@@ -2045,15 +2045,15 @@ export class P2PCommandRouter {
   /**
    * Live and talkback frames as the app's requests send them (`P2PLiveStreamLoader.open`, `LiveMediaSpeaker`): through
    * the station's request queue, a start answered within its descriptor's window (`timeoutMs`, else the default),
-   * a stop `unread`, as the app's close does not await its result. `send` writes on `r`'s session, so a frame whose
-   * session was replaced before its turn is not sent.
+   * a stop `unread`, as the app's close does not await its result. A start whose session was replaced before its
+   * turn is not sent; a stop goes on the replacement, as the app's close connects inside the request.
    */
   private liveRequest(sn: string, r: ResolvedSession) {
-    return (frame: SessionFrame, send: () => void, unread: boolean) =>
+    return (frame: SessionFrame, send: (session: P2PSession) => void, unread: boolean) =>
       this.sendAnswered(
         sn,
         frame.cmd ?? 0,
-        (t) => (t.session === r.session ? send() : false),
+        (t) => (unread || t.session === r.session ? send(t.session) : false),
         r,
         unread,
         undefined,
