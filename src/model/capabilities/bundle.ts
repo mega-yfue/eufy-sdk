@@ -1386,8 +1386,15 @@ export function frameCommand(
  * states it) on this device, as its bundle sends it; `undefined` where the bundle sends nothing for it.
  * `$value` is a boolean for a boolean property, a number where the value is one, else the string. `key` picks the
  * frame where the value carries the host's own field (`$input.nick_name`): the row the bundle answered for it.
+ * `fields` replace the frame's own payload fields of the same name.
  */
-export function thingWrite(identifier: string, value: string, ctx: CommandContext, key = value): Command | undefined {
+export function thingWrite(
+  identifier: string,
+  value: string,
+  ctx: CommandContext,
+  key = value,
+  fields?: Record<string, unknown>,
+): Command | undefined {
   if (identifier === "timezone_set") return timezoneWrite(value, ctx);
   const floodlight = floodlightParam(identifier, ctx);
   if (floodlight) return floodlightWrite(floodlight, value, ctx);
@@ -1416,7 +1423,15 @@ export function thingWrite(identifier: string, value: string, ctx: CommandContex
   // The parser's `td_list`: the description's enum list under the identifier, each value's int desc.
   const members = ctx.things?.properties[identifier]?.members;
   const td = members?.length ? Object.fromEntries(members.map((m) => [m.value, toInt(m.desc)])) : undefined;
-  return frame && frameCommand(frame, typed, ctx, td);
+  return (
+    frame &&
+    frameCommand(
+      fields ? { ...frame, payload: { ...(frame.payload as Record<string, unknown>), ...fields } } : frame,
+      typed,
+      ctx,
+      td,
+    )
+  );
 }
 
 const boolInt = (v: unknown) => (v === true || v === 1 || v === "1" || v === "true" ? 1 : 0);
