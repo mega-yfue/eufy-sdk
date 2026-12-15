@@ -10,19 +10,17 @@ import type { Command } from "../../../core/contracts.js";
 const sirenOf = (c: CommandContext) => bind<SirenActions>("siren", c);
 
 /** `sensor_alarm_timeout` as T90R0's description lists it, and as T90G0's (an int with no members). */
-const timeout = (data_type: object) =>
+const timeout = (product_code: string, data_type: object) =>
   parseThingsList({
-    things_list: [
-      { profile: { product_code: "T0000" }, properties: [{ identifier: "sensor_alarm_timeout", data_type }] },
-    ],
-  }).T0000!;
-const T90R0_TIMEOUT = timeout({
+    things_list: [{ profile: { product_code }, properties: [{ identifier: "sensor_alarm_timeout", data_type }] }],
+  })[product_code]!;
+const T90R0_TIMEOUT = timeout("T90R0", {
   type: "ienum",
   specs: {
     eunmList: ["1min", "5min", "10min", "15min"].map((desc, i) => ({ value: String(i), desc, associatedValue: "" })),
   },
 });
-const T90G0_TIMEOUT = timeout({ type: "int", specs: {} });
+const T90G0_TIMEOUT = timeout("T90G0", { type: "int", specs: {} });
 
 const ctx = (paramIds = [61008, 1825, 61006, 1828], channel = 16): CommandContext =>
   ({
