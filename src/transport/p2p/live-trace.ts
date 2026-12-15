@@ -108,6 +108,12 @@ export type LiveTrace =
    * `DeviceChannelUnresolvedError` and nothing is sent.
    */
   | { phase: "station-channel-unresolved"; issue: "missing" | "shared" }
+  /**
+   * A step of a live start's call on the native RTC route: `placed` its CALL went out, `answered` the station's 100
+   * or 200 came back, `relay` the call's TURN server granted a relay candidate. Its ICE is then
+   * `session-connect-wait`, `session-connected` or `session-unreachable`.
+   */
+  | { phase: "rtc-call"; step: "placed" | "answered" | "relay" }
   /** A shared source began warming, with the deadline it fails at. */
   | { phase: "warming"; deadlineMs: number }
   /**

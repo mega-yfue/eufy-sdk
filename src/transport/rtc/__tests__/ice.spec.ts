@@ -166,7 +166,7 @@ describe("pmIce", () => {
 });
 
 describe("pmIce on the station's own answer", () => {
-  it("takes a CALL 200 with no Trying and candidate-only INFOs as the remote description under the call's own credentials, and sends no sdp", async () => {
+  it("takes a CALL 200 with no Trying and candidate-only INFOs as the remote description under the call's own credentials, sends no sdp, and traces each call step", async () => {
     const sent: { socket: Socket; p: RtcPacket }[] = [];
     const send = Socket.prototype.send;
     vi.spyOn(Socket.prototype, "send").mockImplementation(function (this: Socket, msg: unknown, ...rest: unknown[]) {
@@ -178,7 +178,9 @@ describe("pmIce on the station's own answer", () => {
     client.sessionKey = KEY;
     closers.push(() => client.close());
     const call = client.call(6);
-    const agent = pmIce(client, call);
+    const steps: unknown[] = [];
+    const debug = (_m: string, t: { phase: string; step: string }) => t.phase === "rtc-call" && steps.push(t.step);
+    const agent = pmIce(client, call, true, { debug, info() {}, warn() {}, error() {} } as never);
     const peer = new IceAgent(call.ufrag, call.pwd);
     closers.push(
       () => agent.close(),
@@ -220,6 +222,8 @@ describe("pmIce on the station's own answer", () => {
     await peer.start(call.ufrag, call.pwd);
     await connected;
     expect(infos().every((i) => !("sdp" in i))).toBe(true);
+    agent.emit("candidate", "candidate:1 1 udp 2 192.0.2.30 50000 typ relay raddr 192.0.2.31 rport 50001");
+    expect(steps).toEqual(["placed", "answered", "relay"]);
   });
 });
 

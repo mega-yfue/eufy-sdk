@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { createCipheriv, createDecipheriv } from "node:crypto";
-import type { LiveVideoFrame } from "../../../core/contracts.js";
+import { StationUnreachableError, type LiveVideoFrame } from "../../../core/contracts.js";
 import type { Logger } from "../../../core/logger.js";
 import type { RtcCallSdp } from "../call.js";
 import type { IceAgent } from "../ice.js";
@@ -24,6 +24,7 @@ const command =
   () => ({ cmd, body: Buffer.from(json), channel: CHANNEL, flag });
 const [START, STOP] = [command(START_JSON), command(STOP_JSON)];
 const SSRC = 0x0a0b0c0d;
+const WAIT = { stationSn: "T8000P0000000000", connectMs: 20_000 };
 
 /** The station's GCM: key = first 16 chars, nonce = the iv string, no AAD, tag appended. */
 function seal(unit: Buffer, clear: number): Buffer {
@@ -152,7 +153,7 @@ describe("RtcPmLiveStream", () => {
 
   function stream(gcm = true, start = START, logger?: Logger) {
     const agent = fakeAgent();
-    const s = new RtcPmLiveStream(agent, { call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger });
+    const s = new RtcPmLiveStream(agent, { ...WAIT, call: CALL, gcm, cmdGcm: gcm, start, stop: STOP, logger });
     const errors: Error[] = [];
     const frames: LiveVideoFrame[] = [];
     s.on("error", (e) => errors.push(e)).on("video", (f) => frames.push(f));
@@ -184,6 +185,47 @@ describe("RtcPmLiveStream", () => {
     d.setAAD(Buffer.from("eufy security"));
     d.setAuthTag(body.subarray(0, 16));
     expect(Buffer.concat([d.update(body.subarray(32)), d.final()]).toString()).toBe(START_JSON);
+  });
+
+  /** The bring-up's phases, in order, from the trace records the stream logs at debug. */
+  function phases() {
+    const seen: string[] = [];
+    const logger = {
+      debug: (_m: string, t?: { phase?: string }) => t?.phase && seen.push(t.phase),
+      info() {},
+      warn() {},
+      error() {},
+    };
+    return { seen, ...stream(true, START, logger as Logger) };
+  }
+
+  it("rejects ICE that never connects with StationUnreachableError at the connect wait, before the warm deadline", () => {
+    const { s, errors, seen } = phases();
+    s.start();
+    vi.advanceTimersByTime(WAIT.connectMs - 1);
+    expect(errors).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(errors).toEqual([expect.any(StationUnreachableError)]);
+    expect((errors[0] as StationUnreachableError).waitedMs).toBe(WAIT.connectMs);
+    expect(seen).toEqual(["session-connect-wait", "session-unreachable"]);
+  });
+
+  it("rejects a call hung up before ICE connects, the signalling never answering, as unreachable", () => {
+    const { agent, s, errors, seen } = phases();
+    s.start();
+    vi.advanceTimersByTime(5000);
+    agent.emit("close");
+    expect(errors).toEqual([expect.any(StationUnreachableError)]);
+    expect(seen).toEqual(["session-connect-wait", "session-unreachable"]);
+  });
+
+  it("traces the wait, then the connect, and arms nothing past it", () => {
+    const { agent, s, errors, seen } = phases();
+    s.start();
+    agent.emit("connected");
+    vi.advanceTimersByTime(WAIT.connectMs);
+    expect(seen).toEqual(["session-connect-wait", "session-connected"]);
+    expect(errors.filter((e) => e instanceof StationUnreachableError)).toEqual([]);
   });
 
   it("emits the decrypted key frame from a station RTP stream, parameter sets opened from byte 2", () => {
@@ -255,7 +297,15 @@ describe("RtcPmLiveStream", () => {
     const debug: string[] = [];
     const logger = { debug: (m: string) => debug.push(m), info() {}, warn() {}, error() {} };
     const agent = fakeAgent();
-    const s = new RtcPmLiveStream(agent, { call: CALL, gcm: true, cmdGcm: true, start: START, stop: STOP, logger });
+    const s = new RtcPmLiveStream(agent, {
+      ...WAIT,
+      call: CALL,
+      gcm: true,
+      cmdGcm: true,
+      start: START,
+      stop: STOP,
+      logger,
+    });
     s.start();
     const badTag = seal(Buffer.from([0xff, 0xf1, 0x50, 0x80, 9]), 0);
     badTag[badTag.length - 1]! ^= 1;
@@ -337,6 +387,7 @@ describe("RtcPmLiveStream", () => {
   it("sends the stop as the next ANKE frame, inner cmd 1004", () => {
     const agent = fakeAgent(true);
     const s = new RtcPmLiveStream(agent, {
+      ...WAIT,
       call: CALL,
       gcm: false,
       cmdGcm: false,

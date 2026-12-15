@@ -15,7 +15,7 @@
  */
 import { randomInt } from "node:crypto";
 import { EventEmitter } from "node:events";
-import type { LiveStreamHandle } from "../../core/contracts.js";
+import { StationUnreachableError, type LiveStreamHandle } from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { hasIdr } from "../p2p/annexb.js";
 import { AAC_ELD_AUDIO_SPECIFIC_CONFIG } from "../p2p/audio-frame.js";
@@ -181,6 +181,9 @@ export interface RtcPmLiveOptions {
   call: RtcCallSdp;
   /** Whether the device's media is AES-GCM ({@link mediaGcm}). */
   gcm: boolean;
+  /** The station the call is to, and how long in ms its ICE may take to connect. */
+  stationSn: string;
+  connectMs: number;
   /** Whether its live commands are ({@link cmdGcm}). */
   cmdGcm: boolean;
   /** The commands that start (framed on `start()`) and stop (framed when sent) the view. */
@@ -193,7 +196,8 @@ export interface RtcPmLiveOptions {
 /**
  * One live view on a PM call's media ICE. `start()` sends the start once ICE is connected and then checks for its
  * answer at once and every second, ten times: a queued reply above 0 or a first video unit is success, any other
- * answer or ten empty checks end the view with `error`. `stop()` sends the stop.
+ * answer or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs` ends
+ * it with a {@link StationUnreachableError}. `stop()` sends the stop.
  *
  * Video is the RTP of payload type 97 (H.265) or 99 (H.264). With `gcm`, a parameter-set packet (H.264 SPS/PPS
  * over 18 bytes, H.265 VPS/SPS/PPS over 16) is opened from its third byte; a packet that does not open is kept. Each
@@ -222,7 +226,9 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private startCommand?: RtcLiveCommand;
   private talkSeq?: number;
   private talkTs?: number;
+  private connectTimer?: NodeJS.Timeout;
   private readonly onConnected = () => {
+    clearTimeout(this.connectTimer);
     traceLiveStart(this.logger, { phase: "session-connected", waitedMs: Date.now() - this.startedAt });
     this.sendStart();
   };
@@ -230,7 +236,8 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     this.closed = true;
     this.logVideo();
     this.anke.close();
-    this.fail(new Error("rtc pm live: session closed"));
+    if (this.agent.connected) this.fail(new Error("rtc pm live: session closed"));
+    else this.unreachable();
   };
 
   constructor(
@@ -254,14 +261,19 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     this.running = true;
     this.startedAt = Date.now();
     this.startCommand = this.opts.start();
-    if (this.agent.connected) this.sendStart();
-    else this.agent.once("connected", this.onConnected);
+    if (this.agent.connected) void this.sendStart();
+    else {
+      traceLiveStart(this.logger, { phase: "session-connect-wait", waitMs: this.opts.connectMs });
+      this.agent.once("connected", this.onConnected);
+      this.connectTimer = setTimeout(() => this.unreachable(), this.opts.connectMs);
+    }
     return this;
   }
 
   stop(): void {
     if (!this.running) return;
     this.running = false;
+    clearTimeout(this.connectTimer);
     this.agent.off("connected", this.onConnected);
     this.logVideo();
     void this.command(this.opts.stop());
@@ -307,9 +319,17 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     return false;
   }
 
+  private unreachable(): void {
+    if (!this.running) return;
+    const waitedMs = Date.now() - this.startedAt;
+    traceLiveStart(this.logger, { phase: "session-unreachable", waitedMs });
+    this.fail(new StationUnreachableError(this.opts.stationSn, waitedMs));
+  }
+
   private fail(err: Error): void {
     if (!this.running) return;
     this.running = false;
+    clearTimeout(this.connectTimer);
     this.logger.warn(`[rtc-pm] ${err.message}`);
     this.emit("error", err);
   }
