@@ -341,7 +341,8 @@ describe("lock capability — keypad passcodes", () => {
     status,
     fields: new Map(a1 ? [[0xa1, Buffer.from(a1, "hex")]] : []),
   });
-  const keypad = (reply: Ff09Reply | ((code: number) => Promise<Ff09Reply>)) => {
+  const NEW_YORK = "EST5EDT,M3.2.0,M11.1.0|1.1159";
+  const keypad = (reply: Ff09Reply | ((code: number) => Promise<Ff09Reply>), timezone?: string) => {
     const order: string[] = [];
     const deviceUsers: DeviceUserDirectory = {
       addUser: vi.fn(async () => (order.push("addUser"), "0007")),
@@ -354,7 +355,7 @@ describe("lock capability — keypad passcodes", () => {
         async (code: number) => (order.push("exchange"), typeof reply === "function" ? reply(code) : reply),
       ),
     };
-    const { acts } = bind<LockActions>("lock", c33Ctx, { ff09Settings, deviceUsers });
+    const { acts } = bind<LockActions>("lock", { ...c33Ctx, deviceTimezone: timezone }, { ff09Settings, deviceUsers });
     return { acts, deviceUsers, ff09Settings, order };
   };
 
@@ -391,16 +392,62 @@ describe("lock capability — keypad passcodes", () => {
     );
   });
 
-  it("names the cloud user a refusal leaves, and sends nothing for a code that is not digits", async () => {
+  it("adds a time span with its dates and times on the lock's clock, and records its days on that clock", async () => {
+    const { acts, deviceUsers, ff09Settings } = keypad(answer(0, "000c"), NEW_YORK);
+
+    await acts.addPasscode!("Guest", "13572468", { starts: "2026-12-01T10:00", ends: "2026-12-02T10:30" });
+    const fields = vi.mocked(ff09Settings.exchange!).mock.calls[0]![2].map((f) => f.toString("hex"));
+    expect(fields.slice(2, 7)).toEqual(["ea070c01", "ea070c02", "ff", "0a00", "0a1e"]);
+    expect(fields[10]).toBe("02");
+    expect(deviceUsers.savePassword).toHaveBeenCalledWith(
+      "0007",
+      "000C",
+      JSON.stringify({
+        startDate: 1796101200,
+        endDate: 1796273999,
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: 255, startTime: "10:00", endTime: "10:30" }],
+      }),
+    );
+  });
+
+  it.each([
+    [NEW_YORK, "2026-03-01T09:30", "2026-03-20T17:45", 1772341200, 1774065599],
+    ["AEST-10AEDT,M10.1.0,M4.1.0/3|1.1348", "2027-01-15T08:00", "2027-04-10T12:00", 1799931600, 1807365599],
+    ["IST-5:30|1.1241", "2026-07-04T08:00", "2026-07-05T20:00", 1783103400, 1783276199],
+  ])("records a span's days on the lock's clock %s", async (timezone, starts, ends, startDate, endDate) => {
+    const { acts, deviceUsers } = keypad(answer(0, "000c"), timezone);
+
+    await acts.addPasscode!("Guest", "13572468", { starts, ends });
+    expect(JSON.parse(vi.mocked(deviceUsers.savePassword).mock.calls[0]![2])).toMatchObject({ startDate, endDate });
+  });
+
+  it("names the cloud user a refusal leaves, and sends nothing for a code or span it cannot send", async () => {
     const refused = keypad(answer(17));
     await expect(refused.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
       "device result 17 (cloud user 0007 remains)",
     );
     expect(refused.deviceUsers.savePassword).not.toHaveBeenCalled();
 
-    const typo = keypad(answer(0, "0007"));
+    const typo = keypad(answer(0, "0007"), NEW_YORK);
     await expect(typo.acts.addPasscode!("Guest", "12a4")).rejects.toThrow(/digits only/);
+    for (const [starts, ends] of [
+      ["2026-12-02T10:00", "2026-12-01T10:00"],
+      ["2026-02-30T10:00", "2026-03-01T10:00"],
+      ["2026-12-01 10:00", "2026-12-02T10:00"],
+      ["2026-12-01", "2026-12-02T10:00"],
+      ["2026-12-01T10:00", "2026-12-02T10:00:00"],
+    ]) {
+      await expect(typo.acts.addPasscode!("Guest", "1357", { starts: starts!, ends: ends! })).rejects.toThrow(
+        /not a time span/,
+      );
+    }
     expect(typo.order).toEqual([]);
+
+    const noZone = keypad(answer(0, "0007"));
+    const span = { starts: "2026-12-01T10:00", ends: "2026-12-02T10:00" };
+    await expect(noZone.acts.addPasscode!("Guest", "1357", span)).rejects.toThrow(/zone/);
+    expect(noZone.order).toEqual([]);
   });
 
   it("reads an add the lock did not answer back under the short id, and says what it may hold", async () => {
@@ -568,7 +615,12 @@ const _snapshot: Exact<
 // Present only where it is bound, so optional; it answers the cloud's ids for the new user and code.
 const _passcode: Exact<
   typeof lk.addPasscode,
-  ((name: string, passcode: string) => Promise<{ shortUserId: string; passwordId: string }>) | undefined
+  | ((
+      name: string,
+      passcode: string,
+      span?: { starts: string; ends: string },
+    ) => Promise<{ shortUserId: string; passwordId: string }>)
+  | undefined
 > = true;
 
 export const _surfaceAssertions = [
