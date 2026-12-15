@@ -172,12 +172,6 @@ interface BundleWires {
 
 const BUNDLE_WIRES = DATA as unknown as BundleWires;
 
-/**
- * The product a record's model names: a `device_model` with a `-` suffix (`T8113-Z`) is the product before it. No
- * product code in the wire data carries one.
- */
-const productOf = (model: string): string => model.split("-")[0]!;
-
 /** What {@link bundleEntry} selects: the write frames by value, the read, and whether the app's Java overrides both. */
 type BundleEntry = { write?: Record<string, BundleFrame>; read?: BundleRead; override?: string };
 
@@ -192,14 +186,14 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
 }
 
 /**
- * The {@link BUNDLE_WIRES} write frames and read this device selects for `identifier`: its product and resolved
- * variant, on the topology the bundles' `getConnectType` gives it: standalone unless attached (a record naming a
+ * The {@link BUNDLE_WIRES} write frames and read this device selects for `identifier`: its product (the code its
+ * thing description is keyed by, else the record's model) and resolved variant, on the topology the bundles' `getConnectType` gives it: standalone unless attached (a record naming a
  * station serial is) or in outdoor mode (6271 on), else its station's ({@link topologyOf}). The data holds the rows
  * of the topologies its probes ran on; a device on another has none, and nothing is sent or read for it.
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
   const groups = BUNDLE_WIRES.wires[identifier];
-  const model = productOf(ctx.model ?? "");
+  const model = ctx.things?.productCode ?? ctx.model ?? "";
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
   const attached = ctx.homeBaseAttached ?? ctx.stationSerial !== undefined;
   const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
@@ -463,7 +457,6 @@ export function liveFrames(
   params: readonly (Readonly<Record<number, string>> | undefined)[],
   parentFirmware?: string,
 ): LiveFrames | undefined {
-  model = productOf(model);
   const byTopology = memberOf(BUNDLE_WIRES.live, model);
   const topology = topologyOf(parentSn);
   const entry =
@@ -498,7 +491,6 @@ export function rtcLiveFrames(
 ):
   | (Record<"start" | "stop", RtcLiveFrame> & Partial<Record<"startTB" | "talkStart" | "talkStop", RtcLiveFrame>>)
   | undefined {
-  model = productOf(model);
   const byTopology = memberOf(BUNDLE_WIRES.rtcLive, model);
   const topology = topologyOf(parentSn);
   // A `>4.2.0.0` entry holds only the frames that differ there.

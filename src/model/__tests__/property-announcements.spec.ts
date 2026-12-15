@@ -49,8 +49,8 @@ describe("Device.announcements", () => {
    */
   it("announces a value in the polarity the getter reads it in", () => {
     const things = parseThingsList({
-      things_list: [{ profile: { product_code: "T0000" }, properties: [{ identifier: "camera_on_off" }] }],
-    }).T0000;
+      things_list: [{ profile: { product_code: "T8114" }, properties: [{ identifier: "camera_on_off" }] }],
+    }).T8114;
     const dev = Device.fromRecord("sn", { ...camera, things });
 
     expect(announce(dev, { 1035: "1" })).toEqual([{ property: "enabled", value: false }]);

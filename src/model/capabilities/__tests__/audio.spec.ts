@@ -14,6 +14,7 @@ const ctx = (channel = 0, extra: Partial<CommandContext> = {}): CommandContext =
   capabilities: new Set(["audio"] as const),
   paramIds: new Set<number>(),
   ...extra,
+  ...(extra.things && extra.model ? { things: { ...extra.things, productCode: extra.model } } : {}),
 });
 /** A description listing `ids`, as the things service gives one per product. */
 const things = (...ids: string[]) =>
