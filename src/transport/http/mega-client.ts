@@ -1740,9 +1740,8 @@ export class MegaHttpClient {
   }
 
   /**
-   * Remove one of a device's local users — `POST /v3/app/device/user/delete` on the security-app host, the call the
-   * vendor app makes once a lock has deleted the user. The cloud drops the user and the passwords recorded under it.
-   * `stationSn` is as {@link addDeviceLocalUser} takes it. Rejects on a non-zero envelope code.
+   * Remove one of a device's local users and the passwords recorded under it, `POST /v3/app/device/user/delete` on
+   * the security-app host. `stationSn` is as {@link addDeviceLocalUser} takes it.
    */
   async deleteDeviceLocalUser(deviceSn: string, stationSn: string, shortUserId: string): Promise<void> {
     await this.securityAppPost("/v3/app/device/user/delete", {
