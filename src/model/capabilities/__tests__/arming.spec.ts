@@ -39,7 +39,7 @@ describe("arming capability module", () => {
   });
 
   describe("mode", () => {
-    it("reads all nine reported modes and writes none per device", () => {
+    it("reads all nine reported modes", () => {
       expect(Object.values(ARMING_MEMBERS.mode.enumValues)).toEqual([
         "away",
         "home",
@@ -51,7 +51,17 @@ describe("arming capability module", () => {
         "geo",
         "disarmed",
       ]);
-      expect("write" in ARMING_MEMBERS.mode).toBe(false);
+    });
+
+    it("writes each of the nine to the station, named or by the wire integer the getter answers", () => {
+      for (const [wire, name] of Object.entries(ARMING_MEMBERS.mode.enumValues)) {
+        const cmd = buildCommand("armingMode", name, ctx);
+        expect(cmd).toMatchObject({ kind: "set-payload", cmd: 1224 });
+        expect(commandReflection(cmd!)).toEqual({ param: 1224, raw: wire });
+        expect(buildCommand("armingMode", Number(wire), ctx)).toEqual(cmd);
+      }
+      expect(() => buildCommand("armingMode", "toString", ctx)).toThrow(/not a valid value/);
+      expect(() => buildCommand("armingMode", 7, ctx)).toThrow(/not a valid value/);
     });
 
     it("leaves the described arming_selected_mode unwritable through the generic thing path", () => {
