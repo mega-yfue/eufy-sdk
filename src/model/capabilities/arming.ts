@@ -150,9 +150,8 @@ function actionTable(read: CapabilityStateReader, mode: DeviceNotificationMode):
 /**
  * Guard-mode name → the `mode_type` integer a station reports on 1224, the V6 app's own names and integers
  * (`SecurityGuardConstants`). The `armingMode` getter's labels; {@link ArmingMode} names the three a house is
- * armed in, and a station takes all nine on {@link ARMING_CMD.SET_ARMING}: `schedule`, `custom1`, `custom2`,
- * `custom3`, `off` and `geo` each sent to a real station as the frame {@link armingModeCommand} builds,
- * differing only in `mode_type`, and each reported back by the station as its mode.
+ * armed in, and a station takes any of the nine on {@link ARMING_CMD.SET_ARMING}, the frame
+ * {@link armingModeCommand} builds differing only in `mode_type`.
  */
 const ARMING_MODE_WIRE = {
   away: 0,
