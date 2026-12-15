@@ -70,6 +70,35 @@ describe("light capability module", () => {
     expect(detectCapabilities(named, "camera")).not.toContain("light");
   });
 
+  describe("manual switch reports", () => {
+    const on = Buffer.from("0100000000000000", "hex");
+    const off = Buffer.alloc(8);
+    const floodlight = DeviceType.FLOODLIGHT;
+    const command = LIGHT_CMD.FLOODLIGHT_SWITCH;
+
+    it.each([
+      ["on", floodlight, command, on, { params: { 1400: "1" } }],
+      ["off", floodlight, command, off, { params: { 1400: "0" } }],
+      ["132-byte acknowledgement", floodlight, command, Buffer.alloc(132), null],
+      ["other light-capable device", DeviceType.FLOODLIGHT_CAMERA_8425, command, on, null],
+      ["other command", floodlight, LIGHT_CMD.SPOTLIGHT_BRIGHTNESS, on, null],
+      ["truncated payload", floodlight, command, on.subarray(0, 4), null],
+      ["invalid switch value", floodlight, command, Buffer.from("0200000000000000", "hex"), null],
+      ["nonzero trailing word", floodlight, command, Buffer.from("0100000001000000", "hex"), null],
+    ] as const)("%s", (_name, deviceType, commandId, data, expected) => {
+      expect(
+        LIGHT.decodeState!({
+          source: "p2p-frame",
+          stationSn: "T8420P0000000000",
+          channel: 0,
+          deviceType,
+          commandId,
+          data,
+        }),
+      ).toEqual(expected);
+    });
+  });
+
   describe("buildCommand — variant resolution", () => {
     it("on/off on a JSON-switch family (T8425) → set-json floodlight switch", () => {
       expect(intent("on", true, jsonCtx(3))).toEqual({
@@ -246,11 +275,17 @@ describe("light capability module", () => {
   });
 
   describe("actions → dispatch the resolved Command through the sink", () => {
-    it.each(["T8420", "T8420X", undefined])("uses the station-account scalar for type 3 (model %s)", async (model) => {
+    it.each([
+      [DeviceType.FLOODLIGHT, "T8420"],
+      [DeviceType.FLOODLIGHT, "T8420X"],
+      [DeviceType.FLOODLIGHT, undefined],
+      [DeviceType.FLOODLIGHT_CAMERA_8422, "T8422"],
+      [DeviceType.FLOODLIGHT_CAMERA_8424, "T8424"],
+    ])("uses the station-account scalar for type %s (model %s)", async (deviceType, model) => {
       const floodlight = {
         ...ctx(),
         model,
-        deviceType: DeviceType.FLOODLIGHT,
+        deviceType,
         paramIds: new Set([LIGHT_CMD.FLOODLIGHT_SWITCH]),
       };
       const { acts, sent } = bind<LightActions>("light", floodlight);
