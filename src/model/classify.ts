@@ -232,6 +232,9 @@ export function codecFromModel(model: string | undefined): Codec | undefined {
   // Sensors: entry / motion / water-freeze / siren live in the T89xx band.
   if (/^T89/.test(m)) return "sensor";
 
+  // The S1 camera (T8L6x) shares the smart-light prefix.
+  if (/^T8L6/.test(m)) return "camera";
+
   // eufy_life smart lighting: the whole T8L0x line (Permanent Outdoor Lights, string/spot/pathway
   // lights, floor lamp, …) — secure-MQTT DP wire, not the security stack. Matched by prefix so
   // suffixed variants (T8L02X, T8L023E1, …) resolve too, not just the registry-listed codes; must

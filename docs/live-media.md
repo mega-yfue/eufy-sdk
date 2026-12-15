@@ -384,9 +384,10 @@ eufy.on("push", async (ev) => {
 
 The download is confirmed on recordings that had finished. How the station answers for a recording it is
 still writing is not established, so issue the download once the camera's configured clip length has
-elapsed since the push. On a HomeBase 2 a recording is named either as the push carries it
-(`yyyyMMddHHmmss`) or as a row of the station's own recording archive names it, with the codec prefixed
-(`h265_yyyyMMddHHmmss`); both reach the same file. Downloads queue one at a time per station, and the
+elapsed since the push. On a HomeBase 2 a recording is named either as a camera's push carries it
+(`yyyyMMddHHmmss`) or with the codec prefixed (`h264_yyyyMMddHHmmss` / `h265_yyyyMMddHHmmss`), the way a row
+of the station's own recording archive names it and a video doorbell's push carries it; each reaches the file
+under that exact name. Downloads queue one at a time per station, and the
 transfer runs faster than real time: a 12.8 s recording took about 6 s on a HomeBase 2.
 
 A row of the station's recording archive (`history_record_info`, as `session.queryRecordPage` answers it on a

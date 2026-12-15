@@ -22,6 +22,11 @@ export interface ParamDef {
   encoding?: ParamEncoding;
 }
 
+/** Care telemetry report relayed by the Sock Base. */
+export const CARE_PARAMS: Record<number, ParamDef> = {
+  3503: { name: "sockSample", type: "string" },
+};
+
 /** eufy P2P security param space (ids 1000+). */
 export const SECURITY_PARAMS: Record<number, ParamDef> = {
   0: {

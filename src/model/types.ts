@@ -46,7 +46,8 @@ export type Codec =
   | "light"
   | "printer"
   | "display"
-  | "tracker";
+  | "tracker"
+  | "care";
 
 /**
  * Capability identifiers (axis A). A capability is a composable feature a device exposes;
@@ -93,6 +94,7 @@ export type Capability =
   // --- Smart Display line (own 8001-8006 param namespace, secure MQTT, never P2P) ---
   // What a T87Ax Smart Display reports about itself. Read-only: no display write is captured.
   | "display"
+  | "smart_sock"
   // Universal read-only identity metadata (manufacturer/model/serial/name) — every device has it.
   | "info";
 
