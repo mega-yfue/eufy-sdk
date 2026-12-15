@@ -346,6 +346,7 @@ describe("lock capability — keypad passcodes", () => {
     const deviceUsers: DeviceUserDirectory = {
       addUser: vi.fn(async () => (order.push("addUser"), "0007")),
       savePassword: vi.fn(async () => void order.push("savePassword")),
+      deleteUser: vi.fn(async () => void order.push("deleteUser")),
     };
     const ff09Settings: Ff09SettingsReader = {
       getAutoLockState: vi.fn(),
@@ -439,6 +440,40 @@ describe("lock capability — keypad passcodes", () => {
       false,
     );
     expect(has(c33Ctx, { ff09Settings })).toBe(false);
+    expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
+  });
+
+  it("deletes a user on the lock, then its cloud record", async () => {
+    const { acts, deviceUsers, ff09Settings, order } = keypad(answer(0));
+
+    await acts.deleteUser!("000a");
+
+    expect(ff09Settings.exchange).toHaveBeenCalledWith(0x2d, 6012, [Buffer.from([0x00, 0x0a])]);
+    expect(deviceUsers.deleteUser).toHaveBeenCalledWith("000a");
+    expect(order).toEqual(["exchange", "deleteUser"]);
+  });
+
+  it("keeps the cloud record when the lock refuses, and sends nothing for a bad short id or the account's own", async () => {
+    const refused = keypad(answer(5));
+    await expect(refused.acts.deleteUser!("000a")).rejects.toThrow("lock.deleteUser: device result 5");
+    expect(refused.deviceUsers.deleteUser).not.toHaveBeenCalled();
+
+    const { acts, ff09Settings, deviceUsers } = keypad(answer(0));
+    await expect(acts.deleteUser!("0a")).rejects.toThrow(/4 hex digits/);
+    await expect(acts.deleteUser!(c33Ctx.shortUserId!)).rejects.toThrow(/account's own user/);
+    expect(ff09Settings.exchange).not.toHaveBeenCalled();
+    expect(deviceUsers.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("offers deleteUser on a C33 bound to the cloud's users and an ff09 exchange, once the account's own id is known", () => {
+    const { ff09Settings, deviceUsers } = keypad(answer(0));
+    const { exchange: _exchange, ...readOnly } = ff09Settings;
+    const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
+      "deleteUser" in bind<LockActions>("lock", ctx, deps).acts;
+
+    expect(has(c33Ctx, { ff09Settings, deviceUsers })).toBe(true);
+    expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
+    expect(has({ ...c33Ctx, shortUserId: undefined }, { ff09Settings, deviceUsers })).toBe(false);
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
   });
 });

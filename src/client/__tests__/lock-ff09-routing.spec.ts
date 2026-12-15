@@ -114,6 +114,7 @@ describe("lock local users", () => {
 
     await expect(own.addUser("Guest")).resolves.toBe("0007");
     await own.savePassword("0007", "000C", "{}");
+    await own.deleteUser("0007");
     await internals.deviceUsersFor(ATTACHED, { channel: 0, paramIds: new Set(), stationSerial: HUB }).addUser("Guest");
     expect(post.mock.calls).toEqual([
       ["/v3/app/device/local_user/add", { device_sn: STANDALONE, nick_name: "Guest", station_sn: "" }],
@@ -126,6 +127,7 @@ describe("lock local users", () => {
           password_list: [{ password_id: "000C", password_type: 1, schedule: "{}" }],
         },
       ],
+      ["/v3/app/device/user/delete", { device_sn: STANDALONE, short_user_ids: ["0007"], station_sn: "" }],
       ["/v3/app/device/local_user/add", { device_sn: ATTACHED, nick_name: "Guest", station_sn: HUB }],
     ]);
   });
