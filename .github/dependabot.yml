@@ -1,19 +1,28 @@
 # The workflows pin every action to a full-length commit SHA, which trades automatic patch pickup for
 # immutability. This config is what buys the updates back: Dependabot rewrites the SHA and the
 # trailing `# vX.Y.Z` comment together, so an action bump arrives as a reviewable PR.
+# Every entry targets the open beta branch: `main` only takes merges from `beta-X.Y.Z`, and Dependabot
+# reads this file from `main` only. Bump `target-branch` on `main` each time a beta branch is cut.
+# A release is only proposed once it is 5 days old, the same age `.npmrc` holds a manual install to.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: beta-0.7.0
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 5
 
   # The SDK runs on three runtime deps. Grouping the toolchain keeps a routine devDependency bump from
   # burying a runtime one, which is the update that actually deserves a read.
   - package-ecosystem: npm
     directory: /
+    target-branch: beta-0.7.0
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 5
     groups:
       toolchain:
         dependency-type: development
@@ -22,8 +31,11 @@ updates:
   # tree — so it needs its own entry.
   - package-ecosystem: npm
     directory: /docs
+    target-branch: beta-0.7.0
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 5
     groups:
       docs:
         patterns: ["*"]
