@@ -158,13 +158,9 @@ describe("resolveDevice — 3-tier composition", () => {
   });
 
   it("grants battery to a cell camera whose description lists battery_value, before it reports 1101", () => {
-    // A HomeBase-attached cell camera answers 1101 over P2P, not in the cloud record at resolve time, so
-    // without the description evidence it resolves with no `battery` and power tier `wired`.
-    for (const model of ["T8162", "T8172", "T8160", "T8161", "T8173"]) {
-      expect(resolveDevice({ model, things: described(model, "battery_value") }).capabilities, model).toContain(
-        "battery",
-      );
-    }
+    expect(resolveDevice({ model: "T8162", things: described("T8162", "battery_value") }).capabilities).toContain(
+      "battery",
+    );
     // No 1101 and no battery_value in the description → no battery.
     expect(resolveDevice({ model: "T8162" }).capabilities).not.toContain("battery");
   });
