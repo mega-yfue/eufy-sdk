@@ -53,15 +53,27 @@ describe("arming capability module", () => {
       ]);
     });
 
-    it("writes each of the nine to the station, named or by the wire integer the getter answers", () => {
-      for (const [wire, name] of Object.entries(ARMING_MEMBERS.mode.enumValues)) {
-        const cmd = buildCommand("armingMode", name, ctx);
-        expect(cmd).toMatchObject({ kind: "set-payload", cmd: 1224 });
-        expect(commandReflection(cmd!)).toEqual({ param: 1224, raw: wire });
-        expect(buildCommand("armingMode", Number(wire), ctx)).toEqual(cmd);
+    it("writes each of the nine as the product's bundle sends arming_selected_mode", () => {
+      const of = (model: string): CommandContext => ({ ...ctx, model, serial: `${model}P0000000000` });
+      for (const wire of Object.keys(ARMING_MEMBERS.mode.enumValues).map(Number)) {
+        const station = buildCommand("armingMode", wire, of("T8030"))!;
+        expect(station).toMatchObject({ kind: "set-payload", cmd: 1224, channel: 255, payload: { mode_type: wire } });
+        expect(commandReflection(station)).toEqual({ param: 1224, raw: String(wire) });
+        expect(commandObservation(station)).toEqual({ event: "armingModeChanged" });
+        expect(buildCommand("armingMode", wire, of("T8410"))).toMatchObject({
+          kind: "p2p-station-scalar",
+          cmd: 1224,
+          value: wire,
+          channel: 255,
+        });
       }
-      expect(() => buildCommand("armingMode", "toString", ctx)).toThrow(/not a valid value/);
-      expect(() => buildCommand("armingMode", 7, ctx)).toThrow(/not a valid value/);
+    });
+
+    it("refuses a value outside the nine, a mode's name, and a product whose bundle sends nothing", () => {
+      const station: CommandContext = { ...ctx, model: "T8030", serial: "T8030P0000000000" };
+      expect(() => buildCommand("armingMode", 7, station)).toThrow(/not a valid value/);
+      expect(() => buildCommand("armingMode", "custom2", station)).toThrow(/not a valid value/);
+      expect(() => buildCommand("armingMode", 4, { ...ctx, model: "T0000" })).toThrow(/not a valid value/);
     });
 
     it("leaves the described arming_selected_mode unwritable through the generic thing path", () => {

@@ -1,7 +1,8 @@
 import { enumLabels, isStationSerial, jsonObject } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
 import { describeDevice, setJsonRaw, setPayload, setStationScalar } from "./access.js";
-import { accepts, method, propertiesOf, type Members, type Surface } from "./members.js";
+import { thingWrite } from "./bundle.js";
+import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { CapabilityModule, CapabilityStateReader, CommandContext, InboundSignal } from "./types.js";
 import { CusPushAlarmType, CusPushEvent } from "../push-events.js";
 import { observeCommand, reflectCommand, type Command } from "../../core/contracts.js";
@@ -150,8 +151,7 @@ function actionTable(read: CapabilityStateReader, mode: DeviceNotificationMode):
 /**
  * Guard-mode name → the `mode_type` integer a station reports on 1224, the V6 app's own names and integers
  * (`SecurityGuardConstants`). The `armingMode` getter's labels; {@link ArmingMode} names the three a house is
- * armed in, and a station takes any of the nine on {@link ARMING_CMD.SET_ARMING}, the frame
- * {@link armingModeCommand} builds differing only in `mode_type`.
+ * armed in.
  */
 const ARMING_MODE_WIRE = {
   away: 0,
@@ -171,15 +171,6 @@ const ARMING_MODE_WIRE = {
  */
 const ARMING_MODE_LABELS: Record<number, string> = enumLabels(ARMING_MODE_WIRE);
 
-/** A guard mode a station holds, by its {@link ARMING_MODE_WIRE} name. */
-type StationMode = keyof typeof ARMING_MODE_WIRE;
-
-/** The mode named by `v`, a {@link StationMode} name or the wire integer the `mode` getter answers. */
-function stationModeOf(v: boolean | number | string): StationMode | undefined {
-  if (Object.hasOwn(ARMING_MODE_WIRE, String(v))) return String(v) as StationMode;
-  return (Object.keys(ARMING_MODE_WIRE) as StationMode[]).find((m) => ARMING_MODE_WIRE[m] === Number(v));
-}
-
 /** How long the app waits for the station's answer to a guard-mode write, per device and never resent. */
 const ARMING_ANSWER_MS = 6_000;
 
@@ -191,7 +182,7 @@ const ARMING_ANSWER_MS = 6_000;
  * bytes`, always on the station broadcast channel 255, whatever the device's channel. A write answered with success lands the mode on 1224 and announces `armingModeChanged`, as the app applies it locally.
  * @internal
  */
-export function armingModeCommand(mode: StationMode, ctx: CommandContext): Command {
+export function armingModeCommand(mode: ArmingMode, ctx: CommandContext): Command {
   const value = ARMING_MODE_WIRE[mode];
   if (!isPlatformV2(ctx)) {
     return applied(setStationScalar(ARMING_CMD.SET_ARMING, value, STATION_CHANNEL, ARMING_ANSWER_MS), value);
@@ -416,9 +407,9 @@ export type ArmingActions = Surface<typeof ARMING_MEMBERS>;
 export const ARMING_MEMBERS = {
   /**
    * The guard mode the station reports on 1224, one of the nine {@link ARMING_MODE_WIRE} labels. The setter
-   * writes this one station with {@link armingModeCommand} and takes a mode's name or its wire integer; a
-   * house's stations are armed together by `setHouseMode`. Claims `arming_selected_mode`, which the products'
-   * bundles read from 1224.
+   * takes the integer the getter answers and writes this one device as its product's settings bundle sends
+   * `arming_selected_mode`, refusing where the bundle sends nothing for it; a house's stations are armed
+   * together by `setHouseMode`. Claims `arming_selected_mode`, which the products' bundles read from 1224.
    */
   mode: {
     param: ARMING_CMD.SET_ARMING,
@@ -429,10 +420,11 @@ export const ARMING_MEMBERS = {
     thing: ["arming_selected_mode"],
     observation: { event: MODE_CHANGED, reflects: () => undefined },
     write: (v, ctx) => {
-      const mode = stationModeOf(v);
-      return mode && armingModeCommand(mode, ctx);
+      const cmd = Object.hasOwn(ARMING_MODE_LABELS, String(v))
+        ? thingWrite("arming_selected_mode", String(v), ctx)
+        : undefined;
+      return cmd && applied(cmd, Number(v));
     },
-    ...accepts<StationMode>(),
     description: "Guard mode (param 1224 = GUARD_MODE): away/home/schedule/custom1/custom2/custom3/off/geo/disarmed.",
   },
 
