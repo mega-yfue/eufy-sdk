@@ -170,7 +170,7 @@ export class StoredImageCache {
       } else if (!this.isValidJpeg(image)) {
         state.lifecycleError = undefined;
         state.reason = "invalid-image";
-        this.diagnose(state, candidate, "invalid-image");
+        this.diagnose(state, candidate, "invalid-image", undefined, wrapperOf(image));
       } else if (!state.retained || candidate.sequence > state.retained.sequence) {
         state.retained = { sequence: candidate.sequence, image };
         state.lifecycleError = undefined;
@@ -214,6 +214,7 @@ export class StoredImageCache {
     candidate: Candidate,
     failure: "download-failed" | "invalid-image",
     error?: unknown,
+    format?: EncryptedWrapper,
   ): void {
     const now = this.clock();
     const last = state.loggedFailures.get(failure);
@@ -221,12 +222,25 @@ export class StoredImageCache {
     state.loggedFailures.set(failure, now);
     this.logger.warn("[stored-snapshot-cache] candidate failed", {
       class: failure,
+      ...(format ? { format } : {}),
       ...mediaFailureTag(error),
       ...(error instanceof Error && !mediaFailureTag(error).cause ? { errorName: error.name } : {}),
       observedAt: candidate.observedAt,
       retained: state.retained !== undefined,
     });
   }
+}
+
+/** An encrypted image wrapper this SDK recognises but cannot open without a key it does not hold. */
+type EncryptedWrapper = "v8";
+
+/**
+ * The wrapper `image` arrived in, when it is one that `normalizePushImage` leaves sealed: a `v8_eufysecurity:`
+ * image is encrypted in full to the account's Local Advanced Encryption key. Closed vocabulary, like
+ * {@link mediaFailureTag}: no byte of the image reaches the log.
+ */
+function wrapperOf(image: Buffer): EncryptedWrapper | undefined {
+  return image.subarray(0, 16).toString("latin1") === "v8_eufysecurity:" ? "v8" : undefined;
 }
 
 /**
