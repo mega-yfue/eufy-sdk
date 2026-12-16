@@ -13,7 +13,15 @@ const HUB = "T8010P0000000000";
 const T9000 = "T9000P0000000001";
 const CAMERA = "T8000P0000000002";
 const HB3 = "T8030P0000000003";
-const STORAGE = { mIntRet: 0, body: { hdd_info: { disk_size_1024: 953869, video_size: 899752, video_used: 800489 } } };
+const HDD = {
+  disk_size_1024: 953869,
+  video_size: 899752,
+  video_used: 800489,
+  health: 0,
+  hdd_type: 1,
+  parted_status: 1,
+};
+const STORAGE = { mIntRet: 0, body: { hdd_info: HDD } };
 const THUMB = "/zx/hdd_data0/Camera020000/event/202604/20260410/20260410153000_thumb.jpg";
 const ROWS = [{ device_sn: CAMERA, record_id: 7, thumb_path: THUMB }];
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -141,7 +149,14 @@ describe("readStationStorage", () => {
   it("reads a T8030's storage report over its P2P session, scoped to the station's admin id", async () => {
     const { eufy, readStorageInfo } = harness();
     expect(await eufy.readStationStorage(HB3, { timeoutMs: 500 })).toEqual({
-      drive: { sizeMiB: 953869, videoSizeMiB: 899752, videoUsedMiB: 800489 },
+      drive: {
+        sizeMiB: 953869,
+        videoSizeMiB: 899752,
+        videoUsedMiB: 800489,
+        health: 0,
+        type: 1,
+      },
+      driveStatus: 1,
     });
     expect(readStorageInfo).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", timeoutMs: 500 });
   });

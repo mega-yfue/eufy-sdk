@@ -44,6 +44,7 @@ describe("live-trace vocabulary at the package entry point", () => {
       "level2-negotiating": true,
       "station-resolved": true,
       "station-channel-unresolved": true,
+      "rtc-call": true,
       warming: true,
       "start-failed": true,
     } satisfies Record<LiveTrace["phase"], true>;

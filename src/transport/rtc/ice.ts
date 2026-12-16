@@ -25,6 +25,8 @@ import { lookup } from "node:dns/promises";
 import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { crc32 } from "node:zlib";
+import { noopLogger, type Logger } from "../../core/logger.js";
+import { traceLiveStart } from "../p2p/live-trace.js";
 import { B64, randomChars, type RtcCallSdp } from "./call.js";
 import type { RtcSignalClient } from "./signal-client.js";
 import {
@@ -360,10 +362,18 @@ export function turnServer(turn: unknown, port?: number): TurnServer | undefined
  * it the station's INFO `sdp` (`ice-u` / `ice-p` lines) does, and only then is it answered by an INFO `sdp` of
  * {@link pmAnswer}: with `ownSdp` the app drops its local description (`WebrtcApp_Event_SetLocalSDP`) and sends none.
  * Gathering starts on the first remote description; each local candidate goes out as an INFO `candidate` (byte 44 = 1)
- * and each station candidate is added; connected ends the CALL repeat.
+ * and each station candidate is added; connected ends the CALL repeat. Each step of the call is traced as an `rtc-call`
+ * phase: `placed` at once, `answered` on the station's 100 or 200, `relay` once the TURN server grants a relay.
  */
-export function pmIce(signal: RtcSignalClient, call: { uuid: string } & RtcCallSdp, ownSdp = true): IceAgent {
+export function pmIce(
+  signal: RtcSignalClient,
+  call: { uuid: string } & RtcCallSdp,
+  ownSdp = true,
+  logger: Logger = noopLogger,
+): IceAgent {
   const agent = new IceAgent(call.ufrag, call.pwd);
+  const step = (step: "placed" | "answered" | "relay") => traceLiveStart(logger, { phase: "rtc-call", step });
+  step("placed");
   const value = (line = "") => line.slice(line.indexOf(":") + 1).trim();
   let answered = false;
   const answer = (ufrag: string, pwd: string) => {
@@ -374,6 +384,7 @@ export function pmIce(signal: RtcSignalClient, call: { uuid: string } & RtcCallS
   };
   const onTrying = (uuid: string, turn: unknown) => {
     if (uuid !== call.uuid) return;
+    step("answered");
     agent.turn = turnServer(turn);
     if (ownSdp) answer(call.ufrag, call.pwd);
   };
@@ -385,7 +396,10 @@ export function pmIce(signal: RtcSignalClient, call: { uuid: string } & RtcCallS
   };
   const onHangup = (uuid: string) => uuid === call.uuid && agent.close();
   signal.on("trying", onTrying).on("sdp", onSdp).on("candidate", onCandidate).on("hangup", onHangup);
-  agent.on("candidate", (line) => signal.info(call.uuid, { candidate: line }, 1));
+  agent.on("candidate", (line) => {
+    if (line.includes(" typ relay")) step("relay");
+    signal.info(call.uuid, { candidate: line }, 1);
+  });
   agent.once("connected", () => signal.connected(call.uuid));
   agent.once("close", () =>
     signal.off("trying", onTrying).off("sdp", onSdp).off("candidate", onCandidate).off("hangup", onHangup),

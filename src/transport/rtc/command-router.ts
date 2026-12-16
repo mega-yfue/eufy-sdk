@@ -60,7 +60,7 @@ import { RtcPmLiveStream, mediaGcm, type RtcLiveCommand } from "./pm-live.js";
 import { RtcSignalClient, type RtcSignalOptions, type RtcToken } from "./signal-client.js";
 
 const STATION_CHANNEL = 255;
-/** ponytail: one bound for login + data channel; the app's per-request `time_out` is not pinned. */
+/** ponytail: one bound for login, data channel and media ICE; the app's per-request `time_out` is not pinned. */
 const CONNECT_TIMEOUT_MS = 20_000;
 
 /** Where a command goes: the station's RTC inputs, and whether it addresses the station or a device on it. */
@@ -677,9 +677,11 @@ export class RtcCommandRouter {
     const call = st.signal.call(RtcCallType.PM);
     const sn = route.stationSn;
     const ownSdp = !/^T822[34]/.test(sn) || route.version > (sn.startsWith("T8223") ? 3319 : 3419);
-    const agent = (this.deps.layers?.pmIce ?? pmIce)(st.signal, call, ownSdp);
+    const agent = (this.deps.layers?.pmIce ?? pmIce)(st.signal, call, ownSdp, this.deps.logger);
     const stream = new RtcPmLiveStream(agent, {
       call,
+      stationSn: sn,
+      connectMs: CONNECT_TIMEOUT_MS,
       gcm: mediaGcm(route.stationSn, route.version),
       cmdGcm: cmdGcm(route.stationSn, route.version),
       start: () =>

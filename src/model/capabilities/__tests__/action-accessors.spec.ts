@@ -41,6 +41,7 @@ const EXPECTED_ACCESSORS = [
   "rtsp",
   "siren",
   "smartLight",
+  "smartSock",
   "smoke",
   "vacuumClean",
   "vacuumDock",

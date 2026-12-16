@@ -179,6 +179,7 @@ const CLASS_BY_CODEC: Record<Codec, DeviceClass> = {
   printer: "printer",
   display: "other",
   tracker: "other",
+  care: "other",
 };
 
 /**

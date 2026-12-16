@@ -214,10 +214,10 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 }
 
 /**
- * The `ff09` opcodes that add a keypad code and read one back by its password id (QUERY_PW, the code in `a1`), and
- * the envelope `apiCommand` the app sends a C33's and a C30's commands under.
+ * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33 and a C30: add a code,
+ * read one back by its password id (QUERY_PW, the code in `a1`), and delete a user with every code stored under it.
  */
-const ADD_PASSCODE = { code: 0x24, readBack: 0x27, apiCommand: 6012 } as const;
+const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
 
 /** The cloud schedule the app records for a permanent code. */
 const PERMANENT_SCHEDULE = JSON.stringify({
@@ -245,7 +245,7 @@ async function addPasscode(
   if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
   const shortUserId = await users.addUser(name);
   const remains = `cloud user ${shortUserId} remains`;
-  const passwordId = await exchange(ADD_PASSCODE.code, ADD_PASSCODE.apiCommand, [
+  const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
     Buffer.from(passcode, "ascii"),
     Buffer.from([4]),
     Buffer.from([0, 0, 0, 0]),
@@ -265,9 +265,9 @@ async function addPasscode(
       return id.toString("hex").toUpperCase();
     },
     async (e: Error) => {
-      const held = await exchange(ADD_PASSCODE.readBack, ADD_PASSCODE.apiCommand, [
-        Buffer.from(shortUserId, "hex"),
-      ]).catch(() => undefined);
+      const held = await exchange(KEYPAD.readBack, KEYPAD.apiCommand, [Buffer.from(shortUserId, "hex")]).catch(
+        () => undefined,
+      );
       if (held?.status === 0 && held.fields.get(0xa1)?.toString("ascii") === passcode) return shortUserId.toUpperCase();
       const lock = held
         ? `holds no such code under ${shortUserId}`
@@ -282,6 +282,27 @@ async function addPasscode(
     );
   });
   return { shortUserId, passwordId };
+}
+
+/**
+ * Delete a keypad user as the app does: the lock drops the user `shortUserId` and every code stored under it,
+ * answering status `0`, then the cloud drops the user's record and the passwords recorded under it. A lock refusal
+ * rejects with its status before the cloud is touched. A short id that is not 4 hex digits, and the acting account's
+ * own `ownShortUserId`, reject before anything is sent.
+ */
+async function deleteUser(
+  users: DeviceUserDirectory,
+  exchange: NonNullable<Ff09SettingsReader["exchange"]>,
+  ownShortUserId: string,
+  shortUserId: string,
+): Promise<void> {
+  if (!/^[0-9a-fA-F]{4}$/.test(shortUserId)) throw new Error("lock.deleteUser: a short id is 4 hex digits");
+  if (shortUserId.toLowerCase() === ownShortUserId.toLowerCase()) {
+    throw new Error("lock.deleteUser: refusing to delete the account's own user");
+  }
+  const reply = await exchange(KEYPAD.delete, KEYPAD.apiCommand, [Buffer.from(shortUserId, "hex")]);
+  if (reply.status !== 0) throw new Error(`lock.deleteUser: device result ${reply.status}`);
+  await users.deleteUser(shortUserId);
 }
 
 /**
@@ -423,6 +444,19 @@ export const LOCK_MEMBERS = {
         : undefined;
     },
     "Add a permanent keypad passcode for a new user.",
+  ),
+
+  /** Delete a keypad user and every code under it from a Smart Lock C33 and the cloud; refuses the account's own. */
+  deleteUser: provided(
+    "deviceUsers",
+    (users, { ctx, ff09Settings }) => {
+      const exchange = ff09Settings?.exchange?.bind(ff09Settings);
+      const own = ctx.shortUserId;
+      return ctx.deviceType === DeviceType.LOCK_85L0 && exchange && own
+        ? (shortUserId: string) => deleteUser(users, exchange, own, shortUserId)
+        : undefined;
+    },
+    "Delete a keypad user and every code stored under it.",
   ),
 
   /** Read the current device-reported state; undefined means no settled locked/unlocked state. */

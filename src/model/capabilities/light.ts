@@ -164,7 +164,9 @@ const ATTACHED_INT_STRING_MODELS: ReadonlySet<string> = new Set(["T8214", "T8217
 /** DeviceTypes whose floodlight switch (1400) uses the level-1 int+string wire. */
 const LIGHT_SWITCH_INT_STRING_TYPES: ReadonlySet<number> = new Set<number>([
   DeviceType.FLOODLIGHT,
+  DeviceType.FLOODLIGHT_CAMERA_8422,
   DeviceType.FLOODLIGHT_CAMERA_8423,
+  DeviceType.FLOODLIGHT_CAMERA_8424,
   DeviceType.INDOOR_OUTDOOR_CAMERA_1080P_NO_LIGHT,
   DeviceType.INDOOR_OUTDOOR_CAMERA_2K,
   DeviceType.INDOOR_OUTDOOR_CAMERA_1080P,
@@ -303,6 +305,19 @@ export const LIGHT: CapabilityModule = {
       record.things
         ? "spotlight_switch" in record.things.properties
         : [1400, 1401, 1403, 6080, 6082, 1413].some((param) => Object.hasOwn(record.params ?? {}, param)),
+  },
+  /** Type-3 floodlight report 1400: a little-endian uint32 switch (0 or 1), then a zero uint32. */
+  decodeState(signal) {
+    if (
+      signal.source === "p2p-frame" &&
+      signal.deviceType === DeviceType.FLOODLIGHT &&
+      signal.commandId === LIGHT_CMD.FLOODLIGHT_SWITCH &&
+      signal.data?.length === 8
+    ) {
+      const value = signal.data.readUInt32LE(0);
+      if (value <= 1 && signal.data.readUInt32LE(4) === 0) return { params: { [signal.commandId]: String(value) } };
+    }
+    return null;
   },
   /**
    * Only what the member table cannot express: `on`/`off` as no-argument verbs over the same wire as the

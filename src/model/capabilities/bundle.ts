@@ -234,13 +234,14 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
 }
 
 /**
- * The {@link wiresOf} write frames and read this device selects for `identifier`: its product and resolved
- * variant, on the topology the bundles' `getConnectType` gives it: standalone unless attached (a record naming a
- * station serial is) or in outdoor mode (6271 on), else its station's ({@link topologyOf}). The data holds the rows
- * of the topologies its probes ran on; a device on another has none, and nothing is sent or read for it.
+ * The {@link wiresOf} write frames and read this device selects for `identifier`: its product (the code its thing
+ * description is keyed by, else the record's model) and resolved variant, on the topology the bundles' `getConnectType`
+ * gives it: standalone unless attached (a record naming a station serial is) or in outdoor mode (6271 on), else its
+ * station's ({@link topologyOf}). The data holds the rows of the topologies its probes ran on; a device on another has
+ * none, and nothing is sent or read for it.
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
-  const model = ctx.model ?? "";
+  const model = ctx.things?.productCode ?? ctx.model ?? "";
   const data = wiresOf(model);
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);

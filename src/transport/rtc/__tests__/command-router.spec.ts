@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { createDecipheriv, createECDH } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { LiveStreamStartError, StationUnreachableError } from "../../../core/contracts.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RtcCallSdp } from "../call.js";
 import { buildDirectBinaryBody, buildStringBody } from "../../p2p/write-commands.js";
@@ -296,6 +297,20 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("refuses a live view whose PM call never connects as unreachable, before the 25 s warm deadline", async () => {
+    const { router, agent } = layers();
+    agent.connected = false;
+    vi.useFakeTimers();
+    const consumer = await router.mediaProviderFor(ROUTE).live();
+    const errors: Error[] = [];
+    consumer.on("error", (e) => errors.push(e));
+    vi.advanceTimersByTime(20_000);
+    vi.useRealTimers();
+    expect(errors).toEqual([expect.any(LiveStreamStartError)]);
+    expect((errors[0] as LiveStreamStartError).cause).toBeInstanceOf(StationUnreachableError);
+    router.close();
+  });
+
   it("starts a live view on a PM call with the start JSON over ANKE, under the data channel's counter", async () => {
     const { router, signal, agent, priv1, pmIce } = layers();
     await router.dispatchCommand(
@@ -306,7 +321,7 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(counter.word).toBe(0x01020304);
     const consumer = await router.mediaProviderFor(ROUTE).live();
     expect(signal.call).toHaveBeenCalledExactlyOnceWith(6);
-    expect(pmIce.mock.calls).toEqual([[signal, expect.objectContaining({ uuid: "pm-call" }), true]]);
+    expect(pmIce.mock.calls).toEqual([[signal, expect.objectContaining({ uuid: "pm-call" }), true, undefined]]);
     expect(agent.write).toHaveBeenCalled();
     expect(counter.word).toBe(0x01020305);
     consumer.stop();

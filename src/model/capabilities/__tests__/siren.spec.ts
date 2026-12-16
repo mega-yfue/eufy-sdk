@@ -10,19 +10,17 @@ import type { Command } from "../../../core/contracts.js";
 const sirenOf = (c: CommandContext) => bind<SirenActions>("siren", c);
 
 /** `sensor_alarm_timeout` as T90R0's description lists it, and as T90G0's (an int with no members). */
-const timeout = (data_type: object) =>
+const timeout = (product_code: string, data_type: object) =>
   parseThingsList({
-    things_list: [
-      { profile: { product_code: "T0000" }, properties: [{ identifier: "sensor_alarm_timeout", data_type }] },
-    ],
-  }).T0000!;
-const T90R0_TIMEOUT = timeout({
+    things_list: [{ profile: { product_code }, properties: [{ identifier: "sensor_alarm_timeout", data_type }] }],
+  })[product_code]!;
+const T90R0_TIMEOUT = timeout("T90R0", {
   type: "ienum",
   specs: {
     eunmList: ["1min", "5min", "10min", "15min"].map((desc, i) => ({ value: String(i), desc, associatedValue: "" })),
   },
 });
-const T90G0_TIMEOUT = timeout({ type: "int", specs: {} });
+const T90G0_TIMEOUT = timeout("T90G0", { type: "int", specs: {} });
 
 const ctx = (paramIds = [61008, 1825, 61006, 1828], channel = 16): CommandContext =>
   ({
@@ -294,9 +292,10 @@ describe("siren capability module", () => {
     });
 
     it.each([
-      ["T8010", { time_out: 30 }, { time_out: 0 }],
-      ["T9000", { time_out: 30, user_name: "" }, { time_out: 0, user_name: "", open: false }],
-    ])("sounds and stops a %s as the live view's HomeBase sound, on the station channel", async (model, on, off) => {
+      ["T8010", ["0", "3"], 3, { time_out: 30 }, { time_out: 0 }],
+      ["T9000", ["0", "3"], 3, { time_out: 30, user_name: "" }, { time_out: 0, user_name: "", open: false }],
+      ["T8023", ["0"], 0, { time_out: 30 }, { time_out: 0 }],
+    ])("sounds and stops a %s with the type it lists, on the station channel", async (model, listed, type, on, off) => {
       const { acts, sent } = sirenOf({
         channel: 0,
         codec: "station",
@@ -304,10 +303,10 @@ describe("siren capability module", () => {
         serial: `${model}P0000000001`,
         capabilities: new Set(["siren"]),
         paramIds: new Set(),
-        things: alarmThings(model, ["0", "3"]),
+        things: alarmThings(model, listed),
       });
-      await acts.trigger!([3]);
-      await acts.stop!([3]);
+      await acts.trigger!([type]);
+      await acts.stop!([type]);
       expect(sent).toEqual(
         [on, off].map((payload) => ({
           kind: "set-payload",
