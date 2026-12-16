@@ -307,7 +307,10 @@ open P2P, start live media, or transcode. If no JPEG is retained it rejects with
 
 Only structurally valid, bounded JPEG bytes are retained. `eufysecurity:` wrappers are unwrapped before
 validation: a v1 wrapper is decrypted with its device record's key input, and a v2 wrapper — which is
-not encrypted, only stripped of its header — is reconstructed from its own entropy-coded scan.
+not encrypted, only stripped of its header — is reconstructed from its own entropy-coded scan. A
+`v8_eufysecurity:` wrapper is encrypted in full to the account's Local Advanced Encryption key, which the
+SDK does not hold, so it stays `invalid-image`; the `[stored-snapshot-cache] candidate failed` warning
+then carries `format: "v8"`, so a log tells a sealed image from a corrupt one.
 
 `download-failed` covers everything between observing a URL and holding an image, so the SDK also logs
 WHY, as a `cause` on the `[stored-snapshot-cache] candidate failed` warning. It is a closed vocabulary,
