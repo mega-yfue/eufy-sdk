@@ -514,11 +514,11 @@ describe("param dictionary — full real-device coverage", () => {
       things: parseThingsList({
         things_list: [
           {
-            profile: { product_code: "T0000" },
+            profile: { product_code: "T8124R" },
             properties: ["led_on_off"].map((identifier) => ({ identifier })),
           },
         ],
-      }).T0000,
+      }).T8124R,
     });
     expect(dev.getProperty("statusLed")?.value).toBe(true);
     expect(dev.getProperty(def.name)).toBeUndefined();
@@ -587,13 +587,13 @@ describe("mergeProperties — shared props dedupe across capabilities", () => {
       things: parseThingsList({
         things_list: [
           {
-            profile: { product_code: "T0000" },
+            profile: { product_code: "T8114" },
             properties: ["microphone_on_off", "speaker_on_off", "speaker_volume", "audio_recording_on_off"].map(
               (identifier) => ({ identifier }),
             ),
           },
         ],
-      }).T0000,
+      }).T8114,
     }).properties.map((p) => p.name);
     expect(camNames).toEqual(expect.arrayContaining(["microphone", "speaker", "speakerVolume", "audioRecording"]));
     expect(camNames).not.toContain("hubAlarmTone");

@@ -34,6 +34,7 @@ const ctx = (model: string, extra: Partial<CommandContext> = {}): CommandContext
   paramIds: new Set<number>(),
   capabilities: new Set(["camera"]),
   ...extra,
+  ...(extra.things ? { things: { ...extra.things, productCode: model } } : {}),
 });
 const attached = { homeBaseAttached: true, stationSerial: "T8030P0000000000" };
 
