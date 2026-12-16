@@ -82,6 +82,24 @@ export function clearVideoFrame(
   return { commandId: 1300, signCode: 0, raw: Buffer.concat([header, annexb]) };
 }
 
+/**
+ * A video frame from a station that encrypts its keyframes' heads: the header with frame number 0, then `bytes`
+ * with its first 128 bytes AES-128-ECB under `key` when `isKeyframe`, `22 + length` bytes.
+ */
+export function headSealedVideoFrame(bytes: Buffer, isKeyframe: boolean, stampMs: number, key: Buffer): RecordingFrame {
+  const payload = Buffer.from(bytes);
+  if (isKeyframe) {
+    const cipher = createCipheriv("aes-128-ecb", key, null);
+    cipher.setAutoPadding(false);
+    Buffer.concat([cipher.update(payload.subarray(0, 128)), cipher.final()]).copy(payload, 0);
+  }
+  return {
+    commandId: 1300,
+    signCode: 1,
+    raw: Buffer.concat([videoHeader(bytes.length, isKeyframe, 0, stampMs), payload]),
+  };
+}
+
 /** An audio frame from a station that stores in the clear: the 16-byte header, then `aac`. */
 export function clearAudioFrame(aac: Buffer, codec = 0): RecordingFrame {
   const header = Buffer.alloc(16);

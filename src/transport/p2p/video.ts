@@ -306,6 +306,19 @@ function sameUnit(open: VideoFrameHeader, next: VideoFrameHeader): boolean {
   return next.sequence === open.sequence && (next.timestamp - open.timestamp) >>> 0 <= SPLIT_UNIT_STAMP_SPREAD_MS;
 }
 
+/**
+ * Whether the frame with header `next` continues the access unit of the frame before it, `previous`, as
+ * {@link AccessUnitAssembler} joins them: `previous` is filled to `chunkBytes` and `next` is the same unit
+ * ({@link sameUnit}). Read off the two headers alone, before either payload is opened. @internal
+ */
+export function continuesAccessUnit(
+  previous: VideoFrameHeader,
+  next: VideoFrameHeader,
+  chunkBytes = STATION_CHUNK_BYTES,
+): boolean {
+  return previous.payloadLength === chunkBytes && sameUnit(previous, next);
+}
+
 /** Whether a decoded payload OPENS an access unit — a continuation begins mid-NAL, with no start code. @internal */
 export function beginsAccessUnit(body: Buffer): boolean {
   if (body.length < 4 || body[0] !== 0 || body[1] !== 0) return false;

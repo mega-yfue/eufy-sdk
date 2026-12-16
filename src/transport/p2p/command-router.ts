@@ -61,8 +61,10 @@ import { freshestLanIp } from "./lan-ip.js";
 import { captureSnapshotFromShared, recordClip } from "./media.js";
 import {
   RECORDING_STATIONS,
+  STANDALONE_RECORDING_CAMERAS,
   decodeRecording,
   receiveRecording,
+  recordingKeyframeKey,
   type RecordingStation,
   type RecordingTransfer,
 } from "./recording-download.js";
@@ -965,15 +967,15 @@ export class P2PCommandRouter {
   }
 
   /**
-   * The {@link RecordingStation} of the station `sn` is attached to, when `sn` is a camera attached to a
-   * station with an entry in {@link RECORDING_STATIONS}. A standalone device, or a camera on any other
-   * station, answers `undefined`.
+   * The {@link RecordingStation} that holds the recordings of `sn`: the entry in {@link RECORDING_STATIONS} of the
+   * station `sn` is attached to, or for a standalone device its own entry in {@link STANDALONE_RECORDING_CAMERAS}.
+   * A device with neither answers `undefined`.
    */
   private recordingStationFor(sn: string): RecordingStation | undefined {
     const dev = this.recordFor(sn);
     if (!dev) return undefined;
     const parentSn = stationOf(dev);
-    if (parentSn === sn) return undefined;
+    if (parentSn === sn) return STANDALONE_RECORDING_CAMERAS.get(dev.model ?? "");
     return RECORDING_STATIONS.get(this.recordFor(parentSn)?.model ?? "");
   }
 
@@ -1017,7 +1019,9 @@ export class P2PCommandRouter {
    * and when the station is done sending it. The path is `station.path(channel, opts.recording, opts.storagePath)`,
    * and a name or storage path it refuses rejects `invalid-recording` before anything is sent. On a sealed station the cipher's ECC key
    * is looked up, and its absence rejects `key-unavailable` before anything is sent. A station in the clear
-   * reads no cipher, and `opts.cipherId` is not read.
+   * reads no cipher, and `opts.cipherId` is not read. On a station with {@link RecordingStation.keyframeHead} the
+   * keyframe key comes from the station's reply ({@link recordingKeyframeKey}) under the station's serial and
+   * `p2p_did`, and a reply that names none rejects `key-unavailable`.
    */
   private async startRecordingDownload(
     sn: string,
@@ -1058,8 +1062,18 @@ export class P2PCommandRouter {
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
     });
+    const stationRecord = this.recordFor(parentSn);
+    const stationDid = stationRecord?.p2pDid ?? (stationRecord?.raw as { p2p_did?: string } | undefined)?.p2p_did ?? "";
     return {
-      recording: transfer.frames.then((frames) => decodeRecording(frames, station, eccKey)),
+      recording: transfer.frames.then(async (frames) => {
+        const keyframeKey = station.keyframeHead
+          ? recordingKeyframeKey(await transfer.reply, parentSn, stationDid)
+          : undefined;
+        if (station.keyframeHead && !keyframeKey) {
+          throw new RecordingDownloadError("key-unavailable", "the station named no key for the recording");
+        }
+        return decodeRecording(frames, station, eccKey, keyframeKey);
+      }),
       drained: transfer.drained,
     };
   }

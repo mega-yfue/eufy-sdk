@@ -1,15 +1,19 @@
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
+import { getImageKey } from "../../http/decodeImageV1.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringPairCommandBody } from "../codec.js";
 import {
   MAX_TRANSFER_BYTES,
   RECORDING_DATA_TYPE,
   RECORDING_STATIONS,
+  STANDALONE_RECORDING_CAMERAS,
   decodeRecording,
   homeBase2RecordingPath,
   homeBase3RecordingPath,
   receiveRecording,
+  recordingKeyframeKey,
+  userDataRecordingPath,
 } from "../recording-download.js";
 import type { P2PSession } from "../p2p-session.js";
 import {
@@ -20,6 +24,7 @@ import {
   camera,
   clearAudioFrame,
   clearVideoFrame,
+  headSealedVideoFrame,
   keyframe,
   plainFrame,
   slice,
@@ -27,6 +32,16 @@ import {
 
 const HB2 = RECORDING_STATIONS.get("T8010")!;
 const HB3 = RECORDING_STATIONS.get("T8030")!;
+const S100 = STANDALONE_RECORDING_CAMERAS.get("T84A1")!;
+/** A synthetic camera serial and `p2p_did` of the shapes the keyframe key derivation reads. */
+const CAM_SN = "T84A1P0000000000";
+const CAM_DID = "XXXXXXX-000000-XXXXX";
+/** A `CMD_DOWNLOAD_VIDEO` reply from a Wall Light Cam S100: result code 0, then `code`, then NULs. */
+const codeReply = (code: string) => {
+  const reply = Buffer.alloc(36);
+  reply.write(code, 4, "latin1");
+  return reply;
+};
 
 /** An H.265 IDR access unit: VPS, SPS and PPS ahead of an IDR_W_RADL slice. */
 const HEVC_IDR = Buffer.from("00000001400101000000014201010000000144010000000126010000", "hex");
@@ -104,6 +119,44 @@ describe("recording download", () => {
 
   it("refuses any row path on a HomeBase 2", () => {
     expect(homeBase2RecordingPath(2, "20260101120000", "/media/mmcblk0p1/Camera02/20260101120000.dat")).toBeUndefined();
+  });
+
+  it("builds the Wall Light Cam S100 path from the channel and a recording name, and takes only that path from a row", () => {
+    expect(userDataRecordingPath(0, "20260101120000")).toBe("/user_data/Camera00/20260101120000.dat");
+    expect(userDataRecordingPath(2, "20261231235959")).toBe("/user_data/Camera02/20261231235959.dat");
+    expect(userDataRecordingPath(0, "20260101120000", "/user_data/Camera00/20260101120000.dat")).toBe(
+      "/user_data/Camera00/20260101120000.dat",
+    );
+    for (const storagePath of [
+      "/user_data/Camera01/20260101120000.dat",
+      "/user_data/Camera00/20260101120001.dat",
+      "/user_data/Camera00/../Camera00/20260101120000.dat",
+      "/media/mmcblk0p1/Camera00/20260101120000.dat",
+    ]) {
+      expect(userDataRecordingPath(0, "20260101120000", storagePath)).toBeUndefined();
+    }
+    for (const recording of ["h264_20260101120000", "20260101120000.dat", "../../etc/passwd", "2026010112000"]) {
+      expect(userDataRecordingPath(0, recording)).toBeUndefined();
+    }
+    expect(userDataRecordingPath(100, "20260101120000")).toBeUndefined();
+  });
+
+  it("derives a recording's keyframe key from the code its reply names", () => {
+    expect(recordingKeyframeKey(codeReply("0112345678"), CAM_SN, CAM_DID)).toEqual(
+      Buffer.from(getImageKey(CAM_SN, CAM_DID, "0112345678"), "utf-8").subarray(0, 16),
+    );
+    const missing = codeReply("");
+    missing.writeInt32LE(-111);
+    for (const reply of [
+      undefined,
+      missing,
+      codeReply(""),
+      codeReply("01234abcde"),
+      codeReply("01123456789"),
+      codeReply("0112345678").subarray(0, 10),
+    ]) {
+      expect(recordingKeyframeKey(reply, CAM_SN, CAM_DID)).toBeUndefined();
+    }
   });
 
   it("frames the request as five zero bytes and two 128-byte strings", () => {
@@ -187,6 +240,45 @@ describe("recording download", () => {
 
     expect(out.video).toEqual(Buffer.concat([head, tail, slice(1)]));
     expect(out).toMatchObject({ frames: 2, missingFrames: 0, durationMs: 67 });
+  });
+
+  it("opens the head of every frame of a keyframe under the recording's key, and numbers pictures as they arrive", () => {
+    const key = randomBytes(16);
+    const head = Buffer.concat([IDR, Buffer.alloc(64_000 - IDR.length, 0x11)]);
+    const middle = Buffer.alloc(64_000, 0x22);
+    const tail = Buffer.alloc(3_000, 0x33);
+    const second = Buffer.concat([IDR, Buffer.alloc(200, 0x44)]);
+    const frames = [
+      headSealedVideoFrame(head, true, 1_000, key),
+      headSealedVideoFrame(middle, true, 1_000, key),
+      headSealedVideoFrame(tail, true, 1_000, key),
+      clearAudioFrame(adts(180, 1)),
+      headSealedVideoFrame(slice(1), false, 1_067, key),
+      headSealedVideoFrame(slice(2), false, 1_133, key),
+      headSealedVideoFrame(second, true, 1_200, key),
+    ];
+
+    const out = decodeRecording(frames, S100, undefined, key);
+
+    expect(out.video).toEqual(Buffer.concat([head, middle, tail, slice(1), slice(2), second]));
+    expect(out).toMatchObject({ codec: "h264", frames: 4, missingFrames: 0, durationMs: 200, fps: 15 });
+    expect(out.audio).toEqual(adts(180, 1));
+  });
+
+  it("drops a head-sealed keyframe under another key, without one, or shorter than its sealed head", () => {
+    const key = randomBytes(16);
+    const frames = [
+      headSealedVideoFrame(Buffer.concat([IDR, Buffer.alloc(200, 0x44)]), true, 1_000, key),
+      headSealedVideoFrame(slice(1), false, 1_067, key),
+      headSealedVideoFrame(slice(2), false, 1_133, key),
+    ];
+    for (const other of [randomBytes(16), undefined]) {
+      const out = decodeRecording(frames, S100, undefined, other);
+      expect(out.video).toEqual(Buffer.concat([slice(1), slice(2)]));
+      expect(out).toMatchObject({ frames: 2, missingFrames: 1 });
+    }
+    const short = { ...clearVideoFrame(IDR, true, 0, 1_000), signCode: 1 };
+    expect(decodeRecording([short, frames[1]!], S100, undefined, key)).toMatchObject({ frames: 1, missingFrames: 1 });
   });
 
   it("drops a sealed keyframe from a station that stores in the clear", () => {
@@ -449,6 +541,41 @@ describe("recording download", () => {
       await settled;
       await transfer.drained;
       expect(session.listenerCount("data")).toBe(0);
+    });
+
+    it("reads the reply from its raw body whatever its sign code, and answers it once the frames settle", async () => {
+      vi.useFakeTimers();
+      const reply = (raw: Buffer) => ({
+        commandId: 1024,
+        dataType: 0,
+        channel: 0,
+        signCode: 1,
+        raw,
+        data: randomBytes(36),
+      });
+      const missing = codeReply("");
+      missing.writeInt32LE(-111);
+      const absent = receiveRecording(station((s) => s.emit("data", reply(missing))) as unknown as P2PSession, {
+        ...request,
+        missingCode: -111,
+      });
+      const settled = expect(absent.frames).rejects.toMatchObject({ reason: "no-data" });
+      await vi.advanceTimersByTimeAsync(0);
+      await settled;
+      expect(await absent.reply).toEqual(missing);
+
+      const held = receiveRecording(
+        station((s) => {
+          s.emit("data", reply(codeReply("0112345678")));
+          s.emit("data", reply(codeReply("0187654321")));
+          s.emit("data", frame(1300));
+          s.emit("data", frame(1304, { dataType: 2 }));
+        }) as unknown as P2PSession,
+        { ...request, missingCode: -111 },
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await held.frames).map((f) => f.commandId)).toEqual([1300]);
+      expect(await held.reply).toEqual(codeReply("0112345678"));
     });
 
     it("ignores a no-such-recording reply on another channel or after the recording's frames began", async () => {
