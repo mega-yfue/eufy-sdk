@@ -158,11 +158,44 @@ function recordSetting(param: number, value: number, ctx: CommandContext): Comma
 const MAINS_CAMERA_MODELS = ["T8425", "T8419", "T8410", "T84A1", "T8423", "T8E00", "T8P00", "T8P10", "T8416"] as const;
 
 /**
- * Power tier of a camera for its live-media budget and standalone P2P session: `"battery"` only when it
- * resolved the `battery` capability AND is not a listed mains-only model, else `"wired"`.
+ * The supply a device reports on `APP_CMD_GET_POWER_SUPPLY_MODE` (6445), the app's `device_power_supply_mode`:
+ * the JSON's `power_source`, else `source`. The app labels its values 1 battery, 3 USB solar, 4 "small
+ * charge" and 5 "large charge".
  */
-export function cameraPowerTier(model: string | undefined, capabilities: ReadonlySet<string>): "wired" | "battery" {
-  return capabilities.has("battery") && notMainsCamera({ model }) ? "battery" : "wired";
+const POWER_SUPPLY_MODE = 6445;
+
+/**
+ * The 6445 value of a supply that keeps the device powered: the app's "large charge". A Video Doorbell E340
+ * (T8214) wired to a doorbell transformer reports 5 (and `charging`), one on battery alone reports 1, and both
+ * report the same 6254 and 1293, so this is the only per-unit signal for a model sold either way.
+ */
+const CONTINUOUS_SUPPLY = 5;
+
+/** Whether the device reports a continuous supply on 6445; `false` when it reports none or another one. */
+function suppliedContinuously(paramValue: ((param: number) => string | undefined) | undefined): boolean {
+  const raw = paramValue?.(POWER_SUPPLY_MODE);
+  if (!raw) return false;
+  try {
+    const supply = JSON.parse(raw) as { power_source?: unknown; source?: unknown } | null;
+    return Number(supply?.power_source ?? supply?.source) === CONTINUOUS_SUPPLY;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Power tier of a camera for its live-media budget and standalone P2P session: `"battery"` only when it
+ * resolved the `battery` capability AND is not a listed mains-only model AND does not report a continuous
+ * supply on 6445 (`paramValue`, the device's last reported raw values), else `"wired"`.
+ */
+export function cameraPowerTier(
+  model: string | undefined,
+  capabilities: ReadonlySet<string>,
+  paramValue?: (param: number) => string | undefined,
+): "wired" | "battery" {
+  return capabilities.has("battery") && notMainsCamera({ model }) && !suppliedContinuously(paramValue)
+    ? "battery"
+    : "wired";
 }
 
 /** False for a mains camera whose battery params are sentinels — gates every physical-cell read. */
