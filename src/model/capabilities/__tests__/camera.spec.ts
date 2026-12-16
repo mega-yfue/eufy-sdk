@@ -20,7 +20,11 @@ const ctx = (channel = 0, extra: Partial<CommandContext> = {}): CommandContext =
   paramIds: new Set<number>(),
   capabilities: new Set(["camera"]),
   ...extra,
+  ...(extra.model ? { things: of(extra.model, extra.things) } : {}),
 });
+
+/** `description` as `model`'s own: a product's description carries its product code. */
+const of = (model: string, description?: ThingDescription) => description && { ...description, productCode: model };
 
 /**
  * A product's thing description as `get_things_list` returns it, each property's `eunmList` given by its
@@ -187,7 +191,7 @@ describe("camera capability module", () => {
 
     it("offers the modes the description names, nightvision_type_new first, and writes those with a frame", () => {
       const spec = (model: string, description?: ThingDescription) =>
-        Device.fromRecord("TEST-SN", { model, params: { 1277: "1" }, things: description }).properties.find(
+        Device.fromRecord("TEST-SN", { model, params: { 1277: "1" }, things: of(model, description) }).properties.find(
           (p) => p.name === "nightVision",
         );
       expect(spec("T8170", DESCRIBED)?.enumValues).toEqual(NIGHT_VISION_UI);
@@ -207,7 +211,7 @@ describe("camera capability module", () => {
 
   describe("options from the thing description", () => {
     const options = (name: string, params: Record<number, string>, description?: ThingDescription) =>
-      Device.fromRecord("TEST-SN", { model: "T8170", params, things: description }).properties.find(
+      Device.fromRecord("TEST-SN", { model: "T8170", params, things: of("T8170", description) }).properties.find(
         (p) => p.name === name,
       )?.enumValues;
 
@@ -236,7 +240,11 @@ describe("camera capability module", () => {
 
   describe("an enum read outside the product's map or the member's options", () => {
     it("reads a raw the product's map does not list as no value", () => {
-      const dev = Device.fromRecord("TEST-SN", { model: "T8425", params: { 1277: "5" }, things: DESCRIBED });
+      const dev = Device.fromRecord("TEST-SN", {
+        model: "T8425",
+        params: { 1277: "5" },
+        things: of("T8425", DESCRIBED),
+      });
       expect(dev.getProperty("nightVision")?.value).toBeUndefined();
       const reported = ctx(3, { model: "T8425", paramIds: new Set([1277]), things: DESCRIBED });
       expect(bind<CameraActions>("camera", reported, { read: () => ({ value: 5 }) }).acts.nightVision).toBeUndefined();
@@ -353,7 +361,7 @@ describe("camera capability module", () => {
         model: "T8410",
         params,
         parentSn: "T8010P0000000000",
-        things: DESCRIBED,
+        things: of("T8410", DESCRIBED),
       });
       dev.bindActions(at("T8410", { ...ATTACHED, paramIds: new Set([2730, 2731]) }), {
         dispatch: async () => undefined,
@@ -369,7 +377,7 @@ describe("camera capability module", () => {
       const config = b64({ cur_mode: 0, mode_0: { quality: 2 }, mode_1: { quality: 3 } });
       const dev = (model: string, params: Record<number, string>, extra: Partial<CommandContext> = {}) => {
         const parentSn = extra.homeBaseAttached ? "T8010P0000000000" : undefined;
-        const d = Device.fromRecord(`${model}P000000000`, { model, params, parentSn, things: DESCRIBED });
+        const d = Device.fromRecord(`${model}P000000000`, { model, params, parentSn, things: of(model, DESCRIBED) });
         d.bindActions(at(model, { paramIds: new Set(Object.keys(params).map(Number)), ...extra }), {
           dispatch: async () => undefined,
         });
@@ -390,7 +398,7 @@ describe("camera capability module", () => {
     it("reads a config's value by cur_mode and a JSON report's field, as the data states them", () => {
       const b64 = (cfg: unknown) => Buffer.from(JSON.stringify(cfg)).toString("base64");
       const dev = (model: string, params: Record<number, string>) => {
-        const d = Device.fromRecord(`${model}P000000000`, { model, params, things: DESCRIBED });
+        const d = Device.fromRecord(`${model}P000000000`, { model, params, things: of(model, DESCRIBED) });
         d.bindActions(at(model, { paramIds: new Set(Object.keys(params).map(Number)) }), {
           dispatch: async () => undefined,
         });
@@ -508,7 +516,7 @@ describe("camera capability module", () => {
     const enabledOf = (model: string, attached: boolean, params: Record<number, string>, things?: ThingDescription) => {
       const identity = { deviceType: 9, model, category: "eufy_security" };
       const parentSn = attached ? "T8010P0000000000" : undefined;
-      const dev = Device.fromRecord("T8000P0000000000", { ...identity, parentSn, params, things });
+      const dev = Device.fromRecord("T8000P0000000000", { ...identity, parentSn, params, things: of(model, things) });
       const paramIds = new Set(Object.keys(params).map(Number));
       dev.bindActions(ctx(1, { ...identity, homeBaseAttached: attached, paramIds, things }), {
         dispatch: async () => undefined,
@@ -815,7 +823,7 @@ describe("camera enablement — observed write", () => {
       model,
       homeBaseAttached,
       ...(homeBaseAttached && { stationSerial: "T8010P0000000000" }),
-      things: DESCRIBED,
+      things: of(model, DESCRIBED),
       paramIds: new Set(reported),
     } as never);
 

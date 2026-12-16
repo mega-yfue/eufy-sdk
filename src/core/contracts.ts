@@ -131,7 +131,7 @@ export class StationUnreachableError extends Error {
     options?: { cause?: unknown },
   ) {
     super(
-      `station ${stationSn}'s P2P session did not connect within ${waitedMs}ms, so nothing could be sent to it`,
+      `station ${stationSn}'s session did not connect within ${waitedMs}ms, so nothing could be sent to it`,
       options,
     );
     this.name = "StationUnreachableError";
@@ -1230,4 +1230,6 @@ export interface DeviceUserDirectory {
   addUser(nickName: string): Promise<string>;
   /** Record the keypad code the device stored as `passwordId` under `shortUserId`, with the cloud's `schedule` JSON. */
   savePassword(shortUserId: string, passwordId: string, schedule: string): Promise<void>;
+  /** Remove the local user `shortUserId`'s record, and the passwords recorded under it. */
+  deleteUser(shortUserId: string): Promise<void>;
 }

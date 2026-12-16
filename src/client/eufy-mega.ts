@@ -1399,6 +1399,7 @@ export class EufyMega extends EventEmitter {
       addUser: (nickName) => this.mega.addDeviceLocalUser(sn, stationSn, nickName),
       savePassword: (shortUserId, passwordId, schedule) =>
         this.mega.saveDevicePassword(sn, stationSn, shortUserId, passwordId, schedule),
+      deleteUser: (shortUserId) => this.mega.deleteDeviceLocalUser(sn, stationSn, shortUserId),
     };
   }
 

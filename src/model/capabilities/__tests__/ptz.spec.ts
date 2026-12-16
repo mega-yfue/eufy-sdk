@@ -88,11 +88,11 @@ describe("ptz capability module", () => {
       parseThingsList({
         things_list: [
           {
-            profile: { product_code: "T0000" },
+            profile: { product_code: "T8410" },
             properties: identifiers.map((identifier) => ({ identifier, data_type: { type: "bool" } })),
           },
         ],
-      }).T0000!;
+      }).T8410!;
     const available = PTZ_MEMBERS.motionTracking.available!;
 
     const t8410 = () => ({ ...ctx(), model: "T8410", things: listing("motion_track_status") }) as CommandContext;
