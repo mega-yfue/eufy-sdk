@@ -358,10 +358,11 @@ collects its decode burst, and detaches before decoding. The JPEG decode uses ff
 convenience sink, resolved on `PATH` or configured with `ffmpegPath`. Raw frames remain available
 through `openReadable` and the event stream.
 
-## Recordings stored on a HomeBase
+## Recordings stored on a HomeBase or a camera
 
-A HomeBase 2 (T8010) or HomeBase 3 (T8030) keeps each event recording of its attached cameras.
-`downloadRecording` fetches one over the station's P2P session and decodes it; it does not wake the camera.
+A HomeBase 2 (T8010) or HomeBase 3 (T8030) keeps each event recording of its attached cameras, and a standalone
+Wall Light Cam S100 (T84A1) keeps its own. `downloadRecording` fetches one over the P2P session of the device that
+holds it and decodes it; on a HomeBase it does not wake the camera.
 `recording` is the file name the station stores the recording under, without its folder or extension, and
 `cipherId` is the cipher the station names for it. A HomeBase 3 stores its recordings in the clear and does
 not read `cipherId`.
@@ -418,6 +419,13 @@ for (const row of rows) {
 A HomeBase 3 recording name is the bare `yyyyMMddHHmmss` stamp; a codec prefix, an extension or a full path
 rejects with reason `invalid-recording` before anything is sent.
 
+A standalone Wall Light Cam S100 is its own station: `session.queryRecordPage` on the camera's own session
+lists its recordings, each row's `storage_path` looks like `/user_data/Camera00/20260101120000.dat` and its
+`cipher_id` is 0, and the same derivation gives the recording name. Its recording name is also the bare
+`yyyyMMddHHmmss` stamp. The camera states no frame numbers, so its `missingFrames` counts only pictures that
+arrived and did not decode, never pictures lost on the way. A transfer runs at about real time: a 10 s
+recording took about 13 s.
+
 The result is elementary streams, not a container: `video` is Annex-B H.264 or H.265, as `codec` names it
 (`"h264"` or `"h265"`, absent when no keyframe carries a readable parameter set), and `audio` (when present) is AAC-LC in
 ADTS framing. `fps` and `durationMs` come from the camera's own frame stamps, and
@@ -427,8 +435,8 @@ ffmpeg, `-r <fps> -f h264 -i video.h264 -f aac -i audio.aac -c copy clip.mp4`, w
 for an H.265 recording. The rate goes in `-r` before the `-i`, since ffmpeg ignores `-framerate` for this input,
 and an H.265 recording muxed this way with `-tag:v hvc1` decodes with errors.
 
-The download is confirmed on a HomeBase 2 and a HomeBase 3 only, so `downloadRecording` is absent on a camera
-attached to any other station. A transfer that ends without the station's finish frame (it went quiet, ran
+The download is confirmed on a HomeBase 2, a HomeBase 3 and a standalone Wall Light Cam S100 only, so
+`downloadRecording` is absent on a camera attached to any other station and on any other standalone camera. A transfer that ends without the station's finish frame (it went quiet, ran
 past `timeoutMs`, or reached the size ceiling) rejects with reason `incomplete` rather than returning a
 partial recording.
 
