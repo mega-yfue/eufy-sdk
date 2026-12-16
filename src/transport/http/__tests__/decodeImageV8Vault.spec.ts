@@ -1,100 +1,127 @@
-import { createCipheriv, createECDH, createHash, createHmac, randomBytes } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { decodeImageV8WithVault } from "../decodeImageV8Vault.js";
+import { createCipheriv, createECDH, createHash, randomBytes } from "node:crypto";
+import { beforeEach, describe, expect, it } from "vitest";
+import { eciesWrap } from "../../p2p/codec.js";
+import {
+  decodeImageV8WithVault,
+  decodeV8Variants,
+  resetVaultFetchesForTests,
+  unwrapVaultKey,
+} from "../decodeImageV8Vault.js";
 
-// Build a v8 blob (ECIES-wrap of the AES key + GCM image), mirroring decodeImageV8.spec's synthesis.
-function eufyKdf(shared: Buffer, outLen: number): Buffer {
-  const hmac = (k: Buffer, d: Buffer) => createHmac("sha256", k).update(d).digest();
-  const label = Buffer.from("ECIES");
-  let out = Buffer.alloc(0);
-  let t = label;
-  while (out.length < outLen) {
-    t = hmac(shared, t);
-    out = Buffer.concat([out, hmac(shared, Buffer.concat([t, label]))]);
-  }
-  return out.subarray(0, outLen);
+// Every vault, key and image here is synthetic.
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(64), Buffer.from([0xff, 0xd9])]);
+const PASSWORD = "Synthetic1";
+const PIN = 10;
+
+/** A vault as the app uploads it: a P-256 keypair, the scalar AES-128-CBC sealed under the password padded to 16. */
+function vault(password = PASSWORD) {
+  const ecdh = createECDH("prime256v1");
+  // Node hands back a scalar with a leading zero byte as 31 bytes; the app's 48-byte blob always seals 32.
+  do ecdh.generateKeys();
+  while (ecdh.getPrivateKey().length !== 32);
+  const c = createCipheriv("aes-128-cbc", Buffer.from(password.padEnd(16, "0").slice(0, 16)), Buffer.alloc(16));
+  return {
+    ecdh,
+    privHex: ecdh.getPrivateKey("hex"),
+    publicKey: ecdh.getPublicKey().subarray(1).toString("base64url"),
+    privateKey: Buffer.concat([c.update(ecdh.getPrivateKey()), c.final()]).toString("base64url"),
+  };
 }
-const pkcs7 = (b: Buffer, bl = 16) => Buffer.concat([b, Buffer.alloc(bl - (b.length % bl), bl - (b.length % bl))]);
-function eciesWrap(payload: Buffer, pub: Buffer): Buffer {
-  const eph = createECDH("prime256v1");
-  eph.generateKeys();
-  const iv = randomBytes(16);
-  const kdf = eufyKdf(eph.computeSecret(pub), 48);
-  const cipher = createCipheriv("aes-128-cbc", kdf.subarray(0, 16), iv);
-  cipher.setAutoPadding(false);
-  const ct = Buffer.concat([cipher.update(pkcs7(payload)), cipher.final()]);
-  const mac = createHmac("sha256", kdf.subarray(16, 48))
-    .update(Buffer.concat([iv, ct]))
-    .digest();
-  return Buffer.concat([eph.getPublicKey(undefined, "compressed"), iv, ct, mac]);
-}
-function buildV8(jpeg: Buffer, pub: Buffer): Buffer {
-  const aesKey = randomBytes(32);
+
+/** A v8 blob sealed to `pub`, with the GCM `aad` given (none by default). */
+function v8(pub: Buffer, aad?: Buffer): Buffer {
+  const key = randomBytes(32);
   const nonce = randomBytes(12);
-  const gcm = createCipheriv("aes-256-gcm", aesKey, nonce);
-  const ct = Buffer.concat([gcm.update(jpeg), gcm.final()]);
+  const gcm = createCipheriv("aes-256-gcm", key, nonce);
+  if (aad) gcm.setAAD(aad);
+  const ct = Buffer.concat([gcm.update(JPEG), gcm.final()]);
   return Buffer.concat([
-    Buffer.from("v8_eufysecurity:", "latin1"),
-    Buffer.from("T8030P000000000E", "latin1"),
-    Buffer.from(":", "latin1"),
-    Buffer.from([14]),
-    eciesWrap(aesKey, pub),
+    Buffer.from("v8_eufysecurity:T8010P000000000E:", "latin1"),
+    Buffer.from([PIN]),
+    eciesWrap(key, pub),
     nonce,
     gcm.getAuthTag(),
     ct,
   ]);
 }
 
-const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("vault jpeg".repeat(30))]);
-const PW = "Test12456";
+/** A fake security-app POST answering the vault list and the key, recording every call. */
+function cloud(v: ReturnType<typeof vault>, opts: { keyError?: string; userId?: string } = {}) {
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const post = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+    calls.push({ path, body });
+    if (path.endsWith("get_safebox_etoe_pincode_list")) {
+      return { list: [{ user_id: opts.userId ?? "eufy-user", pincode_id: PIN }] } as T;
+    }
+    if (opts.keyError) throw new Error(opts.keyError);
+    return { user_id: "eufy-user", pincode_id: PIN, public_key: v.publicKey, private_key: v.privateKey } as T;
+  };
+  return { post, calls };
+}
 
-describe("decodeImageV8WithVault (experimental, self-verifying)", () => {
-  it("fetches the wrapped key, finds the unwrap scheme via the public-key check, and decodes", async () => {
-    // Vault keypair, and the server storing the private key wrapped under aes-256-cbc / pad0-32 / zero-iv.
-    const vault = createECDH("prime256v1");
-    vault.generateKeys();
-    const priv = vault.getPrivateKey(); // 32 bytes
-    const pub = vault.getPublicKey(); // uncompressed
-    const wrapKey = Buffer.from(PW.padEnd(32, "0").slice(0, 32), "utf8");
-    const enc = createCipheriv("aes-256-cbc", wrapKey, Buffer.alloc(16));
-    const wrapped = Buffer.concat([enc.update(pkcs7(Buffer.from(priv))), enc.final()]);
+beforeEach(() => resetVaultFetchesForTests());
 
-    const blob = buildV8(JPEG, pub);
-    const post = async (path: string, body: Record<string, unknown>) => {
-      expect(path).toBe("/v3/app/cloud/get_safebox_etoe_key");
-      expect(body.pincode_id).toBe(14);
-      expect(body.password).toBe(createHash("sha256").update(Buffer.from(PW, "utf8")).digest("hex")); // hashed, not raw
-      return { private_key: wrapped.toString("base64"), public_key: pub.toString("hex") } as never;
-    };
-
-    const out = await decodeImageV8WithVault(blob, { post, userId: "u1", vaultPassword: PW });
-    expect(out.phase).toBeUndefined();
-    expect(out.scheme).toContain("aes-256-cbc/pad0-32");
-    expect(out.jpeg?.equals(JPEG)).toBe(true);
+describe("unwrapVaultKey", () => {
+  it("unwraps the scalar with AES-128-CBC under the password padded with 0 to 16, zero IV", () => {
+    const v = vault();
+    const got = unwrapVaultKey(Buffer.from(v.privateKey, "base64url"), Buffer.from(v.publicKey, "base64url"), PASSWORD);
+    expect(got).toEqual({ privHex: v.privHex, scheme: "aes-128-cbc/pad0-16/iv-zero/pkcs7" });
   });
 
-  it("reports no-scheme when the wrap is non-standard (no false positive)", async () => {
-    const vault = createECDH("prime256v1");
-    vault.generateKeys();
-    const pub = vault.getPublicKey();
-    const post = async () =>
-      ({ private_key: randomBytes(48).toString("base64"), public_key: pub.toString("hex") }) as never;
-    const out = await decodeImageV8WithVault(buildV8(JPEG, pub), { post, userId: "u1", vaultPassword: PW });
-    expect(out.phase).toBe("no-scheme");
-    expect(out.jpeg).toBeUndefined();
+  it("accepts nothing for a wrong password", () => {
+    const v = vault();
+    const pub = Buffer.from(v.publicKey, "base64url");
+    expect(unwrapVaultKey(Buffer.from(v.privateKey, "base64url"), pub, "Synthetic2")).toBeUndefined();
   });
+});
 
-  it("surfaces a fetch failure", async () => {
-    const post = async () => {
-      throw new Error("100062: Failed to request");
-    };
-    const vault = createECDH("prime256v1");
-    vault.generateKeys();
-    const out = await decodeImageV8WithVault(buildV8(JPEG, vault.getPublicKey()), {
-      post,
-      userId: "u1",
-      vaultPassword: PW,
+describe("decodeV8Variants", () => {
+  it("names the variant whose GCM tag verified: no AAD", () => {
+    const v = vault();
+    expect(decodeV8Variants(v8(v.ecdh.getPublicKey()), v.privHex)).toEqual({
+      jpeg: JPEG,
+      variant: "aad-none/key-first32",
     });
-    expect(out.phase).toBe("fetch");
+  });
+
+  it("names the variant whose GCM tag verified: the eufy security AAD", () => {
+    const v = vault();
+    const blob = v8(v.ecdh.getPublicKey(), Buffer.from("eufy security"));
+    expect(decodeV8Variants(blob, v.privHex)?.variant).toBe("aad-eufy-security/key-first32");
+  });
+
+  it("answers nothing for another vault's key", () => {
+    expect(decodeV8Variants(v8(vault().ecdh.getPublicKey()), vault().privHex)).toBeUndefined();
+  });
+});
+
+describe("decodeImageV8WithVault", () => {
+  it("asks for the key as the vault list's user, with the sha256 hex of the password, and decodes", async () => {
+    const v = vault();
+    const { post, calls } = cloud(v);
+    const out = await decodeImageV8WithVault(v8(v.ecdh.getPublicKey()), {
+      post,
+      userId: "anker-id",
+      vaultPassword: PASSWORD,
+    });
+    expect(out.jpeg).toEqual(JPEG);
+    expect(out.imageVariant).toBe("aad-none/key-first32");
+    expect(calls[1]).toEqual({
+      path: "/v3/app/cloud/get_safebox_etoe_key",
+      body: {
+        user_id: "eufy-user",
+        pincode_id: PIN,
+        password: createHash("sha256").update(PASSWORD).digest("hex"),
+      },
+    });
+  });
+
+  it("stops at the attempt limit (110001) and never asks again in the same process", async () => {
+    const v = vault();
+    const { post, calls } = cloud(v, { keyError: "get_safebox_etoe_key failed (200/110001)" });
+    const deps = { post, vaultPassword: PASSWORD };
+    expect((await decodeImageV8WithVault(v8(v.ecdh.getPublicKey()), deps)).phase).toBe("locked");
+    expect((await decodeImageV8WithVault(v8(v.ecdh.getPublicKey()), deps)).phase).toBe("locked");
+    expect(calls.filter((c) => c.path.endsWith("get_safebox_etoe_key"))).toHaveLength(1);
   });
 });
