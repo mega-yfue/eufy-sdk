@@ -230,7 +230,7 @@ const LIST_REUSE_MS = 5_000;
  * The robot models whose `getDeviceRelationList` `dps` are keyed by the DP numbers their realtime reports
  * use: the T2351 answers points 150–180, DP 180 in the same `SceneResponse` its MQTT reports send.
  */
-const CLOUD_DPS_MODELS: ReadonlySet<string> = new Set(["T2351"]);
+const CLOUD_DPS_MODELS: ReadonlySet<string> = new Set(["T210M", "T210T", "T2351"]);
 
 export class DeviceRegistry {
   private readonly mega: MegaHttpClient;
