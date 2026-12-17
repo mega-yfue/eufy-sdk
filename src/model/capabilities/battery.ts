@@ -363,9 +363,10 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
       "decode. 0/2 = not charging; a solar/USB charge (incl. a built-in solar panel, which reads 4) is non-zero.",
   },
   /**
-   * 1293 is the READABLE indicator (6445 is write-only/cloud-hidden): 0 = Battery,
-   * 1 = External Solar Panel. Values beyond 0/1 (some models report 5) read as `undefined` — `enumValues`
-   * holds only those two.
+   * 1293 is the configured charge mode: 0 = Battery, 1 = External Solar Panel. Values beyond 0/1 (some models
+   * report 5) read as `undefined` — `enumValues` holds only those two. The supply the device reports is 6445
+   * (`powerSourceInfo`), which the cloud record carries in `params` and the settings bundle reads as
+   * `device_power_supply_mode`; {@link cameraPowerTier} reads it.
    *
    * The write is the product's settings-bundle builder for `power_charge_mode`, {@link POWER_CHARGE_BUILDER};
    * the setter accepts a NAME as well as the index the getter answers. Only the 1350 `{charge_mode}` is
