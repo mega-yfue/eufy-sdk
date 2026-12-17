@@ -1052,7 +1052,8 @@ export class EufyMega extends EventEmitter {
    * when it did, land the value it now holds under the param its member reads ({@link commandReflection}) through the realtime
    * path, so the getter reads it and `propertyChanged` announces it as for any report, and the event its
    * {@link commandObservation} names announces the value only where it moved. A write sent unread,
-   * refused or unanswered changes nothing here. Answers whether the device answered with success.
+   * refused or unanswered changes nothing here. Answers whether the device answered with success; a write the
+   * device never answers at all counts once sent, as its transport resolves it (`UNANSWERED_SCALARS`).
    */
   private async routeAndReflect(sn: string, cmd: Command): Promise<boolean> {
     const answered = await this.routeCommand(sn, cmd);

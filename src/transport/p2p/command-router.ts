@@ -133,6 +133,16 @@ const RTSP_URL_READ_TIMEOUT_MS = 30_000;
  * the device's reply to the command itself, awaited up to 30 s; a code from 1 to 20 is resent once while
  * under 10 s from the first send.
  */
+/**
+ * The scalar writes a device applies without ever sending their result. Camera power (`CMD_DEVS_SWITCH`, 1035) is
+ * acknowledged at the transport and then answered by nothing, under its own id or any other, on a standalone
+ * S350 (T8416), a eufyCam 2C (T8113) on a HomeBase 2 and an S340 (T8170) on a HomeBase 3, each applying it:
+ * awaited, every one of these writes failed after 30 s and held its station's queue meanwhile. They are sent once
+ * and resolved as sent ({@link sendUnansweredScalar}), so the sink reflects the written value as for an answered
+ * success.
+ */
+const UNANSWERED_SCALARS: ReadonlySet<number> = new Set([CommandType.CMD_DEVS_SWITCH]);
+
 const WRITE_ANSWER = { timeoutMs: 30_000, retries: 1, retryWindowMs: 10_000, retryCodes: [1, 20] } as const;
 
 /** `ESCodeCmd.TIMEOUT_NOTIFY`: the device answered `0` and no matching notify came within the request's window. */
@@ -810,6 +820,9 @@ export class P2PCommandRouter {
     switch (cmd.kind) {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
+        if (UNANSWERED_SCALARS.has(cmd.param)) {
+          return this.sendUnansweredScalar(sn, cmd.param, cmd.value, cmd.form === "int-pair", cmd.stationAccount);
+        }
         return (
           (await this.resolveScalarParam(
             sn,
@@ -1733,6 +1746,29 @@ export class P2PCommandRouter {
       undefined,
       !answered,
     );
+  }
+
+  /**
+   * A scalar write in {@link UNANSWERED_SCALARS}: the group-A body as {@link sendDirectBinary} builds it, sent once on
+   * the resolved session, with no answer read and no place taken in the station's request queue, since the device
+   * sends none and a read would hold the queue for nothing. Answers `true` once sent; a write that could not be sent
+   * rejects.
+   */
+  private async sendUnansweredScalar(
+    sn: string,
+    outerCmd: number,
+    value: number,
+    pair = false,
+    station = false,
+  ): Promise<boolean> {
+    let r = await this.resolveSession(sn);
+    if (r.session.isClosed) r = await this.resolveSession(sn);
+    if (!r.session.isConnected) await this.awaitConnected(r.session, r.parentSn);
+    const full = buildDirectBinaryBody(value, station ? r.zmediaAccountId : r.accountId, r.channel);
+    if (r.session.sendBytes(pair ? full.subarray(0, 8) : full, r.channel, outerCmd) === false) {
+      throw new Error(`command ${outerCmd} for ${sn} was never sent (session not connected)`);
+    }
+    return true;
   }
 
   /**
