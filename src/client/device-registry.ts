@@ -38,10 +38,9 @@ export function recordString(raw: Record<string, unknown>, key: string): string 
 const thingCode = (dev: EufyDevice): string =>
   recordString((dev.raw ?? {}) as Record<string, unknown>, "device_new_pn") ?? dev.model ?? "";
 
-/** The house a listed device is in: its record's `house_id`, else the house the list was asked for. */
-function houseOf(raw: { house_id?: unknown }, body: { house_id?: string }): { houseId?: string } {
-  const houseId = typeof raw.house_id === "string" && raw.house_id ? raw.house_id : body.house_id;
-  return houseId ? { houseId } : {};
+/** The house a listed device is in: its record's own `house_id`, absent where that is empty. */
+function houseOf(raw: { house_id?: unknown }): { houseId?: string } {
+  return typeof raw.house_id === "string" && raw.house_id ? { houseId: raw.house_id } : {};
 }
 
 /** The device-record shape {@link EufyMega.getDevice}/`commandContext` resolve a serial to. */
@@ -369,7 +368,7 @@ export class DeviceRegistry {
           ...(raw.member
             ? { memberType: typeof raw.member.member_type === "number" ? raw.member.member_type : 0 }
             : {}),
-          ...houseOf(raw, body),
+          ...houseOf(raw),
           params,
           paramUpdatedAt,
           lastSeenMs: newest(lastSeenMsOf(paramUpdatedAt), prior.get(raw.device_sn)),
