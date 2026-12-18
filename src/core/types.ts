@@ -69,7 +69,11 @@ export interface EufyDevice {
    * only the owner can share the device. Absent when the record names no member.
    */
   memberType?: number;
-  /** The house the device list places the device in (`house_id`, an id of `get_house_list`); absent where none. */
+  /**
+   * The house the device's record places it in (`house_id`, an id of `get_house_list`). Present: its guard mode is
+   * the house's, written by `setHouseMode(houseId)`. Absent (empty `house_id`, the app's shared devices): the app
+   * writes the mode per station, `arming.mode`.
+   */
   houseId?: string;
   /**
    * Device state data points (param_type → param_value), exactly as the cloud record carries them.

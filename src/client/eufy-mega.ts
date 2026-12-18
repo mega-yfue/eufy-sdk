@@ -2255,16 +2255,15 @@ export class EufyMega extends EventEmitter {
   /**
    * Arm a house, as the app's security page does. The house's cloud config takes the mode first
    * (`update_home_config`, `arm_status` 1 home, 2 away, 3 disarmed); a refusal rejects and nothing is sent. The
-   * stations are then the ones its `get_home_config` names that the device list carries, else the house's own:
-   * a station or a device that is its own, `eufy_security`, not held as a guest, and not a SmartDrop, lock
-   * (bar the T8531 and T85V0), T8021, safe, tracker or chime. House `""` takes every listed device,
-   * `"shared.devices"` the ones in no house. Each one online whose 1224 (unreported: home) is not already the
-   * mode is written at once and awaited 6 s: the `1350` envelope `{mode_type, user_name}` on a platform-V2
+   * stations are then the ones its `get_home_config` names that the device list carries, else the house's own: a
+   * station or a device that is its own, `eufy_security`, not held as a guest, and not a SmartDrop, lock (bar the
+   * T8531 and T85V0), T8021, safe, tracker or chime. Each one online whose 1224 (unreported: home) is not already
+   * the mode is written at once and awaited 6 s: the `1350` envelope `{mode_type, user_name}` on a platform-V2
    * device, else the direct 1224 frame. Online is the app's `device_is_online`, which {@link Device.thingValue}
-   * reads. A station failing before its write (no `user_name` for the envelope) rejects the call before anything
-   * is sent, as the app's use case then answers no station. Resolves once all have answered, with a
-   * {@link HouseModeResult} for each station except one that refused with code 1, -3 or -133 or whose session did
-   * not connect, which the app does not report either.
+   * reads. A station failing before its write (no `user_name` for the envelope) rejects the call before anything is
+   * sent, as the app's use case then answers no station. Resolves once all have answered, with a {@link
+   * HouseModeResult} for each station except one that refused with code 1, -3 or -133 or whose session did not
+   * connect, which the app does not report either.
    *
    * @param houseId a house id, a device's {@link EufyDevice.houseId}.
    */
@@ -2278,9 +2277,7 @@ export class EufyMega extends EventEmitter {
     });
     const devices = this.registry.list().length ? this.registry.list() : await this.getDevices();
     const named = devices.filter((d) => config?.station_sns?.includes(d.sn));
-    const house = houseId === "shared.devices" ? "" : houseId;
-    const inHouse = (d: EufyDevice) => houseId === "" || (d.houseId ?? "") === house;
-    const stations = named.length ? named : devices.filter((d) => inHouse(d) && armedWithHouse(d));
+    const stations = named.length ? named : devices.filter((d) => d.houseId === houseId && armedWithHouse(d));
     const writes = await Promise.all(
       stations.map(async (d) => {
         const { sn, name } = d;

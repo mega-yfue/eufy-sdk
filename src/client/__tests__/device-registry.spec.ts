@@ -104,6 +104,19 @@ describe("DeviceRegistry", () => {
     expect(devs.find((d) => d.sn === "BARE")).not.toHaveProperty("memberType");
   });
 
+  it("takes houseId from the record alone, absent where it is empty, as the app's shared devices", async () => {
+    const mega = fakeMega({
+      post: async (_s, path, body) =>
+        path.endsWith("get_house_list")
+          ? { house_infos: [{ house_id: "H1" }] }
+          : (body as any).house_id === "H1"
+            ? { devices: [rawDevice("IN", { house_id: "H1" }), rawDevice("SHARED", { house_id: "" })] }
+            : {},
+    });
+    const devs = await new DeviceRegistry({ mega, onError: () => {} }).getDevices();
+    expect(Object.fromEntries(devs.map((d) => [d.sn, d.houseId]))).toEqual({ IN: "H1", SHARED: undefined });
+  });
+
   describe("getDevices — error resilience", () => {
     it("still queries {} when get_house_list throws, and surfaces the error via onError", async () => {
       const errors: unknown[] = [];
