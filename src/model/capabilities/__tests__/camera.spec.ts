@@ -712,6 +712,29 @@ describe("camera capability module", () => {
       expect(camera(ctx(), mediaWithTalkback()).acts.talkback).toBeUndefined();
     });
 
+    it("is offered when live_bottom_toolbar_list offers BCTabBarFunctionSpeaker even without AUDIO_SPEAKER", () => {
+      const { acts } = camera(
+        ctx(0, {
+          paramIds: new Set([AUDIO_MICROPHONE]),
+          things: things({ live_bottom_toolbar_list: ["1=BCTabBarFunctionSpeaker"] }),
+        }),
+        mediaWithTalkback(),
+      );
+      expect(acts.talkback).toBeTypeOf("function");
+    });
+
+    it("is withheld when the model has bundle talk frames but no AUDIO_SPEAKER or speaker toolbar button", () => {
+      const { acts } = camera(
+        ctx(0, {
+          model: "T8200",
+          paramIds: new Set([AUDIO_MICROPHONE]),
+          things: things({ live_bottom_toolbar_list: ["1=BCTabBarFunctionScreenshot"] }),
+        }),
+        mediaWithTalkback(),
+      );
+      expect(acts.talkback).toBeUndefined();
+    });
+
     it("carries the power hint, so a battery camera talked to is still bounded", async () => {
       const calls: string[] = [];
       const { acts } = camera(
