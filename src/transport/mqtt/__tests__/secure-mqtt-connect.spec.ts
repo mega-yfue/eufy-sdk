@@ -92,6 +92,14 @@ describe("SecureMqtt.connect — reconnect lifecycle", () => {
     expect(client.options.reconnectPeriod).toBe(4000);
   });
 
+  it("rejects a connect that never stood once the backoff gives up, since a closed socket raises no error", async () => {
+    const m = new SecureMqtt({ credentials: CREDS, backoff: { minS: 0.001, maxS: 0.001, attempts: 3 } });
+    const p = m.connect();
+    const client = await nextClient(fakeClients);
+    for (let i = 0; i < 4; i++) client.emit("reconnect");
+    await expect(p).rejects.toThrow("unreachable after 3 attempts");
+  });
+
   it("restarts a client its backoff gave up on, with a fresh attempt count, and only then", async () => {
     const m = new SecureMqtt({ credentials: CREDS, backoff: { minS: 0.001, maxS: 0.001, attempts: 3 } });
     const p = m.connect();

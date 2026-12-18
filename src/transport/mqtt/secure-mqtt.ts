@@ -161,6 +161,7 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
         // mqtt.js otherwise builds 65,536 two-byte Buffers on the first packet: 6.6 MB of heap, held for good.
         writeCache: false,
       });
+      let settled = false;
       if (backoff) {
         client.on("connect", () => {
           this.attempt = 0;
@@ -170,12 +171,20 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
           if (++this.attempt > backoff.attempts) {
             this.gaveUp = true;
             client.end(true);
+            // A broker that only closes the socket raises no `error`, so a connect that never stood settles here.
+            if (!settled) {
+              settled = true;
+              reject(
+                new Error(
+                  `secure-MQTT broker ${c.endpoint_addr}:${port} unreachable after ${backoff.attempts} attempts`,
+                ),
+              );
+            }
           }
           client.options.reconnectPeriod = Math.min(backoff.minS * 2 ** this.attempt, backoff.maxS) * 1000;
         });
       }
       this.client = client;
-      let settled = false;
       client.on("connect", () => {
         if (!settled) {
           settled = true;
