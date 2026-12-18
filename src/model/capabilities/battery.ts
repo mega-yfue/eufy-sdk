@@ -545,10 +545,12 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    * A sensor's battery is low. The app reads the entry sensor's 1552 and the motion sensor's 1601 into the
    * same field (`sensor_is_low_power`, `asBoolean`), so one member reads whichever the sensor reports.
    * Present on the `sensor` codec only: a camera or a lock reports a level instead.
+   *
+   * 1601 is the motion sensor's flag, read only on a sensor without `contact`.
    */
   batteryLow: {
     param: 1552,
-    readAliases: [{ paramType: 1601 }],
+    readAliases: [{ paramType: 1601, available: (ctx: AvailabilityContext) => !hasCapability(ctx, "contact") }],
     type: "bool",
     kind: "boolean",
     available: (ctx: AvailabilityContext) => !notSensor(ctx),
