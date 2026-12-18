@@ -306,7 +306,6 @@ describe("battery capability module", () => {
       mValue3: 0,
     });
     const enable = { kind: "set-json", param: 1293, data: { enable: 1, transaction }, channel: 0 };
-    const probe = { kind: "set-payload", cmd: 6254, payload: { transaction }, channel: 0, mValue3: 0 };
     expect(buildCommand("powerSource", "external", at("T8140", false))).toEqual(chargeMode(1));
     expect(buildCommand("powerSource", "battery", at("T8140", false))).toEqual(chargeMode(0));
     for (const model of ["T8122", "T8124R", "T8170E", "T8174", "T8L60"]) {
@@ -315,7 +314,8 @@ describe("battery capability module", () => {
     }
     expect(buildCommand("powerSource", 1, at("T8150", true))).toEqual(enable);
     for (const model of ["T8110", "T8119", "T814XS", "T8171", "T8180", "T8217"]) {
-      expect(buildCommand("powerSource", 1, at(model, true)), `${model} probe`).toEqual(probe);
+      const acts = Object.keys(bind<BatteryActions>("battery", at(model, true)).acts as object);
+      expect(acts, `${model} probe carries no value`).not.toContain("setPowerSource");
     }
     const t9000 = Object.keys(bind<BatteryActions>("battery", at("T9000", false)).acts as object);
     expect(t9000, "lists it, builds no command").not.toContain("setPowerSource");

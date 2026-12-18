@@ -317,8 +317,9 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    * holds only those two.
    *
    * The write is the frame the product's settings bundle sends for `power_charge_mode` on its topology
-   * ({@link chargeFrames}): the 1350 `{charge_mode}` or the 1700 `{enable}` on 1293, or the payload-less 1350
-   * {@link TEST_WIRING} probe, whose answer the value is then read off. The setter accepts a NAME as well as the
+   * ({@link chargeFrames}): the 1350 `{charge_mode}` or the 1700 `{enable}` on 1293, or, on a product whose
+   * only frame is the payload-less 1350 {@link TEST_WIRING} probe, no setter (it cannot carry the value): the
+   * value is read off the probe's answer. The setter accepts a NAME as well as the
    * index the getter answers.
    *
    * Offered where the description, if any, lists `power_charge_mode` and the bundle sends a frame for it.
@@ -334,6 +335,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     readAliases: [
       { paramType: TEST_WIRING, available: readsTestWiring, coerce: (raw) => (Number(raw) === -505 ? 0 : 1) },
     ],
+    unverifiedFor: readsTestWiring,
     available: (ctx: AvailabilityContext) => described("power_charge_mode")(ctx) && chargeFrames(ctx).length > 0,
     args: [{ name: "source", kind: "enum", description: "The raw value, or the name `battery`/`external`." }],
     ...accepts<PowerSourceName>(),
