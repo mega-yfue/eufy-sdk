@@ -61,7 +61,11 @@ export interface VideoFrameHeader {
   width: number;
   /** Frame height (s16 LE @ 0x0c). */
   height: number;
-  /** Timestamp word (u32 LE @ 0x0e). */
+  /**
+   * Device clock, Unix ms (u64 LE @ 0x0e), read whole and unchecked as the app reads it. The app's player waits
+   * out steps of 1 to 499 ms and resets its clock on one of 300 ms or more, so an odd high word costs it one
+   * reset; joining a split unit reads the low 32 bits only.
+   */
   timestamp: number;
 }
 
@@ -91,7 +95,7 @@ export function parseVideoFrameHeader(payload: Buffer): VideoFrameHeader | undef
     sequence: payload.readUInt16LE(0x06),
     width: payload.readInt16LE(0x0a),
     height: payload.readInt16LE(0x0c),
-    timestamp: payload.readUInt32LE(0x0e),
+    timestamp: Number(payload.readBigUInt64LE(0x0e)),
   };
 }
 
@@ -171,7 +175,7 @@ export class VideoFrameDecoder {
 
 /** One whole access unit recovered from the frame (or frames) the station sent it in. */
 export interface AssembledAccessUnit {
-  /** Unsigned 32-bit header timestamp from the first frame of this access unit. */
+  /** Header timestamp (Unix ms) of the first frame of this access unit. */
   sourceTimestamp: number;
   /** True when header bit 0 is set, or (bit 0 clear) the payload contains an IDR — a point to begin decoding at. */
   keyframe: boolean;
@@ -300,7 +304,7 @@ const SPLIT_UNIT_STAMP_SPREAD_MS = 100;
 
 /**
  * Whether a frame continues the open unit: the same sequence, stamped no earlier than the unit and within
- * {@link SPLIT_UNIT_STAMP_SPREAD_MS} of it, modulo the 32-bit wrap.
+ * {@link SPLIT_UNIT_STAMP_SPREAD_MS} of it, on the low 32 bits so the high word never decides it.
  */
 function sameUnit(open: VideoFrameHeader, next: VideoFrameHeader): boolean {
   return next.sequence === open.sequence && (next.timestamp - open.timestamp) >>> 0 <= SPLIT_UNIT_STAMP_SPREAD_MS;

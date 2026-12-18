@@ -348,7 +348,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     let units = this.units.get(pt);
     if (!units) {
       const single = this.opts.gcm ? (nal: Buffer) => this.openParameterSet(codec, nal) : undefined;
-      units = new RtpDepacketizer(codec, (unit, ts) => this.onUnit(codec, unit, ts), single);
+      units = new RtpDepacketizer(codec, (unit) => this.onUnit(codec, unit), single);
       this.units.set(pt, units);
     }
     units.push(p);
@@ -364,17 +364,20 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
 
   /**
    * A unit without its live-stream trailer: `undefined` when its last byte is not the start's header channel; the
-   * 8 bytes before it go too when they read as a u64 LE ms timestamp no further than 100 years ahead of the clock.
+   * 8 bytes before it go too, as `ms`, when they read as a u64 LE Unix ms timestamp no further than 100 years
+   * ahead of the clock.
    */
-  private untrail(unit: Buffer): Buffer | undefined {
+  private untrail(unit: Buffer): { data: Buffer; ms?: number } | undefined {
     if (unit[unit.length - 1] !== this.startCommand!.channel) return undefined;
     const ahead = BigInt(Math.floor(Date.now() / 1000)) * 1000n + TRAILER_AHEAD;
-    return unit.subarray(0, unit.length - (unit.length >= 9 && unit.readBigUInt64LE(unit.length - 9) <= ahead ? 9 : 1));
+    const ms = unit.length >= 9 ? unit.readBigUInt64LE(unit.length - 9) : undefined;
+    if (ms === undefined || ms > ahead) return { data: unit.subarray(0, unit.length - 1) };
+    return { data: unit.subarray(0, unit.length - 9), ms: Number(ms) };
   }
 
   private onAudio(packet: Buffer): void {
     const payload = rtpPayload(packet);
-    const data = payload && this.untrail(payload);
+    const data = payload && this.untrail(payload)?.data;
     const plain = data && (this.opts.gcm ? mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0, true) : data);
     if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
     const seq = packet.readUInt16BE(2);
@@ -410,11 +413,12 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     );
   }
 
-  private onUnit(codec: "h264" | "h265", unit: Buffer, timestamp: number): void {
+  private onUnit(codec: "h264" | "h265", unit: Buffer): void {
     const keyframe = hasIdr(unit, codec);
     if (!keyframe && this.waitKey) return void this.video.waitKey++;
-    let data = this.untrail(unit);
-    if (!data) return void ((this.waitKey = true), this.video.channel++);
+    const trailed = this.untrail(unit);
+    if (!trailed) return void ((this.waitKey = true), this.video.channel++);
+    let data = trailed.data;
     const idr = keyframe && this.opts.gcm && data.length >= 17 ? idrAt(data, codec) : -1;
     if (idr >= 1) {
       const plain = mediaOpen(this.opts.call.key, this.opts.call.iv, data, idr + 2);
@@ -427,6 +431,6 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     if (keyframe && !this.firstKey) traceLiveStart(this.logger, { phase: "first-keyframe" });
     this.firstUnit = true;
     this.firstKey ||= keyframe;
-    this.emit("video", { codec, data, keyframe, width: 0, height: 0, sourceTimestamp: timestamp });
+    this.emit("video", { codec, data, keyframe, width: 0, height: 0, sourceTimestamp: trailed.ms });
   }
 }
