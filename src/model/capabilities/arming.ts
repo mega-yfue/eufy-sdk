@@ -1,6 +1,7 @@
 import { enumLabels, isStationSerial, jsonObject } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
 import { describeDevice, setJsonRaw, setPayload, setStationScalar } from "./access.js";
+import { thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { CapabilityModule, CapabilityStateReader, CommandContext, InboundSignal } from "./types.js";
 import { CusPushAlarmType, CusPushEvent } from "../push-events.js";
@@ -149,7 +150,8 @@ function actionTable(read: CapabilityStateReader, mode: DeviceNotificationMode):
 
 /**
  * Guard-mode name → the `mode_type` integer a station reports on 1224, the V6 app's own names and integers
- * (`SecurityGuardConstants`). The `armingMode` getter's labels; {@link ArmingMode} names the three written.
+ * (`SecurityGuardConstants`). The `armingMode` getter's labels; {@link ArmingMode} names the three a house is
+ * armed in.
  */
 const ARMING_MODE_WIRE = {
   away: 0,
@@ -404,9 +406,10 @@ export type ArmingActions = Surface<typeof ARMING_MEMBERS>;
  */
 export const ARMING_MEMBERS = {
   /**
-   * The guard mode the station reports on 1224, one of the nine {@link ARMING_MODE_WIRE} labels. Read only:
-   * a mode is written for a whole house, by `setHouseMode`. Claims `arming_selected_mode`, which the
-   * products' bundles read from 1224, so nothing writes it per device.
+   * The guard mode the station reports on 1224, one of the nine {@link ARMING_MODE_WIRE} labels. The setter
+   * takes the integer the getter answers and writes this one device as its product's settings bundle sends
+   * `arming_selected_mode`, refusing where the bundle sends nothing for it; a house's stations are armed
+   * together by `setHouseMode`. Claims `arming_selected_mode`, which the products' bundles read from 1224.
    */
   mode: {
     param: ARMING_CMD.SET_ARMING,
@@ -416,6 +419,12 @@ export const ARMING_MEMBERS = {
     enumValues: ARMING_MODE_LABELS,
     thing: ["arming_selected_mode"],
     observation: { event: MODE_CHANGED, reflects: () => undefined },
+    write: (v, ctx) => {
+      const cmd = Object.hasOwn(ARMING_MODE_LABELS, String(v))
+        ? thingWrite("arming_selected_mode", String(v), ctx)
+        : undefined;
+      return cmd && applied(cmd, Number(v));
+    },
     description: "Guard mode (param 1224 = GUARD_MODE): away/home/schedule/custom1/custom2/custom3/off/geo/disarmed.",
   },
 
