@@ -699,12 +699,8 @@ function enablementReflection(
   on: boolean,
   ctx: CommandContext,
 ): { param: number; expected: boolean | number; observed: boolean } | undefined {
-  const m = CAMERA_MEMBERS.enabled;
-  if (!m.readReflectsWrite(ctx)) return undefined;
-  const reads = [
-    { paramType: CAMERA_CMD.CAMERA_ENABLE, invert: true, available: m.readAvailable },
-    ...m.readAliases,
-  ].filter((r) => ctx.paramIds.has(r.paramType) && r.available(ctx));
+  if (!CAMERA_MEMBERS.enabled.readReflectsWrite(ctx)) return undefined;
+  const reads = reportedPowerReads(ctx);
   const read = reads.find((r) => r.paramType === POWER_WIRE(ctx)) ?? reads[0];
   if (!read) return undefined;
   const expected =
@@ -714,6 +710,22 @@ function enablementReflection(
         ? on
         : Number(on !== read.invert);
   return { param: read.paramType, expected, observed: on };
+}
+
+/** The params the `enabled` getter reads on this device, among those it reported. */
+function reportedPowerReads(ctx: CommandContext) {
+  const m = CAMERA_MEMBERS.enabled;
+  return [{ paramType: CAMERA_CMD.CAMERA_ENABLE, invert: true, available: m.readAvailable }, ...m.readAliases].filter(
+    (r) => ctx.paramIds.has(r.paramType) && r.available(ctx),
+  );
+}
+
+/**
+ * A described product that reported none of the params its `enabled` getter reads: the getter answers the
+ * description's default, which no write moves.
+ */
+function readsPowerDefaultAlone(ctx: CommandContext): boolean {
+  return ctx.things !== undefined && reportedPowerReads(ctx).length === 0;
 }
 
 /**
@@ -768,6 +780,8 @@ export const CAMERA_MEMBERS = {
    *
    * A described product reads the params {@link POWER_READ} names, 6250 among them, and the description's
    * default until one is reported. Without a description it reads 1035 or 2001, never 6250.
+   *
+   * The default follows no write, so `readReflectsWrite` is false while it is all the getter reads.
    */
   enabled: {
     param: CAMERA_CMD.CAMERA_ENABLE,
@@ -787,7 +801,7 @@ export const CAMERA_MEMBERS = {
       { paramType: 99904, invert: true, available: readsPower(99904, false) },
       { paramType: 1131, invert: false, available: readsPower(1131, false) },
     ],
-    readReflectsWrite: (ctx) => !hasUnreflectedPower(ctx),
+    readReflectsWrite: (ctx) => !hasUnreflectedPower(ctx) && !readsPowerDefaultAlone(ctx),
     description:
       "Camera enabled. Family-dependent wire param: 1035 CMD_DEVS_SWITCH (enable bit on T8410/HomeBase 3, " +
       "disable bit on battery/solo cams), 2001 OPEN_DEVICE (standalone indoor/outdoor) or 6250 privacy, as the " +

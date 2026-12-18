@@ -16,7 +16,7 @@ import {
 import type { RecordingQualityName } from "../camera.js";
 import { buildCommand } from "../index.js";
 import { actionSpecOf } from "../access.js";
-import { propertiesOf } from "../members.js";
+import { propertiesOf, unreflectedMembers } from "../members.js";
 import { bind } from "./bind.js";
 import type { CameraActions } from "../camera.js";
 import { DeviceType } from "../../device-types.js";
@@ -954,6 +954,15 @@ describe("camera capability module", () => {
 
     it("is present on a described product that reported no power param, reading the default", () => {
       expect(enabledOf("T8162", true, {}, ON_OFF)).toBe(true);
+    });
+    it("names enabled unreflected while the default is all it reads", () => {
+      const identity = { deviceType: 9, model: "T8162", category: "eufy_security" };
+      const bound = (params: number[]) => {
+        const at = { ...identity, homeBaseAttached: true, paramIds: new Set(params), things: ON_OFF };
+        return bind<CameraActions>("camera", ctx(1, at));
+      };
+      expect(unreflectedMembers(bound([]).acts)).toEqual(["enabled"]);
+      expect(unreflectedMembers(bound([6250]).acts)).toEqual([]);
     });
     it("reads 6250 where the bundle does, and not a reported 1035", () => {
       expect(enabledOf("T8162", true, { 6250: "1" }, ON_OFF)).toBe(false);
