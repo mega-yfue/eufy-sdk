@@ -15,7 +15,7 @@ import { buildCommand } from "../index.js";
 import { propertiesOf } from "../members.js";
 import type { AvailabilityContext } from "../types.js";
 import { Device } from "../../device.js";
-import { parseThingsList, type ThingDescription } from "../thing-description.js";
+import { parseThingsList } from "../thing-description.js";
 import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
 import type { Capability } from "../../types.js";
@@ -27,6 +27,7 @@ import type { Capability } from "../../types.js";
  */
 const evidenced = (over: Partial<CommandContext> = {}): CommandContext => ({
   channel: 0,
+  model: "T8140",
   codec: "camera",
   capabilities: new Set<Capability>(["battery"]),
   paramIds: new Set(BATTERY.properties.map((p) => p.paramType)),
@@ -130,7 +131,7 @@ describe("battery capability module", () => {
 
     // Everything a mains camera binds, pinned whole rather than as absences — so a cell getter that
     // starts installing shows up here even if nobody thought to name it.
-    expect(bound("T8410P00")).toEqual(["powerSource", "setPowerSource", "setWorkingMode", "workingMode"]);
+    expect(bound("T8410P00")).toEqual(["setWorkingMode", "workingMode"]);
     // And the same context on a real battery cam binds the cell reads beside them.
     for (const name of ["level", "charging", "temperature", "health", "solarIntensity", "solarConnected24h"]) {
       expect(bound("T8114P00"), `a battery camera lost ${name}`).toContain(name);
@@ -165,8 +166,6 @@ describe("battery capability module", () => {
     // Kept, not dropped: the graceful-unknown rule says the data survives, under a name claiming nothing.
     const keys = Object.keys(mains.getProperties()).sort();
     for (const param of CELL_PARAMS) expect(keys).toContain(`unknown_${param}`);
-    // And the supply it genuinely reports is still named.
-    expect(mains.getProperty("powerSource")).toBeDefined();
 
     // A real battery camera is untouched, under the member's name.
     const cell = of("T8114");
@@ -247,16 +246,19 @@ describe("battery capability module", () => {
     expect(read(5).powerSource).toBeUndefined();
   });
 
-  it("offers powerSource where the product's description lists power_charge_mode, and without a description", () => {
+  it("offers powerSource where the description lists power_charge_mode and the bundle sends a frame for it", () => {
     const described = (...ids: string[]) =>
       parseThingsList({
-        things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
-      }).T0000!;
-    const acts = (things?: ThingDescription) =>
-      Object.keys(bind<BatteryActions>("battery", evidenced({ things })).acts as object);
-    expect(acts(described("power_charge_mode"))).toContain("setPowerSource");
-    expect(acts(described("power_source_mode")), "reports 1293, lists none").not.toContain("powerSource");
-    expect(acts(), "no description").toContain("setPowerSource");
+        things_list: [{ profile: { product_code: "T8140" }, properties: ids.map((identifier) => ({ identifier })) }],
+      }).T8140!;
+    const acts = (over: Partial<CommandContext>) =>
+      Object.keys(bind<BatteryActions>("battery", evidenced(over)).acts as object);
+    expect(acts({ things: described("power_charge_mode") })).toContain("setPowerSource");
+    expect(acts({ things: described("power_source_mode") }), "reports 1293, lists none").not.toContain(
+      "setPowerSource",
+    );
+    expect(acts({ model: "T8140" }), "no description").toContain("setPowerSource");
+    expect(acts({ model: "T9000" }), "no description, no bundle frame").not.toContain("setPowerSource");
   });
 
   it("resolveWorkingMode maps per model — cameras use DEFAULT, the T8214 doorbell its own map (confirmed live)", () => {
@@ -284,53 +286,37 @@ describe("battery capability module", () => {
     });
   });
 
-  it("writes powerSource as a 1350 SET_PAYLOAD (cmd 1293, {charge_mode}, mValue3:0) — decrypted from the app", () => {
-    const ctx = evidenced({ channel: 6 });
-    // External Solar Panel = charge_mode 1 (byte-confirmed by decrypting the app's own frame).
-    expect(buildCommand("powerSource", 1, ctx)).toEqual({
+  it("writes powerSource as the frame the product's bundle sends on its topology", () => {
+    const at = (model: string, homeBaseAttached: boolean) =>
+      evidenced({
+        channel: 0,
+        model,
+        homeBaseAttached,
+        ...(homeBaseAttached && { stationSerial: "T8010P0000000000" }),
+        things: parseThingsList({
+          things_list: [{ profile: { product_code: model }, properties: [{ identifier: "power_charge_mode" }] }],
+        })[model],
+      });
+    const transaction = expect.any(String);
+    const chargeMode = (charge_mode: number) => ({
       kind: "set-payload",
       cmd: 1293,
-      payload: { charge_mode: 1 },
-      channel: 6,
-      mValue3: 0,
-    });
-    // Battery = charge_mode 0.
-    expect(buildCommand("powerSource", 0, ctx)).toEqual({
-      kind: "set-payload",
-      cmd: 1293,
-      payload: { charge_mode: 0 },
-      channel: 6,
-      mValue3: 0,
-    });
-  });
-
-  it("writes powerSource only where the bundle sends {charge_mode}; the bundle-only {enable} has no setter", () => {
-    const things = parseThingsList({
-      things_list: [{ profile: { product_code: "T0000" }, properties: [{ identifier: "power_charge_mode" }] }],
-    }).T0000!;
-    const at = (model: string, homeBaseAttached: boolean) => evidenced({ channel: 0, model, homeBaseAttached, things });
-    const payload = (cmd: number, payload: object) => ({
-      kind: "set-payload",
-      cmd,
-      payload,
+      payload: { charge_mode, transaction },
       channel: 0,
       mValue3: 0,
     });
-    expect(() => buildCommand("powerSource", 1, at("T8171", false)), "v2 sets nothing").toThrow(/unverified/);
-    expect(Object.keys(bind<BatteryActions>("battery", at("T8171", false)).acts as object)).not.toContain(
-      "setPowerSource",
-    );
-    for (const [model, attached] of [
-      ["T8150", true],
-      ["T8124R", false],
-    ] as const) {
-      expect(() => buildCommand("powerSource", 1, at(model, attached)), `${model} {enable}`).toThrow(/unverified/);
-      expect(Object.keys(bind<BatteryActions>("battery", at(model, attached)).acts as object)).not.toContain(
-        "setPowerSource",
-      );
+    const enable = { kind: "set-json", param: 1293, data: { enable: 1, transaction }, channel: 0 };
+    const probe = { kind: "set-payload", cmd: 6254, payload: { transaction }, channel: 0, mValue3: 0 };
+    expect(buildCommand("powerSource", "external", at("T8140", false))).toEqual(chargeMode(1));
+    expect(buildCommand("powerSource", "battery", at("T8140", false))).toEqual(chargeMode(0));
+    for (const model of ["T8122", "T8124R", "T8170E", "T8174", "T8L60"]) {
+      expect(buildCommand("powerSource", 1, at(model, false)), `${model} standalone`).toEqual(enable);
+      expect(buildCommand("powerSource", 1, at(model, true)), `${model} attached`).toEqual(chargeMode(1));
     }
-    expect(buildCommand("powerSource", 1, at("T8124R", true))).toEqual(payload(1293, { charge_mode: 1 }));
-    expect(buildCommand("powerSource", 0, at("T8140", false))).toEqual(payload(1293, { charge_mode: 0 }));
+    expect(buildCommand("powerSource", 1, at("T8150", true))).toEqual(enable);
+    for (const model of ["T8110", "T8119", "T814XS", "T8171", "T8180", "T8217"]) {
+      expect(buildCommand("powerSource", 1, at(model, true)), `${model} probe`).toEqual(probe);
+    }
     const t9000 = Object.keys(bind<BatteryActions>("battery", at("T9000", false)).acts as object);
     expect(t9000, "lists it, builds no command").not.toContain("setPowerSource");
   });
@@ -424,11 +410,11 @@ describe("battery capability module", () => {
       "solarConnected24h",
     ]);
     await acts.setPowerSource!(PowerSource.ExternalSolarPanel);
-    await acts.setWorkingMode!(WorkingMode.OptimalBatteryLife); // no ctx.model → DEFAULT map → 0
+    await acts.setWorkingMode!(WorkingMode.OptimalBatteryLife); // T8140 → DEFAULT map → 0
     expect(sent[0]).toEqual({
       kind: "set-payload",
       cmd: 1293,
-      payload: { charge_mode: 1 },
+      payload: { charge_mode: 1, transaction: expect.any(String) },
       channel: 6,
       mValue3: 0,
     });
