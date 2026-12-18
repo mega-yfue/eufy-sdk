@@ -1,15 +1,14 @@
 /**
  * Device-family **classification** — the single home for the one question "what product family is
- * this device?" (wall-light cam, HomeBase hub, vacuum platform, lock wire, …),
+ * this device?" (HomeBase hub, vacuum platform, lock wire, …),
  * a set of pure predicates over the vendor `DeviceType`.
  *
  * These predicates are PURE and param-agnostic: they answer family membership only. The per-param
- * *semantics* a family implies — the 1400 light-switch frame shape — deliberately do NOT live here;
- * each capability composes those from these predicates (see `capabilities/light.ts` `lightSwitchWire`).
- * And the P2P encryption LEVEL (L1 vs L2) is not a family trait at all: it is a runtime *topology*
- * fact (standalone vs HomeBase-attached) resolved at send time in the transport. Keeping this file
- * classification-only is what lets one predicate be reused across capabilities without dragging a
- * param id or a wire form along with it.
+ * *semantics* a family implies deliberately do NOT live here; each capability composes those from
+ * these predicates. And the P2P encryption LEVEL (L1 vs L2) is not a family trait at all: it is a
+ * runtime *topology* fact (standalone vs HomeBase-attached) resolved at send time in the transport.
+ * Keeping this file classification-only is what lets one predicate be reused across capabilities
+ * without dragging a param id or a wire form along with it.
  *
  * ## Detection is mega-only — no legacy fallback
  * The legacy cloud backend is frozen (a stub) and cannot identify equipment. Classification here
@@ -43,13 +42,6 @@ export interface FamilyContext {
 }
 
 // ── DeviceType sets ─────────────────────────────────────────────────────────────────────────────
-
-/** Wall-light cams. */
-export const WALL_LIGHT_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.WALL_LIGHT_CAM,
-  DeviceType.WALL_LIGHT_CAM_81A0,
-  DeviceType.WALL_LIGHT_CAM_T86C1,
-]);
 
 /**
  * HomeBase-family hubs — the station-class devices with a built-in **speaker + alarm siren**, so
