@@ -127,6 +127,10 @@ interface Station {
   /** The event-stream flag, `rtc_get_stream_flag(ctx, 1)` (ctx+61): 0 until first used. */
   flag: number;
   data?: RtcDataChannel;
+  /** How many live views are using the data channel. */
+  views: number;
+  /** Whether a command has used the data channel, which keeps it open after the views end. */
+  kept: boolean;
   /** The app's PRIV1 `call_fail_count` and `scall_sleep` end (ms): see {@link RtcCommandRouter.dataChannel}. */
   fails: number;
   sleepUntil: number;
@@ -478,7 +482,16 @@ export class RtcCommandRouter {
       });
     });
     ready.catch(() => undefined);
-    const st: Station = { signal, ready, counter: { word: 0x01020304 }, flag: 0, fails: 0, sleepUntil: 0 };
+    const st: Station = {
+      signal,
+      ready,
+      counter: { word: 0x01020304 },
+      flag: 0,
+      views: 0,
+      kept: false,
+      fails: 0,
+      sleepUntil: 0,
+    };
     this.stations.set(sn, st);
     return st;
   }
@@ -503,11 +516,13 @@ export class RtcCommandRouter {
   /**
    * The station's connected data channel, its PRIV1 call placed once the signalling is logged in. A channel that
    * closes counts a failure, which the station's answer to a PRIV1 call clears; from the third failure on, the next
-   * call waits as the app's `scall_sleep` does: 20 s, then 50 s, then 100 s, each plus 0 to 9 s.
+   * call waits as the app's `scall_sleep` does: 20 s, then 50 s, then 100 s, each plus 0 to 9 s. Once
+   * anything other than a live view (`view`) asks for the channel, it stays open after the views end.
    */
-  private async dataChannel(route: RtcRoute, signal?: AbortSignal): Promise<RtcDataChannel> {
+  private async dataChannel(route: RtcRoute, signal?: AbortSignal, view = false): Promise<RtcDataChannel> {
     const sn = route.stationSn;
     const st = this.station(route);
+    if (!view) st.kept = true;
     const deadline = AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(signal ? [signal] : [])]);
     await this.loggedIn(sn, st, deadline, signal);
     try {
@@ -529,7 +544,10 @@ export class RtcCommandRouter {
           this.deps.onFrame?.(sn, decodeFrame(sn, parseDataFrameHeader(head), body, body, P2PDataType.DATA)),
         );
         placed.once("close", () => {
-          if (st.data === placed) st.data = undefined;
+          if (st.data === placed) {
+            st.data = undefined;
+            st.kept = false;
+          }
           const n = st.fails++;
           if (n >= 2) st.sleepUntil = Date.now() + 1000 * (randomInt(10) + (n === 2 ? 20 : n === 3 ? 50 : 100));
         });
@@ -544,6 +562,27 @@ export class RtcCommandRouter {
       }
       throw new Error(`rtc: ${sn} data channel did not connect within ${CONNECT_TIMEOUT_MS} ms`, { cause: e });
     }
+  }
+
+  /**
+   * Keep the station's data channel open during a live view. Without that channel's heartbeat, a battery station
+   * silently drops the PM call after about 24 s. If the channel doesn't connect, the view carries on without it. The
+   * returned function closes the channel when the last view ends, so a battery station can sleep, unless a command has
+   * used it.
+   */
+  private holdDataChannel(route: RtcRoute, st: Station): () => void {
+    const held = new AbortController();
+    st.views++;
+    this.dataChannel(route, held.signal, true).catch((e: unknown) => {
+      if (!held.signal.aborted) this.deps.logger?.warn(`[rtc] live view without a data channel: ${String(e)}`);
+    });
+    return () => {
+      if (held.signal.aborted) return;
+      held.abort();
+      if (--st.views || st.kept) return;
+      st.data?.close();
+      st.data = undefined;
+    };
   }
 
   /** Send a `1350` with inner `cmd` on the station channel and answer the first JSON notify of `cmd` that `pick` claims. */
@@ -672,7 +711,8 @@ export class RtcCommandRouter {
   }
 
   /**
-   * One live view on a fresh PM call; its ICE closes and the call hangs up when the view stops or fails. A camera with
+   * One live view on a fresh PM call, with the data channel kept open for it ({@link holdDataChannel}). When the view
+   * stops or fails, its ICE closes, the call hangs up and the data channel is released. A camera with
    * lenses opens its lens page (`startTB`), or with a `view` the single-camera page on that lens. The station's answer
    * sets the remote description ({@link pmIce} `ownSdp`) except on a T8223 at 3319 or below and a T8224 below 3420,
    * whose INFO `sdp` does, as `WebrtcApp_Event_RtcTrying` gates it.
@@ -706,9 +746,11 @@ export class RtcCommandRouter {
       counter: st.counter,
       logger: this.deps.logger,
     });
+    const release = this.holdDataChannel(route, st);
     const end = () => {
       agent.close();
       st.signal.hangup(call.uuid);
+      release();
     };
     return stream.once("stop", end).once("error", end);
   }
@@ -766,6 +808,7 @@ export class RtcCommandRouter {
           ? inner !== undefined && inner >= 1000 && inner <= 1002 && (type || floor)
           : cmd === 1004 && (type || solo);
     const send = async () => {
+      st.kept = true;
       try {
         const window = frame.timeoutMs ? AbortSignal.timeout(frame.timeoutMs) : undefined;
         const d = st.data?.connected ? st.data : await this.dataChannel(route, window);
