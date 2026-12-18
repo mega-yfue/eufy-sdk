@@ -15,10 +15,24 @@ import { buildCommand } from "../index.js";
 import { propertiesOf } from "../members.js";
 import type { AvailabilityContext } from "../types.js";
 import { Device } from "../../device.js";
-import { parseThingsList } from "../thing-description.js";
+import { parseThingsList, type ThingDescription } from "../thing-description.js";
 import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
 import type { Capability } from "../../types.js";
+
+/** A camera described without a battery flag, so on mains. */
+const MAINS = parseThingsList({ things_list: [{ profile: { product_code: "T0000" }, properties: [] }] }).T0000!;
+/** A camera whose `device_is_battery_device` defaults to true. */
+const CELL = parseThingsList({
+  things_list: [
+    {
+      profile: { product_code: "T0000" },
+      properties: [
+        { identifier: "device_is_battery_device", data_type: { type: "bool", specs: { defaultValue: "true" } } },
+      ],
+    },
+  ],
+}).T0000!;
 
 /**
  * A ctx for a fully-reporting battery camera. Every write is now gated on the device reporting the
@@ -86,32 +100,32 @@ describe("battery capability module", () => {
     //
     // Driven off CELL_PARAMS rather than a second list of names, because `cellGated` applies the gate
     // from exactly that list: naming them again here would test the copy instead of the thing.
-    const published = (model: string | undefined) =>
-      new Set(propertiesOf(BATTERY.members!, { model } as AvailabilityContext).map((p) => p.paramType));
+    const published = (things: ThingDescription, model?: string) =>
+      new Set(
+        propertiesOf(BATTERY.members!, { codec: "camera", things, model } as AvailabilityContext).map(
+          (p) => p.paramType,
+        ),
+      );
 
-    // T8425 Floodlight, T8419 Indoor, T8410 Indoor Pan & Tilt — all mains-only.
-    for (const model of ["T8425P00", "T8419P00", "T8410P00", "T8423P00"]) {
-      for (const param of CELL_PARAMS) {
-        expect(published(model), `${model} still publishes ${param}`).not.toContain(param);
-      }
+    for (const param of CELL_PARAMS) {
+      expect(published(MAINS), `a mains camera still publishes ${param}`).not.toContain(param);
+      expect(published(MAINS, "T8114"), `not from the model: ${param}`).not.toContain(param);
     }
     // The settings beside them stay, which is the whole reason the capability remains attached.
-    expect(published("T8410P00")).toContain(BATTERY_PARAM.WORKING_MODE);
-    expect(published("T8410P00")).toContain(BATTERY_PARAM.RECORD_DURATION);
-    // A real battery cam keeps every one of them.
-    for (const param of CELL_PARAMS) expect(published("T8114P00")).toContain(param);
+    expect(published(MAINS)).toContain(BATTERY_PARAM.WORKING_MODE);
+    expect(published(MAINS)).toContain(BATTERY_PARAM.RECORD_DURATION);
+    // A battery cam keeps every one of them, whatever its model.
+    for (const param of CELL_PARAMS) expect(published(CELL, "T8410")).toContain(param);
   });
 
-  it("fails OPEN: a record with no model keeps every cell read", () => {
-    // The chosen direction, not an oversight. `notMainsCamera` matches a prefix, so a record carrying no
-    // model matches nothing and publishes everything — the same as any model the list does not name.
-    // A real battery camera never silently loses its charge because its record was thin; the cost is
-    // that the guard is a floor, and a mains model nobody has enumerated still shows the sentinels.
+  it("fails OPEN: a device with no description keeps every cell read", () => {
+    // No description hides nothing: a battery camera never loses its charge while its description is
+    // still loading; a mains camera shows the sentinels for that one refresh.
     const published = (ctx: AvailabilityContext) =>
       new Set(propertiesOf(BATTERY.members!, ctx).map((p) => p.paramType));
     for (const param of CELL_PARAMS) {
-      expect(published({} as AvailabilityContext), `no model should publish ${param}`).toContain(param);
-      expect(published({ model: "" } as AvailabilityContext)).toContain(param);
+      expect(published({} as AvailabilityContext), `no description should publish ${param}`).toContain(param);
+      expect(published({ model: "T8410" } as AvailabilityContext)).toContain(param);
     }
   });
 
@@ -119,22 +133,23 @@ describe("battery capability module", () => {
     // `propertiesOf` is one projection; `bindMembers` makes its own `available` decision, and a caller
     // holding `dev.battery()` goes through that one. Covering only the schema would leave the surface a
     // caller actually touches unpinned — and it is the surface the original symptom was reported from.
-    const ctx = (model: string): CommandContext => ({
+    const ctx = (things: ThingDescription): CommandContext => ({
       channel: 0,
       codec: "camera",
       capabilities: new Set<Capability>(["battery"]),
       paramIds: new Set(CELL_PARAMS.concat([BATTERY_PARAM.POWER_CHARGE, BATTERY_PARAM.WORKING_MODE])),
-      model,
+      things,
     });
     // Member names, not property names: the bound object is keyed by the table's own keys.
-    const bound = (model: string) => Object.keys(bind<BatteryActions>("battery", ctx(model)).acts as object).sort();
+    const bound = (things: ThingDescription) =>
+      Object.keys(bind<BatteryActions>("battery", ctx(things)).acts as object).sort();
 
     // Everything a mains camera binds, pinned whole rather than as absences — so a cell getter that
     // starts installing shows up here even if nobody thought to name it.
-    expect(bound("T8410P00")).toEqual(["setWorkingMode", "workingMode"]);
-    // And the same context on a real battery cam binds the cell reads beside them.
+    expect(bound(MAINS)).toEqual(["setWorkingMode", "workingMode"]);
+    // And the same context on a battery cam binds the cell reads beside them.
     for (const name of ["level", "charging", "temperature", "health", "solarIntensity", "solarConnected24h"]) {
-      expect(bound("T8114P00"), `a battery camera lost ${name}`).toContain(name);
+      expect(bound(CELL), `a battery camera lost ${name}`).toContain(name);
     }
   });
 
@@ -147,15 +162,16 @@ describe("battery capability module", () => {
     // (`batteryTemp`, `devBatteryHealthyV2`, `solarPanelConnect24h`, `batteryPowerDatas`) — renamed,
     // not withheld.
     const params = { 1101: "88", 1138: "30", 1198: "95", 2111: "0", 1309: "7", 6482: "1", 3100: "{}", 1293: "0" };
-    const of = (model: string) =>
-      Device.fromRecord(`${model}P0000000000`, {
+    const of = (things: ThingDescription) =>
+      Device.fromRecord("T0000P0000000000", {
         deviceType: 30,
-        model,
+        model: "T0000",
         category: "eufy_security",
         params,
+        things,
       } as never);
 
-    const mains = of("T8410");
+    const mains = of(MAINS);
     for (const name of ["battery", "solarIntensity", "batteryTemperature", "batteryHealth", "batteryPowerStats"]) {
       expect(mains.getProperty(name), `a mains camera served ${name}`).toBeUndefined();
     }
@@ -167,8 +183,8 @@ describe("battery capability module", () => {
     const keys = Object.keys(mains.getProperties()).sort();
     for (const param of CELL_PARAMS) expect(keys).toContain(`unknown_${param}`);
 
-    // A real battery camera is untouched, under the member's name.
-    const cell = of("T8114");
+    // A battery camera is untouched, under the member's name.
+    const cell = of(CELL);
     expect(cell.getProperty("battery")?.value).toBe(88);
     expect(cell.getProperty("solarIntensity")?.value).toBe(7);
     expect(Object.keys(cell.getProperties())).not.toContain("unknown_1101");
