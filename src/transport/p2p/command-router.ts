@@ -2187,14 +2187,15 @@ export class P2PCommandRouter {
    * **`ff09-actuate` intent** — build the `ff09` AES-128-CBC frame ({@link buildFf09Frame}, shared with the
    * MQTT transport — see `transport/ff09.ts`) and dispatch it in the `1940` TRANSFER_PAYLOAD envelope
    * (`{apiCommand, lock_payload, seq_num, time}`) as a `set-payload` (1350), `mValue3=0`, on the lock's
-   * device channel. This is the P2P envelope; the capability module only supplies identity, never wire
-   * bytes and never the routing channel — that's re-resolved here from the device record.
+   * device channel, keyed and attributed to the lock's {@link memberAccountId}, as the app's `ESLP2PService`. This is
+   * the P2P envelope; the capability module only supplies identity, never wire bytes and never the routing channel —
+   * that's re-resolved here from the device record.
    */
   private async sendFf09Actuate(sn: string, cmd: Ff09Identity): Promise<void> {
     const resolved = await this.resolveSession(sn);
     const frame = buildFf09Frame({
       engage: cmd.engage,
-      adminUserId: cmd.adminUserId,
+      adminUserId: memberAccountId(this.recordFor(sn)?.raw, this.deps.mega.auth?.userId),
       username: cmd.username,
       shortUserId: cmd.shortUserId,
       deviceSn: cmd.deviceSn,
