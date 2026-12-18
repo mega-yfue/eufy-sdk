@@ -302,8 +302,7 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
 
 describe("Device.describe — the manifest a caller renders from", () => {
   // A battery camera, since the record reports a level and the spec below asserts the `level` read
-  // installs. `T8410` is mains-only (see MAINS_CAMERA_MODELS), so that assertion was only true because
-  // the bind context carried no model for the gate to read.
+  // installs.
   const record = { deviceType: 30, model: "T8114", category: "eufy_security", params: { 1101: "88", 1102: "1" } };
   const bound = (): Device => {
     const dev = Device.fromRecord("T8000P0000000000", record);

@@ -1,6 +1,20 @@
 import { describe, it, expect } from "vitest";
 import { Device, UNKNOWN_PARAM_PREFIX } from "../index.js";
 import type { CloudRecord } from "../index.js";
+import { parseThingsList } from "../capabilities/thing-description.js";
+
+/** A synthetic description, its `device_is_battery_device` defaulting to `battery`. */
+const described = (battery: string) =>
+  parseThingsList({
+    things_list: [
+      {
+        profile: { product_code: "T0000" },
+        properties: [
+          { identifier: "device_is_battery_device", data_type: { type: "bool", specs: { defaultValue: battery } } },
+        ],
+      },
+    ],
+  }).T0000!;
 
 /**
  * A read a device's own gate withheld, and the other door it used to answer.
@@ -16,9 +30,14 @@ import type { CloudRecord } from "../index.js";
  */
 describe("a read withheld by a resolved capability's own gate", () => {
   /** A mains camera: reports 1101 as a sentinel, which is what makes `battery` resolve at all. */
-  const mains: CloudRecord = { deviceType: 9, model: "T8425P0000000000", params: { 1101: "100" } };
+  const mains: CloudRecord = { deviceType: 9, model: "T8425", params: { 1101: "100" }, things: described("false") };
   /** A battery camera on the same params. */
-  const cell: CloudRecord = { deviceType: 9, model: "T8114P0000000000", params: { 1101: "88" } };
+  const cell: CloudRecord = {
+    deviceType: 9,
+    model: "T8114",
+    params: { 1101: "88" },
+    things: described("true"),
+  };
 
   it("takes the passthrough rather than the dictionary name the gate refused", () => {
     const dev = Device.fromRecord("T8425P0000000000", mains);
