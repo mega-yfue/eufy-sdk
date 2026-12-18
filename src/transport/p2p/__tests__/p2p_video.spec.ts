@@ -138,6 +138,12 @@ describe("VideoFrameDecoder", () => {
     expect(() => new VideoFrameDecoder(Buffer.alloc(16))).toThrow();
   });
 
+  test("parseVideoFrameHeader reads the timestamp as the u64 Unix ms the app reads", () => {
+    const header = Buffer.alloc(0x16);
+    header.writeBigUInt64LE(1_700_000_000_000n, 0x0e);
+    expect(parseVideoFrameHeader(header)?.timestamp).toBe(1_700_000_000_000);
+  });
+
   test("parseVideoFrameHeader returns undefined on a too-short buffer", () => {
     expect(parseVideoFrameHeader(Buffer.alloc(8))).toBeUndefined();
   });
