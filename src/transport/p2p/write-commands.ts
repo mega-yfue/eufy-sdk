@@ -142,7 +142,7 @@ export function renderFrame(
   const key = payload.cryptoKey;
   const body =
     frame.body === "json1700"
-      ? json({ commandType: frame.subCmd, data: payload })
+      ? json(Object.keys(payload).length ? { commandType: frame.subCmd, data: payload } : { commandType: frame.subCmd })
       : frame.body === "json1350"
         ? json({ account_id: userId, cmd: frame.subCmd, mChannel: channel, mValue3: frame.mValue3 ?? 0, payload })
         : frame.body === "json"

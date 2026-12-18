@@ -64,6 +64,14 @@ describe("liveFrames", () => {
   it("gives a product the bundles have no live view for nothing", () => {
     expect(liveFrames("T8500", OWN("T8500"), [])).toBeUndefined();
   });
+
+  it("strips talkStart/talkStop data payload on standalone T8200/T8201", () => {
+    for (const model of ["T8200", "T8201"]) {
+      const f = liveFrames(model, OWN(model), [])!;
+      expect(f.talkStart).toMatchObject({ cmd: 1700, body: "json1700", subCmd: 1001, payload: {} });
+      expect(f.talkStop).toMatchObject({ cmd: 1700, body: "json1700", subCmd: 1002, payload: {} });
+    }
+  });
 });
 
 /** HB3 `v7` (T8600): the NVR start above parent firmware 4.2.0.0 (`parentExtraData.firmware_main_version`), else 1700. */

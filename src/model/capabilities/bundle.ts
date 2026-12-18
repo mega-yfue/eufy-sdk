@@ -517,11 +517,18 @@ export function liveFrames(
   if (!entry) return undefined;
   const frames = data.frames ?? [];
   const ability = params.map((p) => p?.[1103]).find((v) => v !== undefined && /^[+-]?\d+$/.test(v));
+  // T8200/T8201 standalone firmware rejects {"commandType":1001,"data":{...}} and requires {"commandType":1001} (PCAP-verified).
+  const stripTalkData =
+    (model === "T8200" || model === "T8201") && topology === "standalone"
+      ? (f: SessionFrame | undefined) => (f ? { ...f, payload: {} } : undefined)
+      : (f: SessionFrame | undefined) => f;
+  const talkStart = stripTalkData(entry.talkStart !== undefined ? frames[entry.talkStart] : undefined);
+  const talkStop = stripTalkData(entry.talkStop !== undefined ? frames[entry.talkStop] : undefined);
   return {
     start: frames[entry.start]!,
     stop: frames[entry.stop]!,
-    ...(entry.talkStart !== undefined && { talkStart: frames[entry.talkStart] }),
-    ...(entry.talkStop !== undefined && { talkStop: frames[entry.talkStop] }),
+    ...(talkStart && { talkStart }),
+    ...(talkStop && { talkStop }),
     ability: Number(ability ?? 0),
   };
 }
