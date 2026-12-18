@@ -29,7 +29,7 @@ import { P2PCommandRouter } from "../transport/p2p/command-router.js";
 import { RtcCommandRouter, type RtcRoute } from "../transport/rtc/command-router.js";
 import { jpegGeometry } from "../transport/p2p/media.js";
 import type { PowerTier } from "../transport/p2p/session-manager.js";
-import { MqttCommandRouter } from "../transport/mqtt/command-router.js";
+import { MqttCommandRouter, parseFf09Notify } from "../transport/mqtt/command-router.js";
 import { TuyaCommandRouter } from "../transport/tuya/command-router.js";
 import { TuyaDpRouter } from "../transport/tuya/dp-codec.js";
 import { rawDpCodec } from "../transport/raw-dp.js";
@@ -1945,12 +1945,13 @@ export class EufyMega extends EventEmitter {
         }
       }
       if (m.topic) this.processAvailabilityMessage(m.topic, m.raw);
+      const dev = m.deviceSn ? this.registry.list().find((d) => d.sn === m.deviceSn) : undefined;
       const signal = {
         source: "mqtt" as const,
         deviceSn: m.deviceSn,
         topic: m.topic,
         raw: m.raw,
-        frame: parseDpMessage(m.raw),
+        frame: parseDpMessage(m.raw) ?? (dev && parseFf09Notify(m.raw, dev)),
         dpParams: parseAiotDpReport(m.raw),
       };
       const caps = m.deviceSn ? this.capsForEvent(m.deviceSn) : undefined;

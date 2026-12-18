@@ -38,6 +38,9 @@ export type LockActions = Surface<typeof LOCK_MEMBERS>;
 /** Native video-lock command vocabulary, sent to its station under the station's member account. */
 const VIDEO_LOCK_CMD = { ACTUATE: 1961, STATUS: 1955, NOTIFY: 1351 } as const;
 
+/** The `ff09` opcode of the status notify a lock on secure MQTT sends after its state changes. */
+const FF09_STATUS_NOTIFY = 74;
+
 /**
  * Opens a SmartDrop lid with `SET_PAYLOAD` 2100 at level 2, the only direction its wire has; the lid does not
  * open on the same frame at level 1.
@@ -514,6 +517,18 @@ function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
 }
 
 /**
+ * The lock status notify (`ff09` opcode 74) a lock on secure MQTT sends after its state changes, read as the app's
+ * `ESLCmNotify`: on status 0, tag 0xA1 is the battery and 0xA2 the raw lock state, written as-is into 6000 as the app
+ * writes its param cache.
+ */
+function notifyReport(signal: InboundSignal): Record<string, unknown> | undefined {
+  if (signal.source !== "mqtt" || signal.frame?.cmd !== FF09_STATUS_NOTIFY || signal.frame.status !== 0)
+    return undefined;
+  const tag = (t: number) => signal.frame!.fields.find((f) => f.tag === t)?.value[0]?.toString();
+  return { slBattery: tag(0xa1), slState: tag(0xa2) };
+}
+
+/**
  * `lock` — smart lock. `locked` reports lock state via param 6000 (4=locked, 3=unlocked);
  * a device that reports no stable state param carries its transitions on the `lockState` event instead,
  * whose payload names the decoded `locked`. A lock or unlock push also lands as 6000, as the app writes the
@@ -527,7 +542,7 @@ export const LOCK: CapabilityModule = {
   decodeState(signal) {
     const pushed = decodeLockTransition(signal).locked;
     if (pushed !== undefined) return { params: { 6000: pushed ? "4" : "3" } };
-    const report = nativeReport(signal);
+    const report = nativeReport(signal) ?? notifyReport(signal);
     if (!report) return null;
     const params: Record<number, string> = {};
     if (nativeState(report.slState) !== undefined) params[6000] = String(report.slState);
