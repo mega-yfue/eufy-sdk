@@ -269,7 +269,7 @@ export const DOORBELL_MEMBERS = {
         }
       },
     "Play a quick response at the visitor.",
-    (ctx) => !ctx.things || ["play_quickresponse", "play_quickresponse_p2p"].some((id) => id in ctx.things!.actions),
+    (ctx) => !ctx.things || "play_quickresponse" in ctx.things.actions,
   ),
 
   /**
