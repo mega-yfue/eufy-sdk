@@ -30,10 +30,12 @@ import {
   buildFf09AutolockSetFrame,
   buildFf09TlvFrame,
   buildFf09CommandFrame,
+  decodeFf09AutoLockSnapshot,
   decryptFf09Frame,
   parseFf09SettingsResponse,
-  decodeFf09AutoLockSnapshot,
   ff09ReplyKeyTime,
+  decodeFf09Notify,
+  parseFf09SettingsResponseTrans,
   ff09TransferPayload,
   CMD_TRANSFER_PAYLOAD,
   type Ff09CommandFrameInput,
@@ -132,88 +134,9 @@ function buildFf09QueryTrans(input: {
   return toFf09Trans(buildFf09QueryFrame(input));
 }
 
-/**
- * The shape of a GET-settings `/res` reply — NOT the normal command-ack envelope
- * ({@link buildFf09Trans}'s `{cmd,mChannel,mValue3,payload:{apiCommand,lock_payload,seq_num,time}}}`).
- * The device replies with just `{cmd:1940, payload:{dev_sn, lock_payload, time}}`, where `time` is a
- * **hex string** (not decimal) equal to the keyTime of the GET that triggered it — matched back to the
- * query's `time` to survive interleaved traffic. See `transport/ff09.ts`'s module doc. `time`'s
- * type is `string | number`: a hex string on the wire, but a decimal is also accepted in case a
- * future firmware / a different lock family sends it that way (the P2P sibling `sendFf09Autolock` is
- * defensive the same way), rather than silently discarding a numeric reply as "not a match".
- */
-interface Ff09SettingsResponseTrans {
-  cmd: number;
-  payload: { dev_sn: string; lock_payload: string; time: string | number };
-}
-
-/**
- * Parse a `SecureMqtt` `"message"` event's `raw` field as a {@link Ff09SettingsResponseTrans}, or
- * `undefined` if it doesn't match (e.g. some other message on the same subscription).
- *
- * `raw` is only ONE unwrap deep — `SecureMqtt` JSON-parses the outer MQTT payload bytes into
- * `{head, payload}`, where `payload` is itself a JSON **string** (`'{"trans":"<base64>"}'`, per a live
- * capture of a real GET-settings reply). Reaching the actual `{cmd, payload:{dev_sn,...}}` object needs
- * TWO more steps this function does internally: `JSON.parse(raw.payload)` to reach `{trans}`, then
- * base64-decode + `JSON.parse` that `trans` string. Deliberately defensive throughout — `raw` is
- * unstructured by construction, and a malformed/unrelated message must resolve to `undefined`, never
- * throw, so the caller's message-listener loop keeps waiting instead of crashing.
- */
-function parseFf09SettingsResponseTrans(
-  t: { cmd?: unknown; payload?: unknown } | undefined,
-): Ff09SettingsResponseTrans | undefined {
-  const p = t?.payload as Record<string, unknown> | undefined;
-  if (
-    !t ||
-    typeof t.cmd !== "number" ||
-    !p ||
-    typeof p.dev_sn !== "string" ||
-    typeof p.lock_payload !== "string" ||
-    (typeof p.time !== "string" && typeof p.time !== "number")
-  )
-    return undefined;
-  return { cmd: t.cmd, payload: { dev_sn: p.dev_sn, lock_payload: p.lock_payload, time: p.time } };
-}
-
 /** A lock's `ff09` frame on its `/res` topic as a {@link DpInboundFrame}, `head.cmd` its envelope: see {@link decodeFf09Notify}. */
 export function parseFf09Notify(raw: unknown, dev: EufyDevice): DpInboundFrame | undefined {
   return decodeFf09Notify(transOf(raw), Number((raw as { head?: { cmd?: unknown } }).head?.cmd), dev);
-}
-
-/**
- * A 1940 trans as a {@link DpInboundFrame}: the MQTT `/res` trans, or the JSON of a P2P frame, which carries the same
- * `{dev_sn, lock_payload, time}`. Decrypted with its own `time` as the key time, `cmd` its opcode
- * (`lock_payload[14:18] & 0x7ff`), then its status byte and TLVs. `undefined` on any other message, or a frame that
- * fails to decrypt under `dev`'s admin id.
- */
-export function decodeFf09Notify(
-  trans: { cmd?: unknown; payload?: unknown } | undefined,
-  envelopeCmd: number,
-  dev: EufyDevice,
-): DpInboundFrame | undefined {
-  const reply = parseFf09SettingsResponseTrans(trans);
-  const keyTime = reply && ff09ReplyKeyTime(reply.payload.time);
-  if (reply?.cmd !== CMD_TRANSFER_PAYLOAD || keyTime === undefined) return undefined;
-  const lockPayload = reply.payload.lock_payload;
-  let frame: Ff09Reply;
-  try {
-    const plain = decryptFf09Frame({
-      lockPayload,
-      keyTime,
-      adminUserId: adminUserIdOf(dev.raw) ?? "",
-      deviceSn: dev.sn,
-    });
-    frame = parseFf09SettingsResponse(plain);
-  } catch {
-    return undefined;
-  }
-  const { status, fields } = frame;
-  return {
-    envelopeCmd,
-    cmd: parseInt(lockPayload.slice(14, 18), 16) & 0x7ff,
-    status,
-    fields: [...fields].map(([tag, value]) => ({ tag, value })),
-  };
 }
 
 /** A message's decoded `trans` (`raw.payload` JSON → base64 `trans` → JSON) with a numeric `cmd`, else `undefined`. */
