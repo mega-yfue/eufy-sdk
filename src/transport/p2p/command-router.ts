@@ -128,13 +128,6 @@ export const P2P_STATION_WAITS = { connect: CONNECT_TIMEOUT_MS } as const;
 const RTSP_URL_READ_TIMEOUT_MS = 30_000;
 
 /**
- * The scalar writes a device applies without ever sending their result: camera power (`CMD_DEVS_SWITCH`, 1035) is
- * applied, acknowledged at the transport, and never answered under any id. They are sent once and resolved as
- * sent ({@link sendUnansweredScalar}), so the sink reflects the written value as for an answered success.
- */
-const UNANSWERED_SCALARS: ReadonlySet<number> = new Set([CommandType.CMD_DEVS_SWITCH]);
-
-/**
  * How a level-2 setting write is settled on the device's answer, as the vendor app's P2P request does by
  * default (`P2PRequestConfig.Companion.from`, `KmmP2PRequest.canRetry`): success is code `0`, the answer is
  * the device's reply to the command itself, awaited up to 30 s; a code from 1 to 20 is resent once while
@@ -817,7 +810,7 @@ export class P2PCommandRouter {
     switch (cmd.kind) {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
-        if (UNANSWERED_SCALARS.has(cmd.param)) {
+        if (cmd.param === CommandType.CMD_DEVS_SWITCH) {
           return this.sendUnansweredScalar(sn, cmd.param, cmd.value, cmd.form === "int-pair", cmd.stationAccount);
         }
         return (
@@ -1733,23 +1726,25 @@ export class P2PCommandRouter {
     pair = false,
     station = false,
   ): Promise<boolean | void> {
-    return this.sendAnswered(
-      sn,
-      outerCmd,
-      ({ session, channel, accountId, zmediaAccountId }) => {
-        const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
-        return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
-      },
-      undefined,
-      !answered,
-    );
+    return this.sendAnswered(sn, outerCmd, this.directBinarySend(outerCmd, value, pair, station), undefined, !answered);
+  }
+
+  /** The send of a group-A scalar body, as {@link sendDirectBinary} and {@link sendUnansweredScalar} make it. */
+  private directBinarySend(
+    outerCmd: number,
+    value: number,
+    pair: boolean,
+    station: boolean,
+  ): (r: ResolvedSession) => boolean | void {
+    return ({ session, channel, accountId, zmediaAccountId }) => {
+      const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
+      return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
+    };
   }
 
   /**
-   * A scalar write in {@link UNANSWERED_SCALARS}: the group-A body as {@link sendDirectBinary} builds it, sent once on
-   * the resolved session, with no answer read and no place taken in the station's request queue, since the device
-   * sends none and a read would hold the queue for nothing. Answers `true` once sent; a write that could not be sent
-   * rejects.
+   * Camera power (`CMD_DEVS_SWITCH`, 1035): the device sends no result for it, so it is sent once, outside the
+   * station's request queue, and resolves when sent. A write that could not be sent rejects.
    */
   private async sendUnansweredScalar(
     sn: string,
@@ -1758,11 +1753,8 @@ export class P2PCommandRouter {
     pair = false,
     station = false,
   ): Promise<boolean> {
-    let r = await this.resolveSession(sn);
-    if (r.session.isClosed) r = await this.resolveSession(sn);
-    if (!r.session.isConnected) await this.awaitConnected(r.session, r.parentSn);
-    const full = buildDirectBinaryBody(value, station ? r.zmediaAccountId : r.accountId, r.channel);
-    if (r.session.sendBytes(pair ? full.subarray(0, 8) : full, r.channel, outerCmd) === false) {
+    const r = await this.resolveSession(sn);
+    if (this.directBinarySend(outerCmd, value, pair, station)(r) === false) {
       throw new Error(`command ${outerCmd} for ${sn} was never sent (session not connected)`);
     }
     return true;
