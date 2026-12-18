@@ -1214,7 +1214,7 @@ export class EufyMega extends EventEmitter {
   /**
    * The app's read on a host device-list fetch, never the poll (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
    * params read over P2P of each root device — a station, or a device on no station — of the security, care and pet
-   * categories that has P2P connection data.
+   * categories that has P2P connection data and no RTC route ({@link rtcRouteFor}), which the app does not connect over P2P.
    */
   private getParamsOnRefresh(devices: EufyDevice[]): void {
     for (const dev of devices) {
@@ -1222,6 +1222,7 @@ export class EufyMega extends EventEmitter {
       const root = (dev.stationSn ?? dev.sn) === dev.sn;
       const p2p = !!(dev.p2pDid || raw.app_conn || raw.license || raw.signaling_servers);
       if (!root || !p2p || !["eufy_security", "eufy_care", "eufy_pet"].includes(dev.category ?? "")) continue;
+      if (this.rtcRouteFor(dev.sn)) continue;
       void this.p2p.getParams(dev.sn);
     }
   }

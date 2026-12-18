@@ -249,3 +249,33 @@ describe("native RTC routing off is_connect_webrtc", () => {
     expect(p2p).not.toHaveBeenCalled();
   });
 });
+
+describe("params read on a device-list fetch", () => {
+  it("does not dial a station on an RTC route over P2P, on the first fetch too", async () => {
+    const client = new EufyMega({ email: "test@example.com", password: "synthetic", autoRealtime: false, pollMs: 0 });
+    const internals = client as unknown as {
+      mega: object;
+      registry: { thingsOf: (sn: string) => unknown };
+      p2p: { getParams: (sn: string) => Promise<void> };
+    };
+    const sn = "T9000P0000000000";
+    const station = { ...RECORD, device_sn: sn, device_model: "T9000", station_sn: sn, category: "eufy_security" };
+    const unfaked = async () => Promise.reject(new Error("not faked"));
+    Object.assign(internals.mega, {
+      post: async (_s: string, path: string) =>
+        path.endsWith("get_house_list")
+          ? { house_infos: [] }
+          : { devices: [{ ...station, device_type: DeviceType.STATION_9000 }] },
+      getDeviceRelationList: unfaked,
+      getThingsList: unfaked,
+    });
+    vi.spyOn(internals.registry, "thingsOf").mockReturnValue({
+      properties: { is_connect_webrtc: prop("is_connect_webrtc", "2") },
+    });
+    const getParams = vi.spyOn(internals.p2p, "getParams").mockResolvedValue(undefined);
+
+    await client.getDevices();
+
+    expect(getParams).not.toHaveBeenCalled();
+  });
+});
