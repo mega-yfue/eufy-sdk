@@ -33,6 +33,10 @@ describe("power tier from the supply a unit reports (6445)", () => {
     expect(cameraPowerTier("T8214", BATTERY_CAPS)).toBe("battery");
   });
 
+  it("is wired on the other supply the app offers continuous and pre-recording on", () => {
+    expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: '{"power_source":2}' }))).toBe("wired");
+  });
+
   it("reads a supply sent under `source`", () => {
     expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: '{"source":5}' }))).toBe("wired");
   });

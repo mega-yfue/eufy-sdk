@@ -3,7 +3,7 @@ import { asBool } from "../../core/util.js";
 import { setStationScalar, setPayload, setScalar, hasCapability } from "./access.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
-import { described } from "./thing-description.js";
+import { described, powerSupplyMode } from "./thing-description.js";
 import type { Command } from "../../core/contracts.js";
 
 /**
@@ -158,25 +158,24 @@ function recordSetting(param: number, value: number, ctx: CommandContext): Comma
 const MAINS_CAMERA_MODELS = ["T8425", "T8419", "T8410", "T84A1", "T8423", "T8E00", "T8P00", "T8P10", "T8416"] as const;
 
 /**
- * The supply a device reports on `APP_CMD_GET_POWER_SUPPLY_MODE` (6445), the app's `device_power_supply_mode`:
- * the JSON's `power_source`, else `source`. The app labels its values 1 battery, 3 USB solar, 4 "small
- * charge" and 5 "large charge".
+ * The supply a device reports on `APP_CMD_GET_POWER_SUPPLY_MODE` (6445), the app's `device_power_supply_mode`,
+ * decoded by {@link powerSupplyMode}. The app labels its values 1 battery, 3 USB solar, 4 "small charge" and
+ * 5 "large charge".
  */
 const POWER_SUPPLY_MODE = 6445;
 
-/** The 6445 value of a supply that keeps the device powered: the app's "large charge". */
-const CONTINUOUS_SUPPLY = 5;
+/**
+ * The 6445 values of a supply that keeps the device powered: the ones on which the app offers what only a
+ * powered device can do. Every product whose settings bundle gates continuous or pre-recording on 6445 offers it
+ * on 2 or 5 alone, and 5 is what the app labels "large charge".
+ */
+const CONTINUOUS_SUPPLIES: ReadonlySet<string> = new Set(["2", "5"]);
 
 /** Whether the device reports a continuous supply on 6445; `false` when it reports none or another one. */
 function suppliedContinuously(paramValue: ((param: number) => string | undefined) | undefined): boolean {
   const raw = paramValue?.(POWER_SUPPLY_MODE);
-  if (!raw) return false;
-  try {
-    const supply = JSON.parse(raw) as { power_source?: unknown; source?: unknown } | null;
-    return Number(supply?.power_source ?? supply?.source) === CONTINUOUS_SUPPLY;
-  } catch {
-    return false;
-  }
+  const mode = raw === undefined ? undefined : powerSupplyMode(raw);
+  return mode !== undefined && CONTINUOUS_SUPPLIES.has(mode);
 }
 
 /**
