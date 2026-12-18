@@ -1743,6 +1743,19 @@ function readParams(identifiers: readonly string[], enumRead: boolean): [param: 
 }
 
 /**
+ * A setting written as the frame the product's settings bundle sends for `identifier`, its value as
+ * `value` gives it; present where the bundle sends one.
+ */
+export const wired = (identifier: string, value: (v: boolean | number | string) => string | undefined) => ({
+  thing: [identifier],
+  available: (ctx: AvailabilityContext) => bundleEntry(identifier, ctx)?.write !== undefined,
+  write: (v: boolean | number | string, ctx: CommandContext) => {
+    const raw = value(v);
+    return raw === undefined ? undefined : thingWrite(identifier, raw, ctx);
+  },
+});
+
+/**
  * A member's fields for the thing `identifiers` its bundle-written value is (the first the description
  * lists wins), its getter on `param`, to spread into its declaration. Without a description, or where the
  * product's bundle writes nothing on this topology, the member is absent.

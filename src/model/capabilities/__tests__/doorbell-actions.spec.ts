@@ -3,6 +3,7 @@ import { CAMERA_CMD } from "../camera.js";
 import type { AudioActions } from "../audio.js";
 import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
+import { parseThingsList, type ThingDescription } from "../thing-description.js";
 import type { MediaProvider } from "../../../core/contracts.js";
 
 /** The bound `dev.doorbell()` object — every method is a member, derived in the barrel. */
@@ -45,6 +46,21 @@ describe("doorbell actions", () => {
     expect(sent).toEqual([]); // nothing fired into the void
   });
 
+  it("installs playQuickResponse where the description lists play_quickresponse, and without a description", () => {
+    const listing = (model: string, ...actions: string[]) =>
+      parseThingsList({
+        things_list: [
+          { profile: { product_code: model }, properties: [], actions: actions.map((identifier) => ({ identifier })) },
+        ],
+      })[model];
+    const has = (model: string, things?: ThingDescription) =>
+      "playQuickResponse" in bind<DoorbellActions>("doorbell", { ...ctx, model, things }).acts;
+    expect(has("T8223", listing("T8223", "play_quickresponse", "play_quickresponse_p2p"))).toBe(true);
+    expect(has("T85M0", listing("T85M0", "play_quickresponse_p2p"))).toBe(false);
+    expect(has("T0000", listing("T0000", "add_quickresponse"))).toBe(false);
+    expect(has("T8224")).toBe(true);
+  });
+
   it("quickResponses is absent without a media provider, and parses the generic p2pQuery reply with one", async () => {
     expect(doorbellOf().acts.quickResponses).toBeUndefined();
 
@@ -73,22 +89,36 @@ describe("doorbell actions", () => {
 });
 
 describe.each([
-  ["T8224", 95],
-  ["T85V0", 203],
-  ["T85M0", undefined],
-])("%s: gets doorbell, no doorbell write tried", (model, deviceType) => {
+  ["T8224", ["setChimeSwitch", "setDingdongRingtone", "setDingdongVolume", "setMechanicalChimeSwitch"], true],
+  ["T85V0", [], true],
+  ["T85M0", ["setChimeSwitch", "setDingdongRingtone", "setDingdongVolume"], true],
+  ["T8530", [], false],
+] as const)("%s: binds the doorbell setting writes its bundle sends", (model, setters, ringtone) => {
   const dev: CommandContext = {
     channel: 0,
     codec: "camera",
-    deviceType,
     model,
+    things: parseThingsList({
+      things_list: [
+        {
+          profile: { product_code: model },
+          properties: ["device_chime_hb_alert_switch", "device_indoor_chime_switch", "video_quality_wdr_switch"].map(
+            (identifier) => ({ identifier }),
+          ),
+        },
+      ],
+    })[model],
     paramIds: new Set([CAMERA_CMD.DEV_LED_SWITCH]),
     capabilities: new Set(["camera", "audio", "doorbell"]),
   };
 
-  it("binds no doorbell write and no ringtone volume", () => {
+  it("and none it does not send", () => {
     const { acts } = bind<Record<string, unknown>>("doorbell", dev);
-    expect(Object.keys(acts).filter((k) => /^(set|play)/.test(k))).toEqual([]);
-    expect(bind<AudioActions>("audio", dev).acts.setRingtoneVolume).toBeUndefined();
+    expect(
+      Object.keys(acts)
+        .filter((k) => k.startsWith("set"))
+        .sort(),
+    ).toEqual(setters);
+    expect(bind<AudioActions>("audio", dev).acts.setRingtoneVolume !== undefined).toBe(ringtone);
   });
 });
