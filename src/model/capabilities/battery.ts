@@ -550,7 +550,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    */
   batteryLow: {
     param: 1552,
-    readAliases: [{ paramType: 1601, available: (ctx: AvailabilityContext) => !ctx.capabilities?.has("contact") }],
+    readAliases: [{ paramType: 1601, available: (ctx: AvailabilityContext) => !hasCapability(ctx, "contact") }],
     type: "bool",
     kind: "boolean",
     available: (ctx: AvailabilityContext) => !notSensor(ctx),
