@@ -568,12 +568,12 @@ function timezoneRead(s: string): string {
 }
 
 /**
- * The param of each identifier the app's legacy floodlight light settings (opened for T8420, T8420X, T8423 and
- * T8424) write in Java while their bundles send nothing: `timer_for_lights` 1409, `spotlight_schedule_switch` 1414,
- * `spotlight_schedule_config` 1404.
+ * The param of each identifier the app's floodlight light settings write in Java while their bundles send nothing:
+ * `timer_for_lights` 1409, `spotlight_schedule_switch` 1414, `spotlight_schedule_config` 1404. The models are the
+ * T842x floodlights whose `FloodlightGeneralStrategy.isSupportPlatformV2` is false; T8425/T8426 send 1421/1422.
  */
 const floodlightParam = (identifier: string, ctx: AvailabilityContext): number | undefined =>
-  ["T8420", "T8420X", "T8423", "T8424"].includes(ctx.model ?? "") ? FLOODLIGHT_PARAMS[identifier] : undefined;
+  ["T8420", "T8420X", "T8422", "T8423", "T8424"].includes(ctx.model ?? "") ? FLOODLIGHT_PARAMS[identifier] : undefined;
 const FLOODLIGHT_PARAMS: Readonly<Record<string, number>> = {
   timer_for_lights: 1409,
   spotlight_schedule_switch: 1414,
