@@ -258,7 +258,9 @@ export class Talkback extends EventEmitter implements TalkbackHandle {
         );
         continue;
       }
-      this.queue.push(frame);
+      const out = Buffer.from(frame);
+      out[1] |= 0x08;
+      this.queue.push(out);
     }
   }
 

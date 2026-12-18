@@ -81,6 +81,18 @@ const settle = () => new Promise<void>((r) => process.nextTick(r));
 const quietLogger = (warn: (m: string) => void): Logger => ({ debug: () => {}, info: () => {}, error: () => {}, warn });
 
 describe("Talkback lifecycle", () => {
+  it("sets the MPEG-2 ADTS ID bit (0xfff9) in enqueue without mutating the caller's frame", () => {
+    const sink = fakeSink();
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
+    const frame = adtsFrame(64);
+    talk.write(frame);
+    vi.advanceTimersByTime(AAC_FRAME_MS);
+
+    expect(sink.frames).toHaveLength(1);
+    expect(sink.frames[0][1][1]).toBe(0xf9);
+    expect(frame[1]).toBe(0xf1);
+  });
+
   it("opens the path with its start frame on the channel it was built for", () => {
     const sink = fakeSink();
     new Talkback(sink, { channel: 3, ...TALK }).start("aac-lc");
@@ -274,7 +286,9 @@ describe("Talkback pacing", () => {
     talk.write(frame.subarray(40));
     expect(talk.pending).toBe(1);
     vi.advanceTimersByTime(AAC_FRAME_MS);
-    expect(sink.frames[0][1]).toEqual(frame);
+    const expected = Buffer.from(frame);
+    expected[1] |= 0x08;
+    expect(sink.frames[0][1]).toEqual(expected);
   });
 });
 
@@ -447,7 +461,9 @@ describe("Talkback PCM input", () => {
     expect(talk.pending).toBe(1);
     expect(encoder.encode).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(AAC_FRAME_MS);
-    expect(sink.frames[0][1]).toEqual(encoded);
+    const expected = Buffer.from(encoded);
+    expected[1] |= 0x08;
+    expect(sink.frames[0][1]).toEqual(expected);
   });
 
   it("surfaces an encoder failure as an error rather than a silent gap", async () => {
