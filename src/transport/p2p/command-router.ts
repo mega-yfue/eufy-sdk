@@ -128,21 +128,18 @@ export const P2P_STATION_WAITS = { connect: CONNECT_TIMEOUT_MS } as const;
 const RTSP_URL_READ_TIMEOUT_MS = 30_000;
 
 /**
+ * The scalar writes a device applies without ever sending their result: camera power (`CMD_DEVS_SWITCH`, 1035) is
+ * applied, acknowledged at the transport, and never answered under any id. They are sent once and resolved as
+ * sent ({@link sendUnansweredScalar}), so the sink reflects the written value as for an answered success.
+ */
+const UNANSWERED_SCALARS: ReadonlySet<number> = new Set([CommandType.CMD_DEVS_SWITCH]);
+
+/**
  * How a level-2 setting write is settled on the device's answer, as the vendor app's P2P request does by
  * default (`P2PRequestConfig.Companion.from`, `KmmP2PRequest.canRetry`): success is code `0`, the answer is
  * the device's reply to the command itself, awaited up to 30 s; a code from 1 to 20 is resent once while
  * under 10 s from the first send.
  */
-/**
- * The scalar writes a device applies without ever sending their result. Camera power (`CMD_DEVS_SWITCH`, 1035) is
- * acknowledged at the transport and then answered by nothing, under its own id or any other, on a standalone
- * S350 (T8416), a eufyCam 2C (T8113) on a HomeBase 2 and an S340 (T8170) on a HomeBase 3, each applying it:
- * awaited, every one of these writes failed after 30 s and held its station's queue meanwhile. They are sent once
- * and resolved as sent ({@link sendUnansweredScalar}), so the sink reflects the written value as for an answered
- * success.
- */
-const UNANSWERED_SCALARS: ReadonlySet<number> = new Set([CommandType.CMD_DEVS_SWITCH]);
-
 const WRITE_ANSWER = { timeoutMs: 30_000, retries: 1, retryWindowMs: 10_000, retryCodes: [1, 20] } as const;
 
 /** `ESCodeCmd.TIMEOUT_NOTIFY`: the device answered `0` and no matching notify came within the request's window. */
