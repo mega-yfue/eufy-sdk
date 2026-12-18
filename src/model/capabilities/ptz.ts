@@ -48,6 +48,9 @@ export const PTZ_CMD = {
    * inside the smart lock's `601x` block, so the shared param dictionary labels it `lockParam` — an id
    * reused across product lines, and the camera's meaning is the rotate speed. */
   PTZ_ROTATE_SPEED: 6015,
+  /** Calibrate the pan and tilt motors now: the camera sweeps its range and returns. App `PtzCalibrateParser` v1
+   * (`INDOOR_CALIBRATION`): 1700 wrapper with no params. */
+  PTZ_CALIBRATE: 6017,
   /** Automatic motion tracking, the description's `motion_track_status`. 1700 wrapper, `{value:0|1}`,
    * read back on the same param. */
   MOTION_TRACK: 6016,
@@ -196,6 +199,33 @@ const PT_DEVICE_TYPES: readonly number[] = [
 
 /** Models whose app 360 button sends `rotate_type` 0; `rotate360` binds on these alone. */
 const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"]);
+
+/**
+ * Models whose settings bundle builds `ptz_calibrate` as its v1 frame, {@link PTZ_CMD.PTZ_CALIBRATE} under the 1700
+ * wrapper. Other products that list the action build another frame (a 1350 payload answered by a notify).
+ */
+const CALIBRATE_MODELS: ReadonlySet<string> = new Set([
+  "T8410",
+  "T8410C",
+  "T8414",
+  "T8416",
+  "T8417",
+  "T8419",
+  "T8425",
+  "T8426",
+  "T8W11",
+  "T8W11C",
+]);
+
+/** Whether `calibrate` is offered: a {@link CALIBRATE_MODELS} model, whose description, if known, lists `ptz_calibrate`. */
+function calibrates(ctx: CommandContext): boolean {
+  return CALIBRATE_MODELS.has(ctx.model ?? "") && (!ctx.things || "ptz_calibrate" in ctx.things.actions);
+}
+
+/** Calibrate the pan and tilt motors, as a transport-neutral {@link Command}: `{"commandType":6017,"data":{}}`. */
+export function calibrateCommand(ctx: CommandContext): Command {
+  return setJson(PTZ_CMD.PTZ_CALIBRATE, {}, ctx);
+}
 
 /**
  * Pan-tilt rotate as a transport-neutral {@link Command}. Wire command, sent during
@@ -432,6 +462,15 @@ export const PTZ_MEMBERS = {
         sink.dispatch(rotateCommand("sweep", ctx)),
     "Pan a full 360° (room scan).",
     (ctx) => ROTATE360_MODELS.has(ctx.model ?? ""),
+  ),
+
+  /** Calibrate the pan and tilt motors: the camera sweeps its range and returns to where it was. */
+  calibrate: method(
+    ({ ctx, sink }) =>
+      (): Promise<void> =>
+        sink.dispatch(calibrateCommand(ctx)),
+    "Calibrate the pan and tilt motors.",
+    calibrates,
   ),
 
   /**

@@ -325,6 +325,41 @@ describe("ptz capability module", () => {
       expect(bind<PtzActions>("ptz", ctx(3)).acts.rotate360).toBeUndefined();
     });
 
+    it("calibrate dispatches 6017 under the 1700 wrapper with no params", async () => {
+      const { acts, sent } = bind<PtzActions>("ptz", { ...ctx(3), model: "T8419" });
+      await acts.calibrate!();
+      expect(sent).toEqual([{ kind: "set-json", param: PTZ_CMD.PTZ_CALIBRATE, data: {}, channel: 3 }]);
+    });
+
+    it("calibrate is present only on the models whose bundle builds the 1700 frame", () => {
+      for (const model of [
+        "T8410",
+        "T8410C",
+        "T8414",
+        "T8416",
+        "T8417",
+        "T8419",
+        "T8425",
+        "T8426",
+        "T8W11",
+        "T8W11C",
+      ]) {
+        expect(typeof bind<PtzActions>("ptz", { ...ctx(3), model }).acts.calibrate, model).toBe("function");
+      }
+      // A 1350 payload answered by a notify (v2), or more than one frame (v1 and v4): not this one.
+      for (const model of ["T8170", "T8171", "T8L60", "T8423", "T8E00"]) {
+        expect(bind<PtzActions>("ptz", { ...ctx(3), model }).acts.calibrate, model).toBeUndefined();
+      }
+      expect(bind<PtzActions>("ptz", ctx(3)).acts.calibrate).toBeUndefined();
+    });
+
+    it("calibrate follows the description's ptz_calibrate where one is known", () => {
+      const listed = { ...ctx(3), model: "T8419", things: described("ptz_action_control", "ptz_calibrate") };
+      const unlisted = { ...ctx(3), model: "T8419", things: described("ptz_action_control") };
+      expect(typeof bind<PtzActions>("ptz", listed).acts.calibrate).toBe("function");
+      expect(bind<PtzActions>("ptz", unlisted).acts.calibrate).toBeUndefined();
+    });
+
     it("zoom action is present only on a dual-lens (zoom-evidence) device", () => {
       expect(bind<PtzActions>("ptz", ctx(3)).acts.zoom).toBeUndefined(); // single-lens PT cam
       expect(typeof bind<PtzActions>("ptz", zoomCtx(3)).acts.zoom).toBe("function"); // dual-lens
