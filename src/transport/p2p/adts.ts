@@ -35,6 +35,9 @@ const FREQ_INDEX_16K = 8;
 /** Channel configuration for mono. */
 const CHANNELS_MONO = 1;
 
+/** Channel configuration for stereo (observed in Eufy Android app capture on T8200). */
+const CHANNELS_STEREO = 2;
+
 /** Samples per AAC-LC frame — fixed by the codec, not by these parameters. */
 export const AAC_SAMPLES_PER_FRAME = 1024;
 
@@ -92,12 +95,17 @@ export function parseAdtsHeader(buf: Buffer, offset = 0): AdtsHeader | undefined
 }
 
 /**
- * Whether a header describes the audio parameters the device's path is fixed at — AAC-LC, 16 kHz,
- * mono. A stream at any other rate or channel count is rejected rather than resampled: the device has
- * no way to be told otherwise, so passing it through would produce audio at the wrong pitch and speed.
+ * Whether a header describes the audio parameters the device's path accepts — AAC-LC, 16 kHz,
+ * mono or stereo. A stream at any other rate or channel count is rejected rather than resampled:
+ * the device has no way to be told otherwise, so passing it through would produce audio at the
+ * wrong pitch and speed.
  */
 export function isSupportedAdts(h: AdtsHeader): boolean {
-  return h.profile === PROFILE_AAC_LC && h.frequencyIndex === FREQ_INDEX_16K && h.channels === CHANNELS_MONO;
+  return (
+    h.profile === PROFILE_AAC_LC &&
+    h.frequencyIndex === FREQ_INDEX_16K &&
+    (h.channels === CHANNELS_MONO || h.channels === CHANNELS_STEREO)
+  );
 }
 
 /**

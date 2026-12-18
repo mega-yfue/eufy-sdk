@@ -54,13 +54,19 @@ describe("ADTS header parsing", () => {
     expect(parseAdtsHeader(f)).toBeUndefined();
   });
 
+  it("accepts AAC-LC, 16 kHz, stereo (observed on T8200)", () => {
+    const stereo = parseAdtsHeader(adtsFrame(100, 0xaa, { channels: 2 }))!;
+    expect(isSupportedAdts(stereo)).toBe(true);
+    expect(describeAdts(stereo)).toBe("AAC-LC, 16000 Hz, 2 channel(s)");
+  });
+
   it("refuses parameters the device's audio path is not fixed at", () => {
     const wrongRate = parseAdtsHeader(adtsFrame(100, 0xaa, { freqIndex: 4 }))!;
-    const stereo = parseAdtsHeader(adtsFrame(100, 0xaa, { channels: 2 }))!;
+    const sixChannel = parseAdtsHeader(adtsFrame(100, 0xaa, { channels: 6 }))!;
     expect(isSupportedAdts(wrongRate)).toBe(false);
-    expect(isSupportedAdts(stereo)).toBe(false);
+    expect(isSupportedAdts(sixChannel)).toBe(false);
     expect(describeAdts(wrongRate)).toBe("AAC-LC, 44100 Hz, 1 channel(s)");
-    expect(describeAdts(stereo)).toBe("AAC-LC, 16000 Hz, 2 channel(s)");
+    expect(describeAdts(sixChannel)).toBe("AAC-LC, 16000 Hz, 6 channel(s)");
   });
 });
 
