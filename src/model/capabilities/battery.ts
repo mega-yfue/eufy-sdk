@@ -546,8 +546,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    * same field (`sensor_is_low_power`, `asBoolean`), so one member reads whichever the sensor reports.
    * Present on the `sensor` codec only: a camera or a lock reports a level instead.
    *
-   * 1601 is read on a sensor that is not an entry sensor only. An entry sensor can carry a 1601 that never
-   * changes (a "1" months old, beside no 1552), and reading it showed its battery as low for good.
+   * 1601 is the motion sensor's flag, read only on a sensor without `contact`.
    */
   batteryLow: {
     param: 1552,
