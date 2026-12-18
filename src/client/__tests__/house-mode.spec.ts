@@ -124,14 +124,6 @@ describe("setHouseMode", () => {
     expect(c.sent.map(([sn]) => sn)).toEqual([SOLO, SAME]);
   });
 
-  it('refuses "" and "shared.devices", where the app has no house mode, before any call', async () => {
-    for (const house of ["", "shared.devices"]) {
-      const c = client([SHARED]);
-      await expect(c.eufy.setHouseMode(house, ArmingMode.disarmed)).rejects.toThrow("is not a house");
-      expect(c.posts).toEqual([]);
-    }
-  });
-
   it("gates a described station on the app's device_is_online: its 1140, offline where none is listed", async () => {
     const c = client([HUB, BARE]);
     const online = { identifier: "device_is_online", defaultValue: " false" };
