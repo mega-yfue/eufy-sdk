@@ -159,11 +159,13 @@ interface Ff09SettingsResponseTrans {
  * unstructured by construction, and a malformed/unrelated message must resolve to `undefined`, never
  * throw, so the caller's message-listener loop keeps waiting instead of crashing.
  */
-function parseFf09SettingsResponseTrans(raw: unknown): Ff09SettingsResponseTrans | undefined {
-  const t = transOf(raw);
-  const p = t?.payload;
+function parseFf09SettingsResponseTrans(
+  t: { cmd?: unknown; payload?: unknown } | undefined,
+): Ff09SettingsResponseTrans | undefined {
+  const p = t?.payload as Record<string, unknown> | undefined;
   if (
     !t ||
+    typeof t.cmd !== "number" ||
     !p ||
     typeof p.dev_sn !== "string" ||
     typeof p.lock_payload !== "string" ||
@@ -173,13 +175,23 @@ function parseFf09SettingsResponseTrans(raw: unknown): Ff09SettingsResponseTrans
   return { cmd: t.cmd, payload: { dev_sn: p.dev_sn, lock_payload: p.lock_payload, time: p.time } };
 }
 
-/**
- * A lock's `ff09` frame on its `/res` topic as a {@link DpInboundFrame}: a trans of `cmd` 1940, decrypted with its own
- * `time` as the key time, `cmd` its opcode (`lock_payload[14:18] & 0x7ff`), then its status byte and TLVs.
- * `undefined` on any other message, or a frame that fails to decrypt under `dev`'s admin id.
- */
+/** A lock's `ff09` frame on its `/res` topic as a {@link DpInboundFrame}, `head.cmd` its envelope: see {@link decodeFf09Notify}. */
 export function parseFf09Notify(raw: unknown, dev: EufyDevice): DpInboundFrame | undefined {
-  const reply = parseFf09SettingsResponseTrans(raw);
+  return decodeFf09Notify(transOf(raw), Number((raw as { head?: { cmd?: unknown } }).head?.cmd), dev);
+}
+
+/**
+ * A 1940 trans as a {@link DpInboundFrame}: the MQTT `/res` trans, or the JSON of a P2P frame, which carries the same
+ * `{dev_sn, lock_payload, time}`. Decrypted with its own `time` as the key time, `cmd` its opcode
+ * (`lock_payload[14:18] & 0x7ff`), then its status byte and TLVs. `undefined` on any other message, or a frame that
+ * fails to decrypt under `dev`'s admin id.
+ */
+export function decodeFf09Notify(
+  trans: { cmd?: unknown; payload?: unknown } | undefined,
+  envelopeCmd: number,
+  dev: EufyDevice,
+): DpInboundFrame | undefined {
+  const reply = parseFf09SettingsResponseTrans(trans);
   const keyTime = reply && ff09ReplyKeyTime(reply.payload.time);
   if (reply?.cmd !== CMD_TRANSFER_PAYLOAD || keyTime === undefined) return undefined;
   const lockPayload = reply.payload.lock_payload;
@@ -197,7 +209,7 @@ export function parseFf09Notify(raw: unknown, dev: EufyDevice): DpInboundFrame |
   }
   const { status, fields } = frame;
   return {
-    envelopeCmd: Number((raw as { head?: { cmd?: unknown } }).head?.cmd),
+    envelopeCmd,
     cmd: parseInt(lockPayload.slice(14, 18), 16) & 0x7ff,
     status,
     fields: [...fields].map(([tag, value]) => ({ tag, value })),
@@ -701,7 +713,7 @@ export class MqttCommandRouter {
       () => buildFf09MqttEnvelope({ trans: queryTrans, clientId: mqtt.id, accountId: cmd.adminUserId, deviceSn: sn }),
       (m) => {
         if (!MqttCommandRouter.isReply(m, sn, 9)) return undefined;
-        const reply = parseFf09SettingsResponseTrans(m.raw);
+        const reply = parseFf09SettingsResponseTrans(transOf(m.raw));
         if (!reply || reply.cmd !== CMD_TRANSFER_PAYLOAD) return undefined;
         const keyTime = ff09ReplyKeyTime(reply.payload.time);
         if (keyTime === undefined || keyTime !== queryTrans.payload.time) return undefined; // other traffic — keep waiting
@@ -928,7 +940,7 @@ export class MqttCommandRouter {
       envelope,
       (m) => {
         if (!MqttCommandRouter.isReply(m, sn, cmd.mqttCmdCode)) return undefined;
-        const reply = parseFf09SettingsResponseTrans(m.raw);
+        const reply = parseFf09SettingsResponseTrans(transOf(m.raw));
         if (reply?.cmd !== CMD_TRANSFER_PAYLOAD) return undefined;
         const keyTime = ff09ReplyKeyTime(reply.payload.time);
         const op = parseInt(reply.payload.lock_payload.slice(14, 18), 16) & 0x7ff;

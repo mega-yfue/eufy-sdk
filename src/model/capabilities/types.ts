@@ -97,7 +97,7 @@ export type InboundSignal =
       thumbnailUrl?: string;
       payload: Record<string, unknown>;
     }
-  | ({ source: "p2p-frame" } & CapabilityFrame)
+  | ({ source: "p2p-frame"; frame?: DpInboundFrame } & CapabilityFrame)
   | { source: "poll"; deviceSn: string; paramType: number; from?: string; to?: string; params: Record<number, string> }
   // Secure-MQTT realtime. `raw` is the untouched message; `frame` is present when the transport
   // recognised it as a DP TLV frame and unwrapped it, so a capability reads tags without owning any
