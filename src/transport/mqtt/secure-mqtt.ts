@@ -207,6 +207,10 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
         } catch {
           /* keep buffer */
         }
+        if (topic.endsWith("/res"))
+          this.logger.debug(
+            `[smqtt] res head.cmd ${(raw as { head?: { cmd?: unknown } }).head?.cmd} ${payload.length}B`,
+          );
         const msg: RealtimeMessage = { deviceSn: sn, topic, raw };
         this.emit("message", msg);
       });

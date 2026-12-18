@@ -20,7 +20,7 @@
  */
 import { randomBytes } from "node:crypto";
 import type { EufyDevice } from "../../core/types.js";
-import type { Command, AutoLockSnapshot, Ff09Reply } from "../../core/contracts.js";
+import type { Command, AutoLockSnapshot, DpInboundFrame, Ff09Reply } from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { adminUserIdOf } from "../../core/member.js";
 import type { MegaHttpClient } from "../http/mega-client.js";
@@ -171,6 +171,35 @@ function parseFf09SettingsResponseTrans(raw: unknown): Ff09SettingsResponseTrans
   )
     return undefined;
   return { cmd: t.cmd, payload: { dev_sn: p.dev_sn, lock_payload: p.lock_payload, time: p.time } };
+}
+
+/**
+ * A lock's `ff09` frame on its `/res` topic as a {@link DpInboundFrame}: a trans of `cmd` 1940, decrypted with its own
+ * `time` as the key time, `cmd` its opcode (`lock_payload[14:18] & 0x7ff`), then its status byte and TLVs.
+ * `undefined` on any other message, or a frame that fails to decrypt under `dev`'s admin id.
+ */
+export function parseFf09Notify(raw: unknown, dev: EufyDevice): DpInboundFrame | undefined {
+  const reply = parseFf09SettingsResponseTrans(raw);
+  const keyTime = reply && ff09ReplyKeyTime(reply.payload.time);
+  if (reply?.cmd !== CMD_TRANSFER_PAYLOAD || keyTime === undefined) return undefined;
+  const lockPayload = reply.payload.lock_payload;
+  try {
+    const plain = decryptFf09Frame({
+      lockPayload,
+      keyTime,
+      adminUserId: adminUserIdOf(dev.raw) ?? "",
+      deviceSn: dev.sn,
+    });
+    const { status, fields } = parseFf09SettingsResponse(plain);
+    return {
+      envelopeCmd: (raw as { head: { cmd: number } }).head.cmd,
+      cmd: parseInt(lockPayload.slice(14, 18), 16) & 0x7ff,
+      status,
+      fields: [...fields].map(([tag, value]) => ({ tag, value })),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /** A message's decoded `trans` (`raw.payload` JSON → base64 `trans` → JSON) with a numeric `cmd`, else `undefined`. */
