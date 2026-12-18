@@ -54,7 +54,8 @@ describe("buildCommand is gated on detected capabilities (no silent no-op)", () 
 
   it("resolves the action when the device HAS the capability", () => {
     // Reports a spotlight param → `light` is detected → buildCommand produces a command.
-    expect(buildCommand("light", true, ctx(PT_DEVICE_TYPE, [SPOTLIGHT_PARAM]))).toBeDefined();
+    const spotlight = { ...ctx(PT_DEVICE_TYPE, [SPOTLIGHT_PARAM]), model: "T8423" };
+    expect(buildCommand("light", true, spotlight)).toBeDefined();
   });
 });
 
