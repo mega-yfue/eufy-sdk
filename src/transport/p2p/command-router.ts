@@ -54,6 +54,7 @@ import {
   ff09ReplyKeyTime,
   ff09TransferPayload,
   CMD_TRANSFER_PAYLOAD,
+  LOCK_COMMAND_CODE,
 } from "../ff09.js";
 import { P2PDataType, stationCloudAddresses } from "./codec.js";
 import { P2P_ENVELOPE } from "./envelope.js";
@@ -633,17 +634,23 @@ export class P2PCommandRouter {
 
   /**
    * A frame from a station's session: a `P2P_SEQ` notify moves {@link keyedSeq} on, sets the station's
-   * {@link passThroughSeq} to its `seq_num` and resends the station's last pass-through of its `lock_cmd`, as the app's
-   * `ESLStationP2PService.onReceiveSquNum` does; then the client decodes it.
+   * {@link eslSeq} to its `seq_num` and resends the station's last command of its `lock_cmd`, as the app's
+   * `ESLStationP2PService.onReceiveSquNum` does; on a serial the `ff09` sender keeps a command under, the counter
+   * takes `seq_num + 1` instead, as `ESLP2PService`'s handler does. A command is resent once, and only within the
+   * app's overtime ({@link KEYED_REPLY_MS}), after which the app has failed it. Then the client decodes it.
    */
   private onStationFrame(stationSn: string, f: P2PFrame): void {
     const mark = keyedPayloadSeqMark(f.json);
     if (mark !== undefined) {
       this.keyedSeq = mark + 1;
-      this.passThroughSeq.set(stationSn, mark);
+      const sent = this.eslSent.get(stationSn);
+      this.eslSeq.set(stationSn, sent?.has(LOCK_COMMAND_CODE.ON_OFF_LOCK) ? mark + 1 : mark);
       const lockCmd = (f.json!.payload as { lock_cmd?: unknown }).lock_cmd;
-      const resend = typeof lockCmd === "number" ? this.passThroughSent.get(stationSn)?.get(lockCmd) : undefined;
-      if (resend) void resend().catch((e) => this.reportError(e));
+      const pending = typeof lockCmd === "number" ? sent?.get(lockCmd) : undefined;
+      if (pending && Date.now() - pending.at < P2PCommandRouter.KEYED_REPLY_MS) {
+        pending.at = 0;
+        void pending.send().catch((e) => this.reportError(e));
+      }
     }
     this.deps.onFrame(stationSn, f);
   }
@@ -2180,33 +2187,38 @@ export class P2PCommandRouter {
     );
   }
 
-  /** The app's overtime for a lock command (`ESLAnkerP2PService.s`, 20 s). */
+  /** The app's overtime for a lock command (`ESLAnkerP2PService.s`, `ESLP2PService`, `ESLStationP2PService`, 20 s). */
   private static readonly KEYED_REPLY_MS = 20_000;
 
   /**
    * **`ff09-actuate` intent** — build the `ff09` AES-128-CBC frame ({@link buildFf09Frame}, shared with the
    * MQTT transport — see `transport/ff09.ts`) and dispatch it in the `1940` TRANSFER_PAYLOAD envelope
    * (`{apiCommand, lock_payload, seq_num, time}`) as a `set-payload` (1350), `mValue3=0`, on the lock's
-   * device channel. This is the P2P envelope; the capability module only supplies identity, never wire
-   * bytes and never the routing channel — that's re-resolved here from the device record.
+   * device channel, its `seq_num` the lock's next one and resent on a `P2P_SEQ` notify naming opcode 35
+   * ({@link sendSequenced}), as the app's `ESLP2PService`. This is the P2P envelope; the capability module only supplies
+   * identity, never wire bytes and never the routing channel — that's re-resolved here from the device record.
    */
   private async sendFf09Actuate(sn: string, cmd: Ff09Identity): Promise<void> {
     const resolved = await this.resolveSession(sn);
-    const frame = buildFf09Frame({
-      engage: cmd.engage,
-      adminUserId: cmd.adminUserId,
-      username: cmd.username,
-      shortUserId: cmd.shortUserId,
-      deviceSn: cmd.deviceSn,
+    // Kept under the session's key, where its `P2P_SEQ` notify arrives (the lock's own serial on its own session).
+    await this.sendSequenced(resolved.parentSn, LOCK_COMMAND_CODE.ON_OFF_LOCK, async (seqNum) => {
+      const frame = buildFf09Frame({
+        engage: cmd.engage,
+        adminUserId: cmd.adminUserId,
+        username: cmd.username,
+        shortUserId: cmd.shortUserId,
+        deviceSn: cmd.deviceSn,
+        seqNum,
+      });
+      await this.sendSetPayloadEnvelope(
+        sn,
+        CMD_TRANSFER_PAYLOAD,
+        ff09TransferPayload(frame),
+        resolved.channel,
+        0,
+        resolved,
+      );
     });
-    await this.sendSetPayloadEnvelope(
-      sn,
-      CMD_TRANSFER_PAYLOAD,
-      ff09TransferPayload(frame),
-      resolved.channel,
-      0,
-      resolved,
-    );
   }
 
   /** `payload` over `base.fields` of `sn`'s answer to query `base.query`, each field's default where the answer lacks it. */
@@ -2261,17 +2273,17 @@ export class P2PCommandRouter {
     return { lock_payload: frame.lockPayload, seq_num: seqNum, apiCommand: lock.apiCommand, time: frame.time };
   }
 
-  /** Per station, the last pass-through `seq_num` (`ESLSeqNumManager`); unseen, the clock in seconds. */
-  private readonly passThroughSeq = new Map<string, number>();
-  /** Per station, the last pass-through sent per `lock_cmd`, kept to be sent again on a `P2P_SEQ` notify. */
-  private readonly passThroughSent = new Map<string, Map<number, () => Promise<void>>>();
+  /** Per session key, the last pass-through or `ff09` `seq_num` (`ESLSeqNumManager`); unseen, the clock in seconds. */
+  private readonly eslSeq = new Map<string, number>();
+  /** Per session key, the last command sent per `lock_cmd` and when, kept to be sent again on a `P2P_SEQ` notify. */
+  private readonly eslSent = new Map<string, Map<number, { send: () => Promise<void>; at: number }>>();
 
   /**
    * **`doorlock-pass-through-actuate` intent** — `CMD_DOORLOCK_DATA_PASS_THROUGH` inside the
    * `CMD_SET_PAYLOAD` envelope, `mValue3=0`, on channel 0 of the station the lock is paired to, its
    * `payload` the sealed blob from {@link buildDoorlockPassThrough} keyed to that station and the
    * lock's member, as the app's `ESLStationP2PService.r` does. The blob carries the station's next
-   * {@link passThroughSeq}, and a `P2P_SEQ` notify naming its `lock_cmd` sends it again under the station's new one
+   * {@link eslSeq}, and a `P2P_SEQ` notify naming its `lock_cmd` sends it again under the station's new one
    * ({@link onStationFrame}). A station on firmware `2.1.2.2l_1.3` takes it AES-128-ECB. The key's admin id and the
    * TLV's short user id are the lock's member
    * (`ESLStationAesManager.a(AnkerAccountManager.e(lockSn), stationSn)`, read here off the lock's record, and
@@ -2291,9 +2303,7 @@ export class P2PCommandRouter {
         `door-lock pass-through: ${sn} has no 4-digit hex short_user_id, got ${JSON.stringify(cmd.shortUserId)}`,
       );
     }
-    const send = async () => {
-      const seqNum = (this.passThroughSeq.get(parentSn) ?? Math.trunc(Date.now() / 1000)) + 1;
-      this.passThroughSeq.set(parentSn, seqNum);
+    await this.sendSequenced(parentSn, LOCK_CMD_ON_OFF, async (seqNum) => {
       const blob = buildDoorlockPassThrough({
         engage: cmd.engage,
         adminUserId: memberAccountId(this.recordFor(sn)?.raw, this.deps.mega.auth?.userId),
@@ -2318,10 +2328,23 @@ export class P2PCommandRouter {
         resolved,
         true,
       );
+    });
+  }
+
+  /**
+   * Sends `send` under the next `seq_num` of `sn`'s {@link eslSeq} (`ESLSeqNumManager`), unseen the clock in
+   * seconds plus one, and keeps it as `sn`'s pending `lockCmd`, sent again under the new mark by a `P2P_SEQ` notify
+   * naming it ({@link onStationFrame}).
+   */
+  private async sendSequenced(sn: string, lockCmd: number, send: (seqNum: number) => Promise<void>): Promise<void> {
+    const next = async () => {
+      const seqNum = (this.eslSeq.get(sn) ?? Math.trunc(Date.now() / 1000)) + 1;
+      this.eslSeq.set(sn, seqNum);
+      await send(seqNum);
     };
-    const sent = this.passThroughSent.get(parentSn) ?? new Map<number, () => Promise<void>>();
-    this.passThroughSent.set(parentSn, sent.set(LOCK_CMD_ON_OFF, send));
-    await send();
+    const sent = this.eslSent.get(sn) ?? new Map<number, { send: () => Promise<void>; at: number }>();
+    this.eslSent.set(sn, sent.set(lockCmd, { send: next, at: Date.now() }));
+    await next();
   }
 
   /**
