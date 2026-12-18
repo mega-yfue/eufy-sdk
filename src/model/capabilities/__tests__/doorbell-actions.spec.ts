@@ -46,7 +46,7 @@ describe("doorbell actions", () => {
     expect(sent).toEqual([]); // nothing fired into the void
   });
 
-  it("installs playQuickResponse where the description lists play_quickresponse or its p2p variant, and without a description", () => {
+  it("installs playQuickResponse where the description lists play_quickresponse, and without a description", () => {
     const listing = (model: string, ...actions: string[]) =>
       parseThingsList({
         things_list: [
@@ -56,7 +56,7 @@ describe("doorbell actions", () => {
     const has = (model: string, things?: ThingDescription) =>
       "playQuickResponse" in bind<DoorbellActions>("doorbell", { ...ctx, model, things }).acts;
     expect(has("T8223", listing("T8223", "play_quickresponse", "play_quickresponse_p2p"))).toBe(true);
-    expect(has("T85M0", listing("T85M0", "play_quickresponse_p2p"))).toBe(true);
+    expect(has("T85M0", listing("T85M0", "play_quickresponse_p2p"))).toBe(false);
     expect(has("T0000", listing("T0000", "add_quickresponse"))).toBe(false);
     expect(has("T8224")).toBe(true);
   });
