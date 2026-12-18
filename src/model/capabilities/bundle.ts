@@ -6,6 +6,8 @@
  *
  * @module model/capabilities/bundle
  */
+import { closeSync, existsSync, openSync, readSync } from "node:fs";
+import { inflateRawSync } from "node:zlib";
 import { asBool, isStationSerial } from "../../core/util.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
 import { aiotDp, setJson, setPayload } from "./access.js";
@@ -155,6 +157,13 @@ type Grouped<T> = Readonly<Record<string, T>>;
 interface BundleWires {
   /** The frames the writes share, a write naming one by its index here. */
   frames?: readonly BundleFrame[];
+  /**
+   * Data cut per product: each product code's `[byte offset, byte length]` in `bundle-wires.generated.bin`, its part
+   * this same shape as raw-deflated JSON, and `wires` absent here. See {@link wiresOf}.
+   */
+  at?: Readonly<Record<string, readonly [number, number]>>;
+  /** With `at`: per identifier, each distinct read's `order` and boolean polarity, for {@link readParams}. */
+  reads?: Readonly<Record<string, readonly BundleRead[]>>;
   wires: Readonly<
     Record<
       string,
@@ -172,6 +181,45 @@ interface BundleWires {
 
 const BUNDLE_WIRES = DATA as unknown as BundleWires;
 
+const NO_WIRES: BundleWires = { wires: {} };
+const products = new Map<string, BundleWires>();
+
+/**
+ * The wire data of `model`'s product. Cut per product, only the products a host has are ever parsed: parsing the
+ * whole table costs about 3 MB of resident memory that freeing it does not return. Data holding `wires` itself
+ * (a small corpus, a spec's) is used as it is.
+ */
+function wiresOf(model: string): BundleWires {
+  const at = BUNDLE_WIRES.at;
+  if (!at) return BUNDLE_WIRES;
+  let own = products.get(model);
+  if (!own) {
+    const part = Object.hasOwn(at, model) ? at[model] : undefined;
+    own = part ? (JSON.parse(inflateRawSync(readPart(...part)).toString()) as BundleWires) : NO_WIRES;
+    products.set(model, own);
+  }
+  return own;
+}
+
+/** The per-product data: beside this module, or where the build puts it beside the bundle. */
+const PARTS_FILE = ["./bundle-wires.generated.bin", "./model/capabilities/bundle-wires.generated.bin"]
+  .map((path) => new URL(path, import.meta.url))
+  .find((url) => existsSync(url));
+
+/** `length` bytes at `offset` of the per-product data. */
+function readPart(offset: number, length: number): Buffer {
+  if (!PARTS_FILE) throw new Error("bundle-wires.generated.bin is missing beside the bundle wire table");
+  const fd = openSync(PARTS_FILE, "r");
+  try {
+    const part = Buffer.alloc(length);
+    if (readSync(fd, part, 0, length, offset) !== length)
+      throw new Error("bundle-wires.generated.bin is shorter than the bundle wire table says");
+    return part;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** What {@link bundleEntry} selects: the write frames by value, the read, and whether the app's Java overrides both. */
 type BundleEntry = { write?: Record<string, BundleFrame>; read?: BundleRead; override?: string };
 
@@ -186,22 +234,23 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
 }
 
 /**
- * The {@link BUNDLE_WIRES} write frames and read this device selects for `identifier`: its product (the code its thing
+ * The {@link wiresOf} write frames and read this device selects for `identifier`: its product (the code its thing
  * description is keyed by, else the record's model) and resolved variant, on the topology the bundles' `getConnectType`
  * gives it: standalone unless attached (a record naming a station serial is) or in outdoor mode (6271 on), else its
  * station's ({@link topologyOf}). The data holds the rows of the topologies its probes ran on; a device on another has
  * none, and nothing is sent or read for it.
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
-  const groups = BUNDLE_WIRES.wires[identifier];
   const model = ctx.things?.productCode ?? ctx.model ?? "";
+  const data = wiresOf(model);
+  const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
   const attached = ctx.homeBaseAttached ?? ctx.stationSerial !== undefined;
   const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
   const topology = attached && !outdoor ? topologyOf(ctx.stationSerial ?? "") : "standalone";
   const java = javaEntry(identifier, model, !attached);
   if (java) return java;
-  const frame = (f: BundleFrame | number) => (typeof f === "number" ? BUNDLE_WIRES.frames?.[f] : f);
+  const frame = (f: BundleFrame | number) => (typeof f === "number" ? data.frames?.[f] : f);
   const frames = (w: Grouped<BundleFrame | number> = {}) =>
     Object.fromEntries(Object.entries(w).flatMap(([k, f]) => (frame(f) ? [[k, frame(f)!]] : [])));
   const hex = Object.values(entry?.write ?? {}).some((w) => Object.values(frames(w)).some((f) => f.encoding === "hex"));
@@ -458,14 +507,15 @@ export function liveFrames(
   params: readonly (Readonly<Record<number, string>> | undefined)[],
   parentFirmware?: string,
 ): LiveFrames | undefined {
-  const byTopology = memberOf(BUNDLE_WIRES.live, model);
+  const data = wiresOf(model);
+  const byTopology = memberOf(data.live, model);
   const topology = topologyOf(parentSn);
   const entry =
     (parentFirmware && newerThan(parentFirmware, "4.2.0.0")
       ? memberOf(byTopology, `${topology}>4.2.0.0`)
       : undefined) ?? memberOf(byTopology, topology);
   if (!entry) return undefined;
-  const frames = BUNDLE_WIRES.frames ?? [];
+  const frames = data.frames ?? [];
   const ability = params.map((p) => p?.[1103]).find((v) => v !== undefined && /^[+-]?\d+$/.test(v));
   return {
     start: frames[entry.start]!,
@@ -492,13 +542,14 @@ export function rtcLiveFrames(
 ):
   | (Record<"start" | "stop", RtcLiveFrame> & Partial<Record<"startTB" | "talkStart" | "talkStop", RtcLiveFrame>>)
   | undefined {
-  const byTopology = memberOf(BUNDLE_WIRES.rtcLive, model);
+  const data = wiresOf(model);
+  const byTopology = memberOf(data.rtcLive, model);
   const topology = topologyOf(parentSn);
   // A `>4.2.0.0` entry holds only the frames that differ there.
   const base = memberOf(byTopology, topology);
   const entry = base && { ...base, ...(newerThan(parent, "4.2.0.0") && memberOf(byTopology, `${topology}>4.2.0.0`)) };
   const frame = (i: number): RtcLiveFrame => {
-    const { rtcSendRoute: r, ...f } = BUNDLE_WIRES.frames![i]!;
+    const { rtcSendRoute: r, ...f } = data.frames![i]!;
     const at = typeof r === "object" ? (newerThan(r.from, r.of === "own" ? own : parent) ? 0 : 1) : r;
     return at === undefined ? f : { ...f, rtcSendRoute: at };
   };
@@ -1733,12 +1784,12 @@ const invertOn = (read: BundleRead | undefined, param: number): boolean => {
 function readParams(identifiers: readonly string[], enumRead: boolean): [param: number, invert?: boolean][] {
   const seen = new Map<string, [number, boolean?]>();
   for (const id of identifiers)
-    for (const entry of Object.values(BUNDLE_WIRES.wires[id] ?? {}))
-      for (const read of Object.values(entry.read ?? {}))
-        for (const p of ranksOf(read).flat()) {
-          const invert = enumRead ? undefined : invertOn(read, p);
-          seen.set(`${p}:${invert}`, [p, invert]);
-        }
+    for (const read of BUNDLE_WIRES.reads?.[id] ??
+      Object.values(BUNDLE_WIRES.wires?.[id] ?? {}).flatMap((entry) => Object.values(entry.read ?? {})))
+      for (const p of ranksOf(read).flat()) {
+        const invert = enumRead ? undefined : invertOn(read, p);
+        seen.set(`${p}:${invert}`, [p, invert]);
+      }
   return [...seen.values()];
 }
 
