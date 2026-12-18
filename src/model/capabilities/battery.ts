@@ -164,11 +164,7 @@ const MAINS_CAMERA_MODELS = ["T8425", "T8419", "T8410", "T84A1", "T8423", "T8E00
  */
 const POWER_SUPPLY_MODE = 6445;
 
-/**
- * The 6445 value of a supply that keeps the device powered: the app's "large charge". A Video Doorbell E340
- * (T8214) wired to a doorbell transformer reports 5 (and `charging`), one on battery alone reports 1, and both
- * report the same 6254 and 1293, so this is the only per-unit signal for a model sold either way.
- */
+/** The 6445 value of a supply that keeps the device powered: the app's "large charge". */
 const CONTINUOUS_SUPPLY = 5;
 
 /** Whether the device reports a continuous supply on 6445; `false` when it reports none or another one. */
