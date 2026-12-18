@@ -10,7 +10,8 @@
  * indications, the peer's datagrams arriving as Data indications. Checks go out round robin every 50 ms, `remote:local`
  * USERNAME, PRIORITY, ICE-CONTROLLED, MESSAGE-INTEGRITY under the remote pwd, FINGERPRINT. A check from the station
  * is answered with its XOR-MAPPED-ADDRESS and triggers a check back. The first answered check is the selected pair:
- * `connected`, then a check on it every 2.5 s. Every other datagram from a peer is `data`.
+ * `connected`, then a check on it every 2.5 s. Every other datagram from a peer is `data`. If the peer refuses a check
+ * with 487 (Role Conflict) under the remote pwd, the agent switches to the other role and checks again.
  *
  * With `juice` it is instead the PRIV1 data channel's libjuice agent: role controlling (ICE-CONTROLLING, the selected
  * pair nominated at once with USE-CANDIDATE), server-reflexive candidates from a Binding to {@link JUICE_STUN} and from
@@ -87,6 +88,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
   private ticks = 0;
   private closed = false;
   private readonly offered = new Set<string>();
+  private controlling: boolean;
 
   constructor(
     private readonly ufrag: string,
@@ -94,6 +96,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
     private readonly juice = false,
   ) {
     super();
+    this.controlling = juice;
     this.socket.on("message", (msg, from) => this.onDatagram(msg, from));
   }
 
@@ -146,9 +149,9 @@ export class IceAgent extends EventEmitter<IceEvents> {
     const attrs: [number, Buffer][] = [
       [Attr.USERNAME, Buffer.from(`${this.remote.ufrag}:${this.ufrag}`)],
       [Attr.PRIORITY, u32(PRFLX_PRIORITY)],
-      [this.juice ? Attr.CONTROLLING : Attr.CONTROLLED, this.tie],
+      [this.controlling ? Attr.CONTROLLING : Attr.CONTROLLED, this.tie],
     ];
-    if (this.juice && pair === this.selected) attrs.push([Attr.USE_CANDIDATE, Buffer.alloc(0)]);
+    if (this.controlling && pair === this.selected) attrs.push([Attr.USE_CANDIDATE, Buffer.alloc(0)]);
     this.sendVia(pair, encodeStun(Stun.BINDING, id, attrs, Buffer.from(this.remote.pwd), true));
   }
 
@@ -205,6 +208,12 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.checks.clear();
       if (this.juice) this.check(pair);
       this.emit("connected");
+    } else if (m.type === Stun.BINDING_ERROR && stunError(m) === 487) {
+      const pair = this.checks.get(m.id.toString("hex"));
+      if (!pair || !stunIntegrity(m, Buffer.from(this.remote.pwd))) return;
+      this.controlling = !this.controlling;
+      this.checks.clear();
+      this.check(pair);
     }
   }
 

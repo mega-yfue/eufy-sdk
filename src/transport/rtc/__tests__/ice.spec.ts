@@ -106,6 +106,39 @@ describe("IceAgent TURN", () => {
   });
 });
 
+describe("IceAgent roles", () => {
+  it("switches roles on an authenticated 487, and only nominates when controlling", async () => {
+    const pwd = "p".repeat(22);
+    const peer = createSocket("udp4");
+    await new Promise<void>((r) => peer.bind(0, "127.0.0.1", r));
+    closers.push(() => peer.close());
+    const seen: string[] = [];
+    peer.on("message", (msg, from) => {
+      const m = decodeStun(msg)!;
+      const controlling = m.attrs.has(Attr.CONTROLLING);
+      seen.push(`${controlling ? "controlling" : "controlled"}${m.attrs.has(Attr.USE_CANDIDATE) ? " nominates" : ""}`);
+      const conflict = encodeStun(
+        Stun.BINDING_ERROR,
+        m.id,
+        [[Attr.ERROR, Buffer.from([0, 0, 4, 87])]],
+        Buffer.from(seen.length === 1 ? "forged" : pwd),
+        true,
+      );
+      const ok = encodeStun(Stun.BINDING_OK, m.id, [[Attr.MAPPED, xorAddress(from)]], Buffer.from(pwd), true);
+      peer.send(controlling ? conflict : ok, from.port, from.address);
+    });
+    const agent = new IceAgent("abcd", "0123456789012345678901", true);
+    closers.push(() => agent.close());
+    const connected = once(agent, "connected");
+    await agent.start("peer", pwd);
+    agent.addRemoteCandidate(`a=candidate:1 1 UDP 2122317823 127.0.0.1 ${peer.address().port} typ host`);
+    await connected;
+    await vi.waitFor(() =>
+      expect(seen.slice(0, 4)).toEqual(["controlling", "controlling", "controlled", "controlled"]),
+    );
+  });
+});
+
 describe("pmIce", () => {
   it("answers the station sdp where the station sends one, trades candidates by INFO, connects to a loopback peer and ends the CALL repeat", async () => {
     const sent: { socket: Socket; p: RtcPacket }[] = [];
