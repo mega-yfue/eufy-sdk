@@ -650,6 +650,19 @@ describe("camera capability module", () => {
       expect(videoLockOffered.sort()).toEqual(["live", "openReadable"]);
     });
 
+    it("a lock-codec device is offered a live still where its description lists the live screenshot", () => {
+      const media: MediaProvider = {
+        snapshotLive: async () => ({ jpeg: Buffer.alloc(0), width: 1, height: 1 }),
+        live: async () => ({}) as never,
+        record: async () => Buffer.alloc(0),
+      };
+      const videoLock = (description: ThingDescription) =>
+        camera(ctx(0, { codec: "lock", deviceType: DeviceType.LOCK_8530, model: "T8530", things: description }), media)
+          .acts;
+      expect(videoLock(things({ live_support_screenshot: "bool" })).snapshotLive).toBeTypeOf("function");
+      expect("snapshotLive" in videoLock(things({ camera_on_off: "bool" }))).toBe(false);
+    });
+
     it("the T8530 is offered a recording download behind a HomeBase 3 alone", () => {
       const media: MediaProvider = {
         snapshotLive: async () => ({ jpeg: Buffer.alloc(0), width: 1, height: 1 }),
