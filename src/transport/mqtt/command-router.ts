@@ -183,6 +183,7 @@ export function parseFf09Notify(raw: unknown, dev: EufyDevice): DpInboundFrame |
   const keyTime = reply && ff09ReplyKeyTime(reply.payload.time);
   if (reply?.cmd !== CMD_TRANSFER_PAYLOAD || keyTime === undefined) return undefined;
   const lockPayload = reply.payload.lock_payload;
+  let frame: Ff09Reply;
   try {
     const plain = decryptFf09Frame({
       lockPayload,
@@ -190,16 +191,17 @@ export function parseFf09Notify(raw: unknown, dev: EufyDevice): DpInboundFrame |
       adminUserId: adminUserIdOf(dev.raw) ?? "",
       deviceSn: dev.sn,
     });
-    const { status, fields } = parseFf09SettingsResponse(plain);
-    return {
-      envelopeCmd: (raw as { head: { cmd: number } }).head.cmd,
-      cmd: parseInt(lockPayload.slice(14, 18), 16) & 0x7ff,
-      status,
-      fields: [...fields].map(([tag, value]) => ({ tag, value })),
-    };
+    frame = parseFf09SettingsResponse(plain);
   } catch {
     return undefined;
   }
+  const { status, fields } = frame;
+  return {
+    envelopeCmd: Number((raw as { head?: { cmd?: unknown } }).head?.cmd),
+    cmd: parseInt(lockPayload.slice(14, 18), 16) & 0x7ff,
+    status,
+    fields: [...fields].map(([tag, value]) => ({ tag, value })),
+  };
 }
 
 /** A message's decoded `trans` (`raw.payload` JSON → base64 `trans` → JSON) with a numeric `cmd`, else `undefined`. */
