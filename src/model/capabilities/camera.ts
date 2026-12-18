@@ -432,10 +432,11 @@ export const CAMERA_MEMBERS = {
     "Latest validated push thumbnail retained in memory.",
     ["snapshot"],
   ),
+  /** Outside the camera codec, offered where the product's description lists the live screenshot. */
   snapshotLive: provided(
     "media",
     (m, { ctx, read }) =>
-      isCameraCodec(ctx) &&
+      (isCameraCodec(ctx) || !!ctx.things?.properties.live_support_screenshot) &&
       (async (opts?: Parameters<MediaProvider["snapshotLive"]>[0]) => {
         refuseWhenDisabled(ctx, read);
         return m.snapshotLive({ powered: poweredOf(ctx), ...opts });
