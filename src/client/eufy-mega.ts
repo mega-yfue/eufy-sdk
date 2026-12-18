@@ -30,6 +30,7 @@ import { RtcCommandRouter, type RtcRoute } from "../transport/rtc/command-router
 import { jpegGeometry } from "../transport/p2p/media.js";
 import type { PowerTier } from "../transport/p2p/session-manager.js";
 import { MqttCommandRouter, parseFf09Notify } from "../transport/mqtt/command-router.js";
+import { decodeFf09Notify } from "../transport/ff09.js";
 import { TuyaCommandRouter } from "../transport/tuya/command-router.js";
 import { TuyaDpRouter } from "../transport/tuya/dp-codec.js";
 import { rawDpCodec } from "../transport/raw-dp.js";
@@ -839,12 +840,12 @@ export class EufyMega extends EventEmitter {
     this.emit("p2p", f);
     const caps = this.registry.capabilitiesForFrame(stationSn, f.channel);
     const deviceSn = this.registry.serialForFrame(stationSn, f.channel);
+    const dev = deviceSn ? this.registry.require(deviceSn) : undefined;
     const signal = {
       source: "p2p-frame" as const,
       ...f,
-      deviceType: deviceSn
-        ? (this.registry.require(deviceSn).raw as { device_type?: number } | undefined)?.device_type
-        : undefined,
+      deviceType: (dev?.raw as { device_type?: number } | undefined)?.device_type,
+      frame: dev && decodeFf09Notify(f.json, f.commandId, dev),
     };
     if (f.params) this.applyRealtimeState(deviceSn, f.params);
     for (const [channel, params] of Object.entries(f.channelParams ?? {}))

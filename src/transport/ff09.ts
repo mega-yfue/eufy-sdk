@@ -111,7 +111,9 @@
 
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import { u16be, u16le, u32be, u32le } from "../core/util.js";
-import type { AutoLockSnapshot, Ff09Reply } from "../core/contracts.js";
+import type { AutoLockSnapshot, DpInboundFrame, Ff09Reply } from "../core/contracts.js";
+import type { EufyDevice } from "../core/types.js";
+import { adminUserIdOf } from "../core/member.js";
 
 /**
  * `apiCommand` values for the `TRANSFER_PAYLOAD` (1940) envelope `payload`. `ON_OFF_LOCK` (6018)
@@ -627,6 +629,77 @@ export function decodeFf09AutoLockSnapshot(parsed: Ff09Reply): AutoLockSnapshot 
 export function ff09ReplyKeyTime(rawTime: string | number): number | undefined {
   const keyTime = typeof rawTime === "number" ? rawTime >>> 0 : parseInt(rawTime, 16);
   return Number.isFinite(keyTime) ? keyTime : undefined;
+}
+
+/**
+ * The shape of a GET-settings `/res` reply — NOT the normal command-ack envelope
+ * (`buildFf09Trans`'s `{cmd,mChannel,mValue3,payload:{apiCommand,lock_payload,seq_num,time}}}`).
+ * The device replies with just `{cmd:1940, payload:{dev_sn, lock_payload, time}}`, where `time` is a
+ * **hex string** (not decimal) equal to the keyTime of the GET that triggered it — matched back to the
+ * query's `time` to survive interleaved traffic. See `transport/ff09.ts`'s module doc. `time`'s
+ * type is `string | number`: a hex string on the wire, but a decimal is also accepted in case a
+ * future firmware / a different lock family sends it that way (the P2P sibling `sendFf09Autolock` is
+ * defensive the same way), rather than silently discarding a numeric reply as "not a match".
+ */
+interface Ff09SettingsResponseTrans {
+  cmd: number;
+  payload: { dev_sn: string; lock_payload: string; time: string | number };
+}
+
+/**
+ * A decoded 1940 trans as a {@link Ff09SettingsResponseTrans}, or `undefined` if it doesn't match (e.g. some other
+ * message on the same subscription). Defensive: a malformed message resolves to `undefined`, never throws.
+ */
+export function parseFf09SettingsResponseTrans(
+  t: { cmd?: unknown; payload?: unknown } | undefined,
+): Ff09SettingsResponseTrans | undefined {
+  const p = t?.payload as Record<string, unknown> | undefined;
+  if (
+    !t ||
+    typeof t.cmd !== "number" ||
+    !p ||
+    typeof p.dev_sn !== "string" ||
+    typeof p.lock_payload !== "string" ||
+    (typeof p.time !== "string" && typeof p.time !== "number")
+  )
+    return undefined;
+  return { cmd: t.cmd, payload: { dev_sn: p.dev_sn, lock_payload: p.lock_payload, time: p.time } };
+}
+
+/**
+ * A 1940 trans as a {@link DpInboundFrame}: the MQTT `/res` trans, or the JSON of a P2P frame, which carries the same
+ * `{dev_sn, lock_payload, time}`. Decrypted with its own `time` as the key time, `cmd` its opcode
+ * (`lock_payload[14:18] & 0x7ff`), then its status byte and TLVs. `undefined` on any other message, a `dev_sn` other
+ * than `dev`'s, or a frame that fails to decrypt under `dev`'s admin id.
+ */
+export function decodeFf09Notify(
+  trans: { cmd?: unknown; payload?: unknown } | undefined,
+  envelopeCmd: number,
+  dev: EufyDevice,
+): DpInboundFrame | undefined {
+  const reply = parseFf09SettingsResponseTrans(trans);
+  const keyTime = reply && ff09ReplyKeyTime(reply.payload.time);
+  if (reply?.cmd !== CMD_TRANSFER_PAYLOAD || keyTime === undefined || reply.payload.dev_sn !== dev.sn) return undefined;
+  const lockPayload = reply.payload.lock_payload;
+  let frame: Ff09Reply;
+  try {
+    const plain = decryptFf09Frame({
+      lockPayload,
+      keyTime,
+      adminUserId: adminUserIdOf(dev.raw) ?? "",
+      deviceSn: dev.sn,
+    });
+    frame = parseFf09SettingsResponse(plain);
+  } catch {
+    return undefined;
+  }
+  const { status, fields } = frame;
+  return {
+    envelopeCmd,
+    cmd: parseInt(lockPayload.slice(14, 18), 16) & 0x7ff,
+    status,
+    fields: [...fields].map(([tag, value]) => ({ tag, value })),
+  };
 }
 
 /**
