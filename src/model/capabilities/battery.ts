@@ -143,9 +143,6 @@ function recordSetting(param: number, value: number, ctx: CommandContext): Comma
  * here handles a unit whose supply can change — a camera moved onto a battery base, say. Moot for these
  * models, which have no cell to charge, and stated because the shape of the guard does not say so.
  *
- * An explicit list, NOT a `device-family.ts` predicate (`isFloodLight`/`isIndoorCamera`): composing
- * those would over-reach — not every floodlight or indoor cam is mains-only, and this must assert mains
- * only for models known to be mains-only. `WORKING_MODE_DEFAULT_MODELS` in this file is the same shape.
  * T8425 (Floodlight Cam), T8419 (Indoor Cam, per the app's own mains-cam handling) and T8410 (Indoor
  * Cam Pan & Tilt) are mains-powered. T84A1 (Wall Light Cam S100) is a hardwired fixture that replaces a
  * wall light; the app files it under its `wallLight` family (T81A0/T84A1/T86P2, from its OTA-type
