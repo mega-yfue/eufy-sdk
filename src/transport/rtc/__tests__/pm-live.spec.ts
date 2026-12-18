@@ -249,11 +249,11 @@ describe("RtcPmLiveStream", () => {
     };
     agent.emit("data", p(1, CHANNEL + 1));
     agent.emit("data", p(2, CHANNEL));
-    agent.emit("data", p(4, CHANNEL));
+    for (let seq = 4; seq <= 36; seq++) agent.emit("data", p(seq, CHANNEL));
     expect(frames).toHaveLength(0);
     s.stop();
     expect(debug.filter((m) => m.startsWith("[rtc-pm] video"))).toEqual([
-      "[rtc-pm] video: 0 units delivered; dropped 1 for an RTP gap, 1 for the channel trailer, 0 for the key frame tag, 1 waiting for a key frame",
+      "[rtc-pm] video: 0 units delivered; dropped 1 for an RTP gap, 1 for the channel trailer, 0 for the key frame tag, 33 waiting for a key frame",
     ]);
   });
 
