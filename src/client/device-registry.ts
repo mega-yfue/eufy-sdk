@@ -226,12 +226,6 @@ export interface DeviceRegistryDeps {
  */
 const LIST_REUSE_MS = 5_000;
 
-/**
- * The robot models whose `getDeviceRelationList` `dps` are keyed by the DP numbers their realtime reports
- * use: the T2351 answers points 150–180, DP 180 in the same `SceneResponse` its MQTT reports send.
- */
-const CLOUD_DPS_MODELS: ReadonlySet<string> = new Set(["T2351"]);
-
 export class DeviceRegistry {
   private readonly mega: MegaHttpClient;
   private readonly onError: (e: unknown) => void;
@@ -491,13 +485,8 @@ export class DeviceRegistry {
    * Kept apart from the device list's params rather than merged into them: those are what a poll diffs,
    * and a diff retires the realtime report for that id, so a cloud value lagging the robot's last report
    * would replace it. {@link record} joins this beneath both halves. A failure keeps what was held.
-   *
-   * Limited to {@link CLOUD_DPS_MODELS}, the models whose relation-list `dps` are checked to carry the
-   * DP numbers their realtime reports use.
    */
   private async loadCloudDps(seen: Map<string, EufyDevice>): Promise<void> {
-    const robots = [...seen.values()].filter((d) => CLOUD_DPS_MODELS.has(d.model ?? ""));
-    if (!robots.length) return;
     let res: { devices?: Array<{ device?: { device_sn?: string; dps?: unknown } }> };
     try {
       res = await this.mega.getDeviceRelationList();
@@ -506,11 +495,10 @@ export class DeviceRegistry {
       this.logger.debug(`[registry] device relation list unavailable: ${(e as Error)?.message ?? e}`);
       return;
     }
-    const wanted = new Set(robots.map((d) => d.sn));
     for (const entry of res.devices ?? []) {
       const sn = entry?.device?.device_sn;
       const dps = parseAiotDpReport({ payload: entry?.device?.dps });
-      if (sn && wanted.has(sn) && dps) this.cloudDps.set(sn, dps);
+      if (sn && seen.has(sn) && dps) this.cloudDps.set(sn, dps);
     }
   }
 

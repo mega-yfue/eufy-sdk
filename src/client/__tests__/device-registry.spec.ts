@@ -809,20 +809,20 @@ describe("deviceClass — derived from the codec", () => {
 
 describe("DeviceRegistry — a robot's cloud data points", () => {
   /** A devs-list robot: AIoT clean line, carrying only one of its data points. */
-  const robot = (sn: string) =>
+  const robot = (sn: string, model = "T2351") =>
     rawDevice(sn, {
-      device_model: "T2351",
+      device_model: model,
       category: "eufy_home",
       device_type: undefined,
       p2p_did: undefined,
       params: [{ param_type: 153, param_value: "from-devs-list" }],
     });
   const houses =
-    (houseIds: string[]) =>
+    (houseIds: string[], model?: string) =>
     async (_s: string, path: string): Promise<unknown> =>
       path.endsWith("get_house_list")
         ? { house_infos: houseIds.map((house_id) => ({ house_id })) }
-        : { devices: [robot("R1")] };
+        : { devices: [robot("R1", model)] };
   const relation = (dps: Record<string, unknown>) => ({ devices: [{ device: { device_sn: "R1", dps } }] });
 
   it("joins the data points the device list lacks beneath its params, keeping the ones it has", async () => {
@@ -839,6 +839,18 @@ describe("DeviceRegistry — a robot's cloud data points", () => {
     expect(rec.params).toEqual({ 153: "from-devs-list", 180: "c2NlbmVz", 151: "1" });
     expect(rec.paramUpdatedAt?.[180]).toBeUndefined();
     expect(reg.hasRealtimeState("R1")).toBe(false);
+  });
+
+  it.each(["T210M", "T210T"])("joins a %s's cloud data points too", async (model) => {
+    const mega = fakeMega({
+      post: houses([], model),
+      getDeviceRelationList: async () => relation({ "163": 100 }),
+    });
+    const reg = new DeviceRegistry({ mega, onError: () => {} });
+
+    await reg.getDevices();
+
+    expect((await reg.record("R1")).params[163]).toBe("100");
   });
 
   it("asks once for the account-wide list, however many houses the account has", async () => {
