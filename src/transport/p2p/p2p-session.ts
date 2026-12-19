@@ -1026,9 +1026,10 @@ export class P2PSession extends EventEmitter {
       );
     }
     if (hasHeader(msg, ResponseMessageType.LOCAL_LOOKUP_RESP)) {
-      // LOCAL_LOOKUP_RESP shares 0xf141 with CAM_ID; treat a pre-connect response
-      // from the lookup as "device here, hole-punch it".
-      if (!this.connected) this.beginCheckCam({ host: rinfo.address, port: rinfo.port }, socket);
+      // A pre-connect response to the local lookup is "device here, hole-punch it". Every device on the LAN
+      // answers the broadcast with its own device id, so only the one naming this session's is followed.
+      if (!this.connected && msg.subarray(4, 24).equals(p2pDidToBuffer(this.cfg.p2pDid)))
+        this.beginCheckCam({ host: rinfo.address, port: rinfo.port }, socket);
     } else if (hasHeader(msg, ResponseMessageType.LOOKUP_ADDR)) {
       if (!this.connected) {
         const addr = parseLookupAddr(msg);
