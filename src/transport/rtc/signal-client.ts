@@ -61,7 +61,8 @@
  *    {@link callBodyHead}). Any other status deletes only the session, unless header byte 13 is in 4..8: then 480
  *    hangs the call up, 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
  * 7. A station INFO (kind 4) request is answered 200 with its own header: for a session of ours its whole body,
- *    twice 15 ms apart; otherwise the body head, once, on the signalling socket. A PM session reads `sdp` once
+ *    twice 15 ms apart; otherwise, or when its seq is one of the last 16 such INFOs', the body head, once, on the
+ *    signalling socket, and it is read no further. A PM session reads `sdp` once
  *    (`ice-u`, `ice-p`, `asc`, `vsc`, `sg`, `sgc`) and `candidate`, one per host / srflx / relay.
  *    A PRIV1 session, once its call drew a 100 or 200, reads `file_candidate` with its `file_candidate_num`; an INFO 200
  *    on it whose attach, decrypted then base64-decoded, is `{"file_candidate_num": n}` acks our candidate n.
@@ -223,6 +224,8 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private readonly map = new Map<string, RtcServer>();
   /** Send time (ms) of each request awaiting its answer, keyed kind << 8 | seq. */
   private readonly sent = new Map<number, number>();
+  /** The seq of the last 16 station INFOs on a session (`ClientHandleInfo`'s ring, keyed kind and seq: kind is INFO here). */
+  private readonly infos: number[] = [];
   private readonly cache: RtcToken;
   /** The cached list as imported: {@link start} hands it out only when the start's adds changed it. */
   private readonly imported: RtcServer[];
@@ -699,7 +702,8 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private onInfo(header: Buffer, body: Buffer): void {
     const uuid = callUuidOf(body);
     const c = this.calls.get(uuid);
-    if (!c?.session) return this.send(reply200(header, callBodyHead(body)));
+    if (!c?.session || this.infos.includes(header[42]!)) return this.send(reply200(header, callBodyHead(body)));
+    if (this.infos.push(header[42]!) > 16) this.infos.shift();
     const ok = reply200(header, body);
     this.send(ok, c.socket, c.host);
     setTimeout(() => this.calls.has(uuid) && this.send(ok, c.socket, c.host), 15);
