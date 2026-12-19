@@ -1,8 +1,9 @@
 import { CusPushEvent } from "../push-events.js";
 import { asBool } from "../../core/util.js";
-import { setStationScalar, setPayload, setScalar, hasCapability } from "./access.js";
+import { setStationScalar, setScalar, hasCapability } from "./access.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
+import { bundleEntry, thingWrite } from "./bundle.js";
 import { described } from "./thing-description.js";
 import type { Command } from "../../core/contracts.js";
 
@@ -203,30 +204,11 @@ export const CELL_PARAMS: readonly number[] = [
 /** `COMMAND_APP_TEST_WIRING`, the probe answer the v2 bundles read `power_charge_mode` from: -505 = Battery. */
 const TEST_WIRING = 6254;
 
-/**
- * The products whose settings bundle builds `power_charge_mode` as something other than the 1350
- * SET_PAYLOAD `{charge_mode}` on 1293 every other bundle sends (corpus 2026-11-24). `PowerChargeModeParser("v2")`
- * sends 1350 {@link TEST_WIRING} with no payload whatever the value, so it sets nothing; `PowerChargeModeParser1700` sends the
- * 1700 wrapper `{enable}` on 1293; the SoloCam bundle's inline case sends that `{enable}` unless the camera
- * hangs off a HomeBase (`connectHB`). The description has no variant that tells them apart. The `{enable}`
- * frame is known from the bundle alone, so where it would be sent no setter is installed until a device
- * run confirms it.
- */
-const POWER_CHARGE_BUILDER: Readonly<Partial<Record<string, "test-wiring" | "enable" | "standalone-enable">>> =
-  Object.fromEntries([
-    ...["T8110", "T8110E", "T814X", "T8170", "T8171", "T86P2"].map((c) => [c, "test-wiring"] as const),
-    ...["T8150", "T8151"].map((c) => [c, "enable"] as const),
-    ...["T8122", "T8123", "T8124R", "T8130", "T8131", "T8134", "T8172", "T8B00"].map(
-      (c) => [c, "standalone-enable"] as const,
-    ),
-  ]);
-const readsTestWiring = (ctx: AvailabilityContext) => POWER_CHARGE_BUILDER[ctx.model ?? ""] === "test-wiring";
-const unverifiedPowerSource = (ctx: AvailabilityContext): boolean => {
-  const builder = POWER_CHARGE_BUILDER[ctx.model ?? ""];
-  return (
-    builder === "test-wiring" || builder === "enable" || (builder === "standalone-enable" && !ctx.homeBaseAttached)
-  );
-};
+/** The frames this device's settings bundle sends for `power_charge_mode` on its topology. */
+const chargeFrames = (ctx: AvailabilityContext) => Object.values(bundleEntry("power_charge_mode", ctx)?.write ?? {});
+
+/** A bundle building `PowerChargeModeParser("v2")` sends 1350 {@link TEST_WIRING} and reads the value off its answer. */
+const readsTestWiring = (ctx: AvailabilityContext) => chargeFrames(ctx).some((f) => f.subCmd === TEST_WIRING);
 
 /**
  * Apply {@link notMainsCamera} to every member reading a {@link CELL_PARAMS} param, as the table is built.
@@ -334,12 +316,13 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    * 1 = External Solar Panel. Values beyond 0/1 (some models report 5) read as `undefined` — `enumValues`
    * holds only those two.
    *
-   * The write is the product's settings-bundle builder for `power_charge_mode`, {@link POWER_CHARGE_BUILDER};
-   * the setter accepts a NAME as well as the index the getter answers. Only the 1350 `{charge_mode}` is
-   * installed; a v2 product reads the value off {@link TEST_WIRING}, decoded as its bundle does.
+   * The write is the frame the product's settings bundle sends for `power_charge_mode` on its topology
+   * ({@link chargeFrames}): the 1350 `{charge_mode}` or the 1700 `{enable}` on 1293, or, on a product whose
+   * only frame is the payload-less 1350 {@link TEST_WIRING} probe, no setter (it cannot carry the value): the
+   * value is read off the probe's answer. The setter accepts a NAME as well as the
+   * index the getter answers.
    *
-   * Offered where the product's description lists `power_charge_mode`. No description hides nothing. The
-   * T9000 description lists it and its bundle builds no command.
+   * Offered where the description, if any, lists `power_charge_mode` and the bundle sends a frame for it.
    */
   powerSource: {
     param: BATTERY_PARAM.POWER_CHARGE,
@@ -352,8 +335,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     readAliases: [
       { paramType: TEST_WIRING, available: readsTestWiring, coerce: (raw) => (Number(raw) === -505 ? 0 : 1) },
     ],
-    unverifiedFor: unverifiedPowerSource,
-    available: (ctx: AvailabilityContext) => ctx.model !== "T9000" && described("power_charge_mode")(ctx),
+    unverifiedFor: readsTestWiring,
+    available: (ctx: AvailabilityContext) => described("power_charge_mode")(ctx) && chargeFrames(ctx).length > 0,
     args: [{ name: "source", kind: "enum", description: "The raw value, or the name `battery`/`external`." }],
     ...accepts<PowerSourceName>(),
     description:
@@ -362,12 +345,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
       "The richer raw APP_CMD_SET_POWER_SOURCE blob is surfaced separately as `powerSourceInfo` (6445). " +
       "Format varies by model (plain int or JSON {power_source:N}); a value beyond 0/1 reads undefined.",
     write: (v, ctx) =>
-      setPayload(
-        BATTERY_PARAM.POWER_CHARGE,
-        { charge_mode: v === "external" ? 1 : v === "battery" ? 0 : asBool(v) ? 1 : 0 },
-        ctx,
-        0,
-      ),
+      thingWrite("power_charge_mode", v === "external" ? "1" : v === "battery" ? "0" : asBool(v) ? "1" : "0", ctx),
   },
   /**
    * A DEVICE-SPECIFIC mode index: the app maps value→mode through a per-model config (Hermes
