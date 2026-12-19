@@ -1822,8 +1822,8 @@ export class EufyMega extends EventEmitter {
 
   /**
    * A station's power tier for the P2P lifecycle: a HomeBase/station is `"wired"` (persistent); a
-   * standalone device is `"battery"` iff its resolved capabilities include `battery` and it is not a
-   * confirmed mains-only camera model, else `"wired"`.
+   * standalone device is `"battery"` iff its resolved capabilities include `battery` and its thing
+   * description does not mark it a mains camera, else `"wired"`.
    * Keyed on the STATION's own power, never a child's (a battery cam attached to a wired HomeBase draws
    * from the base's persistent session). Reads capabilities on the client side — no model type leaks to
    * transport (the router only ever sees the `"wired"|"battery"` string).
@@ -1833,13 +1833,16 @@ export class EufyMega extends EventEmitter {
     if (!d) return "wired";
     if (d.deviceClass === "homebase") return "wired";
     const raw = (d.raw ?? {}) as Record<string, any>;
-    const caps = resolveDevice({
+    const things = this.registry.thingsOf(d.sn);
+    const params = d.params ?? {};
+    const { codec, capabilities } = resolveDevice({
       deviceType: typeof raw.device_type === "number" ? (raw.device_type as number) : undefined,
       model: d.model,
       category: d.category,
-      params: d.params ?? {},
-    }).capabilities;
-    return cameraPowerTier(d.model, new Set(caps));
+      params,
+      things,
+    });
+    return cameraPowerTier({ codec, capabilities: new Set(capabilities), things, paramValue: (p) => params[p] });
   }
 
   /**

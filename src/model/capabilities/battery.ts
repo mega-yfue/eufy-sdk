@@ -3,7 +3,7 @@ import { asBool } from "../../core/util.js";
 import { setStationScalar, setScalar, hasCapability } from "./access.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
-import { bundleEntry, thingWrite } from "./bundle.js";
+import { bundleEntry, thingRead, thingWrite } from "./bundle.js";
 import { described } from "./thing-description.js";
 import type { Command } from "../../core/contracts.js";
 
@@ -122,58 +122,42 @@ function recordSetting(param: number, value: number, ctx: CommandContext): Comma
   return setStationScalar(param, value, ctx.channel);
 }
 
-/**
- * Camera models that are MAINS-powered yet still report the battery params as fixed sentinels, not a
- * real cell. They keep the `battery` capability — it owns the working-mode and recording settings,
- * which a mains camera genuinely has — but every read that describes a PHYSICAL CELL is withheld via
- * {@link notMainsCamera}, so they don't sprout a bogus battery %, a cell temperature, a state of
- * health or a solar harvest.
- *
- * Which reads those are is {@link CELL_PARAMS}, and {@link cellGated} applies this from it. The settings
- * beside them are deliberately NOT gated, and that split is the whole reason the capability stays
- * attached.
- *
- * **It FAILS OPEN.** A record carrying no `model` matches no prefix, so every cell read is published —
- * the same shape as any model this list does not name. That is the safer direction of the two (a real
- * battery camera never silently loses its charge) and it is why the list can only ever be a floor: a
- * device whose record is thin still shows the sentinels. A spec pins it so the behaviour is chosen
- * rather than inherited.
- *
- * It is also a STATIC fact about a model, not a live reading of what is powering the device. Nothing
- * here handles a unit whose supply can change — a camera moved onto a battery base, say. Moot for these
- * models, which have no cell to charge, and stated because the shape of the guard does not say so.
- *
- * T8425 (Floodlight Cam), T8419 (Indoor Cam, per the app's own mains-cam handling) and T8410 (Indoor
- * Cam Pan & Tilt) are mains-powered. T84A1 (Wall Light Cam S100) is a hardwired fixture that replaces a
- * wall light; the app files it under its `wallLight` family (T81A0/T84A1/T86P2, from its OTA-type
- * switch). T8423 (Floodlight Cam 2 Pro) has no battery and requires constant 110–240 V power per the
- * vendor's product FAQ. T8E00 (PoE S4), T8P00 (PoE E40) and T8P10 (PoE E41) are PoE-powered cameras
- * behind a T8N00 with no cell. T8416 (Indoor Cam S350) has no battery and runs from a 5 V USB-C supply.
- *
- * The same list decides the live-media and P2P-session power tier through {@link cameraPowerTier}: a
- * budget on a mains camera kills a continuous stream once it runs out (45 s plus 10 s grace).
- */
-const MAINS_CAMERA_MODELS = ["T8425", "T8419", "T8410", "T84A1", "T8423", "T8E00", "T8P00", "T8P10", "T8416"] as const;
+/** `APP_CMD_GET_POWER_SUPPLY_MODE`, the param the bundles read `device_power_supply_mode` from. */
+const POWER_SUPPLY_MODE = 6445;
 
 /**
- * Power tier of a camera for its live-media budget and standalone P2P session: `"battery"` only when it
- * resolved the `battery` capability AND is not a listed mains-only model, else `"wired"`.
+ * Power tier of a camera for its live-media budget and standalone P2P session, as the app's settings decide
+ * it: `"battery"` when it resolved the `battery` capability and has a cell, unless the description lists
+ * `device_power_supply_mode` and the device reports it on 6445: then a doorbell runs on its battery unless the
+ * mode is 5, any other camera only when it is 1. Without a description, the capability alone decides.
+ * A budget on a mains camera kills a continuous stream once it runs out (45 s plus 10 s grace).
  */
-export function cameraPowerTier(model: string | undefined, capabilities: ReadonlySet<string>): "wired" | "battery" {
-  return capabilities.has("battery") && notMainsCamera({ model }) ? "battery" : "wired";
+export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
+  if (!ctx.capabilities?.has("battery")) return "wired";
+  const raw = (p: number) => ctx.paramValue?.(p);
+  const reported = raw(POWER_SUPPLY_MODE) !== undefined && ctx.things?.properties.device_power_supply_mode;
+  const mode = reported ? thingRead("device_power_supply_mode", ctx, raw) : undefined;
+  const battery = mode === undefined ? hasCell(ctx) : ctx.capabilities.has("doorbell") ? mode !== "5" : mode === "1";
+  return battery ? "battery" : "wired";
 }
 
-/** False for a mains camera whose battery params are sentinels — gates every physical-cell read. */
-const notMainsCamera = (ctx: AvailabilityContext): boolean => {
-  const model = (ctx.model ?? "").toUpperCase();
-  return !MAINS_CAMERA_MODELS.some((prefix) => model.startsWith(prefix));
+/**
+ * Whether a camera has a cell, as the app's `isBattery` reads `device_is_battery_device`: its reported value,
+ * else the description's default. A description that does not list the flag has a cell when it lists
+ * `battery_value`. Gates every physical-cell read ({@link CELL_PARAMS}); the capability keeps the working-mode
+ * and recording settings a mains camera has. No description, or a device that is not a camera, hides nothing.
+ */
+const hasCell = (ctx: AvailabilityContext): boolean => {
+  if (!ctx.things || ctx.codec !== "camera") return true;
+  if (!ctx.things.properties.device_is_battery_device) return !!ctx.things.properties.battery_value;
+  return asBool(thingRead("device_is_battery_device", ctx, (p) => ctx.paramValue?.(p)));
 };
 
 /**
  * The params whose subject IS the physical cell — so every member reading one must carry
- * {@link notMainsCamera}.
+ * {@link hasCell}.
  *
- * The ONE place that fact is declared. {@link cellGated} applies {@link notMainsCamera} from this list
+ * The ONE place that fact is declared. {@link cellGated} applies {@link hasCell} from this list
  * when the table is built, so a member never states the gate itself: adding a cell read is adding its
  * param here, and there is no second place for it to be missing from.
  *
@@ -208,7 +192,7 @@ const chargeFrames = (ctx: AvailabilityContext) => Object.values(bundleEntry("po
 const readsTestWiring = (ctx: AvailabilityContext) => chargeFrames(ctx).some((f) => f.subCmd === TEST_WIRING);
 
 /**
- * Apply {@link notMainsCamera} to every member reading a {@link CELL_PARAMS} param, as the table is built.
+ * Apply {@link hasCell} to every member reading a {@link CELL_PARAMS} param, as the table is built.
  *
  * Applied rather than checked, so the gate cannot be omitted: a member declares its param and nothing
  * about mains power, and the two facts stay one declaration. The alternative — the gate on each member,
@@ -224,7 +208,7 @@ function cellGated<T extends Members>(members: T): T {
     const param = (m as { param?: unknown }).param;
     if (typeof param !== "number" || !CELL_PARAMS.includes(param)) return [name, m] as const;
     const own = (m as { available?: (ctx: AvailabilityContext) => boolean }).available;
-    const available = own ? (ctx: AvailabilityContext) => notMainsCamera(ctx) && own(ctx) : notMainsCamera;
+    const available = own ? (ctx: AvailabilityContext) => hasCell(ctx) && own(ctx) : hasCell;
     return [name, { ...(m as object), available }] as const;
   });
   return Object.fromEntries(gated) as T;
@@ -239,13 +223,13 @@ function cellGated<T extends Members>(members: T): T {
  * flag on its own param (`entrySensorBatState` 1552 / `motionSensorBatState` 1601), never a percentage,
  * which is the one member it gets (`batteryLow`). Keyed on the CODEC, not a model list: no security
  * sensor fuel-gauges a cell, so the whole family is covered the moment it resolves. Fails open — a record
- * with no resolved codec still publishes, the same safe direction as {@link notMainsCamera}.
+ * with no resolved codec still publishes, the same safe direction as {@link hasCell}.
  */
 const notSensor = (ctx: AvailabilityContext): boolean => ctx.codec !== "sensor";
 
 /**
  * Withhold every battery member but `sensorOnly` on the `sensor` codec, composing with any gate a member
- * already carries (the cell gate's {@link notMainsCamera}, `level`'s lock check). A sensor
+ * already carries (the cell gate's {@link hasCell}, `level`'s lock check). A sensor
  * then exposes its low-battery flag and nothing else — rather than a bogus percentage plus a dozen
  * `unknown` camera-power reads for params it never speaks.
  */
@@ -552,7 +536,7 @@ export const BATTERY: CapabilityModule = {
   /**
    * A reported battery-level param (1101) is the proof the device is battery-powered. A thing description
    * listing `battery_value` proves a battery before 1101 is reported. No mains camera lists it, and
-   * {@link notMainsCamera} still gates the per-member reads.
+   * {@link hasCell} still gates the per-member reads.
    */
   detection: {
     evidenceParams: [BATTERY_PARAM.BATTERY],
