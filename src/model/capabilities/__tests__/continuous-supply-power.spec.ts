@@ -14,31 +14,38 @@ import type { EufyDevice } from "../../../core/types.js";
  * A wired unit was given the battery budget, so its live stream was cut after the battery window and its
  * snapshots were never live.
  */
-const BATTERY_CAPS = new Set<Capability>(["camera", "battery"]);
+const BATTERY_CAPS = new Set<Capability>(["camera", "battery", "doorbell"]);
+const CAMERA_CAPS = new Set<Capability>(["camera", "battery"]);
 const WIRED = { 6254: "-505", 1293: "0", 6445: '{"power_source":5}', 1101: "90" };
 const ON_BATTERY = { 6254: "-505", 1293: "0", 6445: '{"power_source":1}', 1101: "75" };
 const reader = (params: Record<number, string>) => (param: number) => params[param];
 
 describe("power tier from the supply a unit reports (6445)", () => {
-  it("is wired when the unit reports a continuous supply", () => {
+  it("is wired when the doorbell reports 5, as the app's getIsBattery reads it", () => {
     expect(cameraPowerTier("T8214", BATTERY_CAPS, reader(WIRED))).toBe("wired");
+    expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: '{"source":5}' })), "under source").toBe("wired");
   });
 
-  it("stays battery for a unit on battery, on solar, or reporting nothing readable", () => {
+  it("keeps a doorbell on battery on any other supply, or reporting nothing readable", () => {
     expect(cameraPowerTier("T8214", BATTERY_CAPS, reader(ON_BATTERY))).toBe("battery");
-    expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: '{"power_source":3}' }))).toBe("battery");
+    for (const supply of [2, 3, 4]) {
+      const raw = `{"power_source":${supply}}`;
+      expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: raw })), raw).toBe("battery");
+    }
     expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: "" }))).toBe("battery");
     expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: "not json" }))).toBe("battery");
     expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({}))).toBe("battery");
     expect(cameraPowerTier("T8214", BATTERY_CAPS)).toBe("battery");
   });
 
-  it("is wired on the other supply the app offers continuous and pre-recording on", () => {
-    expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: '{"power_source":2}' }))).toBe("wired");
-  });
-
-  it("reads a supply sent under `source`", () => {
-    expect(cameraPowerTier("T8214", BATTERY_CAPS, reader({ 6445: '{"source":5}' }))).toBe("wired");
+  it("puts any other camera on battery only when it reports 1", () => {
+    expect(cameraPowerTier("T8162", CAMERA_CAPS, reader({ 6445: '{"power_source":1}' }))).toBe("battery");
+    expect(cameraPowerTier("T8162", CAMERA_CAPS, reader({ 6445: "" })), "an empty param is 1").toBe("battery");
+    for (const supply of [2, 3, 4, 5]) {
+      const raw = `{"power_source":${supply}}`;
+      expect(cameraPowerTier("T8162", CAMERA_CAPS, reader({ 6445: raw })), raw).toBe("wired");
+    }
+    expect(cameraPowerTier("T8162", CAMERA_CAPS, reader({}))).toBe("battery");
   });
 
   it("gives a wired unit's media egress the wired tier, and a battery unit's the battery tier", async () => {

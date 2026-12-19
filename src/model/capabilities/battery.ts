@@ -165,30 +165,32 @@ const MAINS_CAMERA_MODELS = ["T8425", "T8419", "T8410", "T84A1", "T8423", "T8E00
 const POWER_SUPPLY_MODE = 6445;
 
 /**
- * The 6445 values of a supply that keeps the device powered: the ones on which the app offers what only a
- * powered device can do. Every product whose settings bundle gates continuous or pre-recording on 6445 offers it
- * on 2 or 5 alone, and 5 is what the app labels "large charge".
+ * The app's `getIsBattery` on a device reporting 6445: a doorbell is on battery unless it reports 5, any other
+ * camera only when it reports 1. `undefined` when it reports none readable.
  */
-const CONTINUOUS_SUPPLIES: ReadonlySet<string> = new Set(["2", "5"]);
-
-/** Whether the device reports a continuous supply on 6445; `false` when it reports none or another one. */
-function suppliedContinuously(paramValue: ((param: number) => string | undefined) | undefined): boolean {
+function onBatteryBySupply(
+  paramValue: ((param: number) => string | undefined) | undefined,
+  doorbell: boolean,
+): boolean | undefined {
   const raw = paramValue?.(POWER_SUPPLY_MODE);
   const mode = raw === undefined ? undefined : powerSupplyMode(raw);
-  return mode !== undefined && CONTINUOUS_SUPPLIES.has(mode);
+  if (mode === undefined) return undefined;
+  return doorbell ? mode !== "5" : mode === "1";
 }
 
 /**
  * Power tier of a camera for its live-media budget and standalone P2P session: `"battery"` only when it
- * resolved the `battery` capability AND is not a listed mains-only model AND does not report a continuous
- * supply on 6445 (`paramValue`, the device's last reported raw values), else `"wired"`.
+ * resolved the `battery` capability AND is not a listed mains-only model AND, where it reports 6445
+ * (`paramValue`, the device's last reported raw values), is on battery by {@link onBatteryBySupply}, else `"wired"`.
  */
 export function cameraPowerTier(
   model: string | undefined,
   capabilities: ReadonlySet<string>,
   paramValue?: (param: number) => string | undefined,
 ): "wired" | "battery" {
-  return capabilities.has("battery") && notMainsCamera({ model }) && !suppliedContinuously(paramValue)
+  return capabilities.has("battery") &&
+    notMainsCamera({ model }) &&
+    (onBatteryBySupply(paramValue, capabilities.has("doorbell")) ?? true)
     ? "battery"
     : "wired";
 }
