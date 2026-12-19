@@ -1,7 +1,7 @@
 import { DeviceType } from "../device-types.js";
 import { setJson, setPayload } from "./access.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
-import { bundled } from "./bundle.js";
+import { bundled, bundleEntry, thingWrite } from "./bundle.js";
 import type { CapabilityModule, InboundSignal, CapabilityEvent, CommandContext } from "./types.js";
 import type { Command } from "../../core/contracts.js";
 
@@ -432,6 +432,15 @@ export const PTZ_MEMBERS = {
         sink.dispatch(rotateCommand("sweep", ctx)),
     "Pan a full 360° (room scan).",
     (ctx) => ROTATE360_MODELS.has(ctx.model ?? ""),
+  ),
+
+  /** Calibrate the pan and tilt motors with the frame the product's bundle builds for `ptz_calibrate`. */
+  calibrate: method(
+    ({ ctx, sink }) =>
+      (): Promise<void> =>
+        sink.dispatch(thingWrite("ptz_calibrate", "{}", ctx)!),
+    "Calibrate the pan and tilt motors.",
+    (ctx) => !!bundleEntry("ptz_calibrate", ctx)?.write,
   ),
 
   /**
