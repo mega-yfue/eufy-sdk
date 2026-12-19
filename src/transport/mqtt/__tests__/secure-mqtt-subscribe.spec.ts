@@ -10,6 +10,7 @@ import type { EufyDevice } from "../../../core/types.js";
  */
 type FakeClient = EventEmitter & {
   end: ReturnType<typeof vi.fn>;
+  publishAsync: ReturnType<typeof vi.fn>;
   subscribeAsync: ReturnType<typeof vi.fn>;
 };
 const fakeClients: FakeClient[] = [];
@@ -30,6 +31,7 @@ vi.mock("mqtt", () => ({
     connect: vi.fn(() => {
       const client = new EventEmitter() as FakeClient;
       client.end = vi.fn();
+      client.publishAsync = vi.fn(async () => {});
       client.subscribeAsync = vi.fn((topic: string | string[]) => suback(Array.isArray(topic) ? topic : [topic]));
       fakeClients.push(client);
       return client;
@@ -95,6 +97,25 @@ describe("SecureMqtt.subscribeDevice — a partly refused line", () => {
     ]);
 
     await expect(m.subscribeDevice(VACUUM)).rejects.toThrow(/every topic denied on credential scope "eufy_mega"/);
+  });
+
+  it("subscribes a security device whose subscribe failed again before publishing to it, as the app's doPublish", async () => {
+    const { m, client } = await connected();
+    const lock = { sn: "T8500P0000000000", model: "T8500", category: "eufy_security" } as unknown as EufyDevice;
+    broken = new Error("client disconnecting");
+    await expect(m.subscribeDevice(lock)).rejects.toThrow("client disconnecting");
+    broken = undefined;
+
+    await m.publish(`cmd/eufy_security/T8500/${lock.sn}/req`, "{}");
+    await m.publish(`cmd/eufy_security/T8500/${lock.sn}/req`, "{}");
+
+    expect(client.subscribeAsync.mock.calls.map(([t]) => t)).toEqual([
+      `cmd/eufy_security/T8500/${lock.sn}/res`,
+      `cmd/eufy_security/T8500/${lock.sn}/res`,
+    ]);
+    expect(client.subscribeAsync.mock.invocationCallOrder[1]).toBeLessThan(
+      client.publishAsync.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("rethrows a failure that carries no SUBACK", async () => {
