@@ -542,6 +542,13 @@ describe("decodeConsumableHours (ConsumableRuntime parts)", () => {
   it("is undefined when the runtime wrapper is missing altogether", () => {
     expect(decodeConsumableHours(frame(sub(SIDE_BRUSH, int(1, 5))), byteCodec, SIDE_BRUSH)).toBeUndefined();
   });
+
+  it("reads a Duration carrying durMins (field 22) as hours", () => {
+    const minutes = report([...sub(SIDE_BRUSH, int(22, 5400)), ...sub(MOP, int(22, 90)), ...sub(7, [])]);
+    expect(decodeConsumableHours(minutes, byteCodec, SIDE_BRUSH)).toBe(90);
+    expect(decodeConsumableHours(minutes, byteCodec, MOP)).toBe(1.5);
+    expect(decodeConsumableHours(minutes, byteCodec, 7)).toBe(0);
+  });
 });
 
 describe("decodeDoNotDisturb (Undisturbed.sw → doNotDisturb)", () => {

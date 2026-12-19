@@ -1483,8 +1483,8 @@ export function decodeUnisettingTopLevel(
  * **8 and 9 are deliberately unused by the vendor.** Do not renumber around the gap: the parts after it
  * really do sit at 10 and 11, and closing the hole would silently read the wrong counter.
  *
- * Each part is a `Duration { uint32 duration = 1 }` carrying HOURS USED, counting up. The vendor does
- * not send a percentage remaining and this does not invent one — a life expectancy per part is a
+ * Each part is a `Duration` carrying the time used, counting up: hours in `duration` (field 1), or
+ * minutes in `durMins` (field 22). The vendor does not send a percentage remaining and this does not invent one — a life expectancy per part is a
  * calibration, not something the device reports.
  */
 const CONSUMABLE_FIELD = {
@@ -1506,6 +1506,8 @@ const CONSUMABLE_FIELD = {
   DIRTY_WATERFILTER: 11,
   /** `duration` within a `Duration`, in hours. */
   DURATION: 1,
+  /** `durMins` within a `Duration`, in minutes. */
+  DUR_MINS: 22,
 } as const;
 
 /**
@@ -1572,6 +1574,9 @@ export function encodeConsumableReset(part: ConsumablePart): string {
  * A present-but-empty `Duration` reads as `0`, not as missing: a part fitted and never run has no hours
  * on it, and proto3 omits the zero. An absent `Duration` is `undefined` — this robot does not track
  * that part, which is a real answer for a model that does not have one.
+ *
+ * A `Duration` carrying `durMins` rather than `duration` is converted to hours, so the answer may be
+ * fractional.
  * @internal
  */
 export function decodeConsumableHours(
@@ -1585,9 +1590,12 @@ export function decodeConsumableHours(
   if (runtime?.kind !== "bytes") return undefined;
   const part = codec.nested(runtime.value)?.find((f) => f.field === field);
   if (part?.kind !== "bytes") return undefined;
-  const duration = codec.nested(part.value)?.find((f) => f.field === CONSUMABLE_FIELD.DURATION);
-  if (duration === undefined) return 0;
-  return duration.kind === "int" ? Number(duration.value) : undefined;
+  const duration = codec.nested(part.value);
+  const hours = duration?.find((f) => f.field === CONSUMABLE_FIELD.DURATION);
+  if (hours !== undefined) return hours.kind === "int" ? Number(hours.value) : undefined;
+  const minutes = duration?.find((f) => f.field === CONSUMABLE_FIELD.DUR_MINS);
+  if (minutes !== undefined) return minutes.kind === "int" ? Number(minutes.value) / 60 : undefined;
+  return 0;
 }
 
 /**
