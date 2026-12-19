@@ -94,7 +94,7 @@ import {
   houseArmingState,
   type ArmingMode,
 } from "../model/capabilities/arming.js";
-import { DeviceRegistry, recordString, type DeviceRecord, type ParamChange } from "./device-registry.js";
+import { DeviceRegistry, recordString, thingCode, type DeviceRecord, type ParamChange } from "./device-registry.js";
 import { PushRepeats } from "./push-repeats.js";
 import type {
   EufyMegaOptions,
@@ -393,7 +393,7 @@ export class EufyMega extends EventEmitter {
         return (
           device &&
           liveFrames(
-            device.model,
+            thingCode(device),
             parentSn,
             [parent?.params, device.params],
             typeof firmware === "string" ? firmware : undefined,
@@ -1206,7 +1206,7 @@ export class EufyMega extends EventEmitter {
       return typeof v === "string" ? v : "";
     };
     const live = device?.model
-      ? rtcLiveFrames(device.model, route.stationSn, { own: firmware(sn), parent: firmware(route.stationSn) })
+      ? rtcLiveFrames(thingCode(device), route.stationSn, { own: firmware(sn), parent: firmware(route.stationSn) })
       : undefined;
     return this.rtc.mediaProviderFor({ ...route, cameraSn: sn, channel, live, ...(sensors && { sensors }) });
   }
