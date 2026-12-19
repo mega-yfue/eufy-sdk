@@ -1504,6 +1504,8 @@ const CONSUMABLE_FIELD = {
   DUSTBAG: 7,
   DIRTY_WATERTANK: 10,
   DIRTY_WATERFILTER: 11,
+  ROB_DIRTY_WATER_BASIN: 41,
+  STA_FILTER_TRAY: 43,
   /** `duration` within a `Duration`, in hours. */
   DURATION: 1,
   /** `durMins` within a `Duration`, in minutes. */
@@ -2432,6 +2434,32 @@ export const VACUUM_CLEAN_MEMBERS = {
       decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.DIRTY_WATERFILTER),
     decodedKind: "hours",
     description: "Waste-water-filter hours — ConsumableRuntime.dirty_waterfilter (DP 168, Raw protobuf).",
+  },
+  /**
+   * Hours since the robot's own dirty-water basin was last cleaned.
+   */
+  robDirtyWaterBasinHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.ROB_DIRTY_WATER_BASIN),
+    decodedKind: "hours",
+    description: "Robot dirty-water-basin hours — ConsumableRuntime.rob_dirty_water_basin (DP 168, Raw protobuf).",
+  },
+  /**
+   * Hours since the station's filter tray was last cleaned.
+   */
+  staFilterTrayHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.STA_FILTER_TRAY),
+    decodedKind: "hours",
+    description: "Station filter-tray hours — ConsumableRuntime.sta_filter_tray (DP 168, Raw protobuf).",
   },
   /**
    * Do-not-disturb — when on, the robot suppresses its voice announcements.
