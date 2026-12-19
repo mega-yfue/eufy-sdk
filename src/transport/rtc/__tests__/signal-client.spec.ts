@@ -267,7 +267,7 @@ describe("RtcSignalClient servers", () => {
     avgRtt,
   });
   const expired = { aes: "A".repeat(16), contactId: "synthetic-contact", addr: "192.0.2.7", authTimestamp: 1 };
-  let sent: { socket: Socket; host: string; kind: number }[];
+  let sent: { socket: Socket; host: string; port: number; kind: number }[];
   let client: RtcSignalClient;
   beforeEach(() => {
     sent = [];
@@ -275,10 +275,11 @@ describe("RtcSignalClient servers", () => {
     vi.spyOn(Socket.prototype, "send").mockImplementation(function (
       this: Socket,
       msg: unknown,
-      _p: unknown,
+      port: unknown,
       host: unknown,
     ) {
-      sent.push({ socket: this, host: host as string, kind: parseRtcDatagram(msg as Buffer)!.header.readUInt16LE(4) });
+      const kind = parseRtcDatagram(msg as Buffer)!.header.readUInt16LE(4);
+      sent.push({ socket: this, host: host as string, port: port as number, kind });
     } as never);
   });
   afterEach(() => {
@@ -363,33 +364,33 @@ describe("RtcSignalClient servers", () => {
     return { uuid, call, signalling: sent.slice(n).filter((s) => s.socket !== call.socket) };
   }
 
-  it("a CALL without Trying hangs up after 5 s, then 10 s, each time logging in on the best other server", async () => {
+  it("a CALL without Trying hangs up after 5, 10, then 20 s: the server's two other ports, then a login on the next", async () => {
     const hangups = await failover();
     const a = unanswered(4_999);
-    expect([a.call.host, hangups]).toEqual(["192.0.2.3", []]);
+    expect([a.call.host, a.call.port, hangups]).toEqual(["192.0.2.3", 5062, []]);
     vi.advanceTimersByTime(1);
     expect(hangups).toEqual([a.uuid]);
-    const b = unanswered(9_999);
-    expect(b.call.host).toBe("192.0.2.5");
-    expect(b.signalling).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(hangups).toEqual([a.uuid, b.uuid]);
-    const regs = sent.filter((s) => s.kind === 1);
-    expect(regs.map((s) => s.host)).toEqual(["192.0.2.5", "192.0.2.7"]);
-    expect(regs[1]!.socket).not.toBe(regs[0]!.socket);
+    const b = unanswered(10_000);
+    const c = unanswered(20_000);
+    expect([b.call.host, c.call.host, [b.call.port, c.call.port].sort()]).toEqual([
+      "192.0.2.3",
+      "192.0.2.3",
+      [15062, 55062],
+    ]);
+    expect([...b.signalling, hangups.length]).toEqual([3]);
+    expect(c.signalling.map((s) => `${s.kind} ${s.host}:${s.port}`)).toEqual(["1 192.0.2.5:5062"]);
   });
 
   it("30 s of CALLs without Trying since the last login rediscover from the DNS server", async () => {
     await failover();
-    unanswered(5_000);
-    unanswered(10_000);
+    for (const ms of [5_000, 10_000, 20_000, 20_000, 20_000]) unanswered(ms);
     const c = unanswered(20_000);
     expect(c.signalling.map((s) => `${s.kind} ${s.host}`)).toEqual(["9 192.0.2.9"]);
   });
 
   it("during a fail run, a DISCOVER reply that adds servers switches to the best other one", async () => {
     await failover();
-    unanswered(8_000);
+    for (const ms of [5_000, 10_000, 23_000]) unanswered(ms);
     discoverReply(sent.at(-1)!.socket, "self", ["192.0.2.1"]);
     expect(sent.filter((s) => s.kind === 1).map((s) => s.host)).toEqual(["192.0.2.5", "192.0.2.5", "192.0.2.1"]);
   });
