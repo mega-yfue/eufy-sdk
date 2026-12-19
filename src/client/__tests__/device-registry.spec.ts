@@ -478,6 +478,71 @@ describe("DeviceRegistry", () => {
       expect((await reg.pollChanges()).params).toEqual([]);
     });
 
+    it("seeds lock readings only, without adding roster or liveness events to the first poll", async () => {
+      const bolt = (value: string) =>
+        rawDevice("B", {
+          device_model: "T8506",
+          device_type: 184,
+          params: [{ param_type: 6000, param_value: value }],
+        });
+      const camera = (value: string) => dev([{ param_type: 1101, param_value: value }]);
+      const reg = new DeviceRegistry({
+        mega: seq([
+          [bolt("3"), camera("88"), rawDevice("C")],
+          [bolt("4"), camera("75"), rawDevice("D")],
+          [bolt("4"), camera("68"), rawDevice("E")],
+        ]),
+        onError: () => {},
+      });
+      await reg.getDevices(false);
+      reg.retainInitialLockParams();
+      await reg.getDevices(false);
+      reg.retainInitialLockParams();
+      const diff = await reg.pollChanges();
+      expect(diff.params).toMatchObject([{ deviceSn: "B", paramType: 6000, from: "3", to: "4" }]);
+      expect(diff.added).toEqual([]);
+      expect(diff.removed).toEqual([]);
+      expect(diff.reported).toEqual([]);
+    });
+
+    it.each([1101, 6001])("reports a lock battery change on the first poll for param %i", async (key) => {
+      const lock = (battery: string) =>
+        rawDevice("B", {
+          device_model: "T8506",
+          device_type: 184,
+          params: [
+            { param_type: 6000, param_value: "4" },
+            { param_type: key, param_value: battery },
+          ],
+        });
+      const reg = new DeviceRegistry({ mega: seq([[lock("75")], [lock("74")]]), onError: () => {} });
+      await reg.getDevices(false);
+      reg.retainInitialLockParams();
+      expect((await reg.pollChanges()).params).toMatchObject([{ deviceSn: "B", paramType: key, from: "75", to: "74" }]);
+      expect((await reg.pollChanges()).params).toEqual([]);
+    });
+
+    it.each([true, false])("compares across missing bolt readings only when opted in (%s)", async (enabled) => {
+      const record = (value?: string) =>
+        rawDevice("B", {
+          device_model: "T8506",
+          device_type: 184,
+          params: value === undefined ? [] : [{ param_type: 6000, param_value: value }],
+        });
+      const reg = new DeviceRegistry({
+        mega: seq([[record("4")], [record("4")], [record()], [record()], [record("3")], [record("3")]]),
+        onError: () => {},
+      });
+      await reg.getDevices(false);
+      if (enabled) reg.retainInitialLockParams();
+      for (let i = 0; i < 3; i++) expect((await reg.pollChanges()).params).toEqual([]);
+      expect(reg.list()[0]?.params?.[6000]).toBeUndefined();
+      const changes = (await reg.pollChanges()).params;
+      expect(changes).toHaveLength(enabled ? 1 : 0);
+      if (enabled) expect(changes[0]).toMatchObject({ deviceSn: "B", paramType: 6000, from: "4", to: "3" });
+      expect((await reg.pollChanges()).params).toEqual([]);
+    });
+
     it("reports a changed param with from/to and the post-change param map", async () => {
       const reg = new DeviceRegistry({
         mega: seq([

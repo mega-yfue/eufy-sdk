@@ -327,6 +327,9 @@ export class EufyMega extends EventEmitter {
   private readonly mapStores = new Map<string, VacuumMapStore>();
   /** Re-armed after each cloud-param poll; cancelled by {@link disconnect}. */
   private readonly pollTimer = new Timer();
+  /** An earlier regular poll may run before a dispatched write reaches the cloud. */
+  private nextPollAt = 0;
+  private writeRefreshAt?: number;
   /** Armed while a failed push bring-up waits to be retried; cancelled by {@link disconnect}. */
   private readonly pushRetryTimer = new Timer();
   /**
@@ -1055,7 +1058,9 @@ export class EufyMega extends EventEmitter {
    * refused or unanswered changes nothing here. Answers whether the device answered with success.
    */
   private async routeAndReflect(sn: string, cmd: Command): Promise<boolean> {
+    const epoch = this.realtimeEpoch;
     const answered = await this.routeCommand(sn, cmd);
+    if (epoch === this.realtimeEpoch && commandObservation(cmd)?.refreshAfterSend) this.requestWritePoll();
     if (cmd.next && answered) await this.routeAndReflect(sn, cmd.next);
     if (!answered) return false;
     const reflected = commandReflection(cmd);
@@ -1551,9 +1556,23 @@ export class EufyMega extends EventEmitter {
   private schedulePoll(epoch = this.realtimeEpoch): void {
     const every = this.opts.pollMs ?? DEFAULT_POLL_MS;
     if (every <= 0 || epoch !== this.realtimeEpoch) return;
-    this.pollTimer.arm(every, () => {
+    if (this.opts.refreshAfterLockCommand) this.registry.retainInitialLockParams();
+    const now = Date.now();
+    const deadline = Math.min(now + every, this.writeRefreshAt ?? Infinity);
+    if (this.pollTimer.pending && this.nextPollAt <= deadline) return;
+    this.nextPollAt = deadline;
+    this.pollTimer.arm(Math.max(0, deadline - now), () => {
+      if (this.writeRefreshAt !== undefined && deadline >= this.writeRefreshAt) this.writeRefreshAt = undefined;
       void this.pollOnce().finally(() => this.schedulePoll(epoch));
     });
+  }
+
+  /** A dispatch may have no reply. Give the cloud time to settle and let the ordinary diff supply state. */
+  private requestWritePoll(): void {
+    if (!this.opts.refreshAfterLockCommand || this.opts.autoRealtime === false || this.pollIntervalMs <= 0) return;
+    this.writeRefreshAt = Date.now() + 8000;
+    // If a poll is running, its finally block will pick up the deadline. Never start a second loop.
+    if (this.pollTimer.pending) this.schedulePoll();
   }
 
   /** The effective cloud poll interval in ms — the configured {@link EufyMegaOptions.pollMs} or the default. */
@@ -1571,6 +1590,7 @@ export class EufyMega extends EventEmitter {
   setPollInterval(ms: number): void {
     this.opts.pollMs = ms;
     this.pollTimer.cancel();
+    this.writeRefreshAt = undefined;
     this.schedulePoll();
   }
 
@@ -2629,6 +2649,7 @@ export class EufyMega extends EventEmitter {
    */
   private async teardownRealtime(): Promise<void> {
     this.pollTimer.cancel();
+    this.writeRefreshAt = undefined;
     this.pushRetryTimer.cancel();
     for (const { timer } of this.stationReopens.values()) timer.cancel();
     this.stationReopens.clear();

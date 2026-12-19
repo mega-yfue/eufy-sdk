@@ -18,6 +18,7 @@ import {
 import { parseAiotDpReport } from "../transport/mqtt/dp-codec.js";
 import { classifyDevice, type DeviceClass, type EufyDevice, type RealtimeKind } from "../core/types.js";
 import { inspectParams, resolveDevice, type Capability, type Codec, type DeviceInspection } from "../model/index.js";
+import { lockPollBaseline } from "../model/capabilities/lock.js";
 import { parseThingsList, resolveThing, type ThingDescription } from "../model/capabilities/thing-description.js";
 
 /**
@@ -276,6 +277,9 @@ export class DeviceRegistry {
    * cannot tell the difference and the cost is one shallow copy per device per pass.
    */
   private pollSnapshot?: { devices: Map<string, PolledState>; complete: boolean };
+  private retainBoltComparison = false;
+  /** Lock params before the first poll. This inventory is never used to infer roster or liveness events. */
+  private initialLockParams?: Map<string, Record<number, string>>;
 
   constructor(deps: DeviceRegistryDeps) {
     this.mega = deps.mega;
@@ -386,6 +390,17 @@ export class DeviceRegistry {
     return this.devices;
   }
 
+  /** Keep the startup readings stable across unrelated device-list refreshes before the first poll. */
+  retainInitialLockParams(): void {
+    this.retainBoltComparison = true;
+    if (this.pollSnapshot || this.initialLockParams || !this.devices.length) return;
+    this.initialLockParams = new Map();
+    for (const dev of this.devices) {
+      const baseline = lockPollBaseline(() => this.capsOf(dev), dev.params, "startup");
+      if (baseline) this.initialLockParams.set(dev.sn, baseline);
+    }
+  }
+
   /**
    * Re-fetch the device list once and report what changed: params whose VALUE moved, plus devices that
    * joined or left the account.
@@ -409,6 +424,9 @@ export class DeviceRegistry {
    * The very first pass reports no additions at all — the whole account is the baseline, not a
    * pairing burst. {@link getDevices} enumerates what exists.
    *
+   * Opted-in locks keep the last known bolt value only in the comparison snapshot across omitted readings.
+   * The returned device record never acquires a value the current response omitted. Removal drops the baseline.
+   *
    * The poll reads no params: the app reads them on cold start and resume, never on a timer, and a timed read
    * wakes every standalone battery camera.
    */
@@ -420,14 +438,14 @@ export class DeviceRegistry {
     const devices = await this.getDevices(false);
     for (const dev of devices) {
       const prev = base?.devices.get(dev.sn);
-      if (!prev) {
+      const was = prev?.params ?? this.initialLockParams?.get(dev.sn);
+      if (!was) {
         if (base?.complete) added.push(dev);
         continue;
       }
-      if (dev.lastSeenMs !== undefined && (prev.lastSeenMs === undefined || dev.lastSeenMs > prev.lastSeenMs))
+      if (prev && dev.lastSeenMs !== undefined && (prev.lastSeenMs === undefined || dev.lastSeenMs > prev.lastSeenMs))
         reported.push(dev);
       const now = dev.params ?? {};
-      const was = prev.params ?? {};
       for (const [key, to] of Object.entries(now)) {
         const paramType = Number(key);
         const from = was[paramType];
@@ -439,10 +457,18 @@ export class DeviceRegistry {
       this.lastRefreshPartial || !base
         ? []
         : [...base.devices.entries()].filter(([sn]) => !present.has(sn)).map(([, state]) => state.device);
+    const snapshot = new Map<string, PolledState>();
+    for (const device of devices) {
+      const prior = base?.devices.get(device.sn)?.params ?? this.initialLockParams?.get(device.sn);
+      const retained =
+        this.retainBoltComparison && prior ? lockPollBaseline(() => this.capsOf(device), prior, "omission") : undefined;
+      snapshot.set(device.sn, { device, lastSeenMs: device.lastSeenMs, params: { ...retained, ...device.params } });
+    }
     this.pollSnapshot = {
-      devices: new Map(devices.map((d) => [d.sn, { device: d, lastSeenMs: d.lastSeenMs, params: { ...d.params } }])),
+      devices: snapshot,
       complete: !this.lastRefreshPartial,
     };
+    this.initialLockParams = undefined;
     return { params, added, removed, reported };
   }
 
