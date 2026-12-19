@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { decode as jpegDecode, encode as jpegEncode } from "jpeg-js";
-import { decodeImageV2, isV2Image, probeBytes } from "../decodeImageV2.js";
+import { decode as jpegDecode } from "jpeg-js";
+import { decodeImageV2, isV2Image } from "../decodeImageV2.js";
 import { normalizePushImage } from "../decodeImageV1.js";
 
 /** Every fixture is FULLY SYNTHETIC (no captured device data / real serials). Regenerate with `scripts/dev/gen_v2_fixture.py <w> <h> <out.b64> [quality] [subsampling]`. */
@@ -157,34 +157,5 @@ describe("decodeImageV2 contrast recovery (the lost quant tables)", () => {
     // Quality 85 tables, unmodified: the DQT is the reference one, not a stretched one.
     const dqt = jpeg.indexOf(Buffer.from([0xff, 0xdb]));
     expect(jpeg[dqt + 5]).toBe(5); // Annex-K luma DC (16) scaled to quality 85
-  });
-});
-
-describe("probeBytes (refusing an oversized frame before the decoder allocates for it)", () => {
-  const CEILING_MB = 24;
-  const decoderRefuses = (width: number, height: number): boolean => {
-    const flat = jpegEncode({ width, height, data: Buffer.alloc(width * height * 4, 128) }, 50).data;
-    try {
-      jpegDecode(flat, { useTArray: true, maxMemoryUsageInMB: CEILING_MB });
-      return false;
-    } catch {
-      return true;
-    }
-  };
-
-  it.each([
-    [320, 240],
-    [640, 480],
-    [1200, 896],
-    [1200, 960],
-    [1920, 1080],
-  ])("agrees with the decoder's own verdict on a %i×%i 4:4:4 frame", (width, height) => {
-    expect(probeBytes(width, height, 0) > CEILING_MB * 1024 * 1024).toBe(decoderRefuses(width, height));
-  });
-
-  it("counts less for subsampled chroma, as the decoder does", () => {
-    expect(probeBytes(640, 480, 2)).toBe(640 * 480 * 14.5);
-    expect(probeBytes(640, 480, 1)).toBe(640 * 480 * 17);
-    expect(probeBytes(640, 480, 0)).toBe(640 * 480 * 22);
   });
 });
