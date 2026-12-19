@@ -327,6 +327,17 @@ const asInt = (v: unknown, fallback: number): number => {
 };
 
 /**
+ * `APP_CMD_GET_POWER_SUPPLY_MODE` (6445) as the app's `device_power_supply_mode` parses it: the JSON's
+ * `power_source`, else `source`, as an integer (1 when neither is one), and 1 for an empty value; absent for a
+ * value that is not JSON.
+ */
+export function powerSupplyMode(raw: string): string | undefined {
+  if (raw === "") return "1";
+  const parsed = json(raw) as Raw | undefined;
+  return parsed === undefined ? undefined : String(asInt(parsed?.power_source ?? parsed?.source, 1));
+}
+
+/**
  * The value of another property, for `associated_field`: what the product's settings bundle parses it to
  * from a reported param, as the app compares it (a string). The same in every bundle that defines it; an
  * identifier not listed, or whose param is not reported, compares an empty value.
@@ -342,14 +353,8 @@ const ASSOCIATED: Readonly<Record<string, (params: Readonly<Record<number, strin
     if (parsed === undefined) return String(asInt(v, 0));
     return content(parsed) ?? JSON.stringify(parsed);
   },
-  /** `APP_CMD_GET_POWER_SUPPLY_MODE` (6445): its JSON `power_source`, else `source`, as an integer; 1 when empty. */
-  device_power_supply_mode: (p) => {
-    const v = p[6445];
-    if (v === undefined) return undefined;
-    if (v === "") return "1";
-    const parsed = json(v) as Raw | undefined;
-    return parsed === undefined ? undefined : String(asInt(parsed?.power_source ?? parsed?.source, 1));
-  },
+  /** `APP_CMD_GET_POWER_SUPPLY_MODE` (6445), by {@link powerSupplyMode}. */
+  device_power_supply_mode: (p) => (p[6445] === undefined ? undefined : powerSupplyMode(p[6445])),
 };
 
 /**

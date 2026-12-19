@@ -1839,7 +1839,7 @@ export class EufyMega extends EventEmitter {
       category: d.category,
       params: d.params ?? {},
     }).capabilities;
-    return cameraPowerTier(d.model, new Set(caps));
+    return cameraPowerTier(d.model, new Set(caps), (param) => d.params?.[param]);
   }
 
   /**

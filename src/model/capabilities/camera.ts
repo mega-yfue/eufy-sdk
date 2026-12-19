@@ -184,11 +184,12 @@ const ANTI_THEFT = bundled(["anti_theft_detection_switch"], CAMERA_CMD.EAS_SWITC
 /**
  * How this camera is powered, as every media egress needs to be told: a battery device is streamed
  * under a budget, a wired one unbounded. Read off the resolved capabilities, except that a
- * mains-only model (see `cameraPowerTier` in battery.ts) is wired even with `battery` resolved. Given
+ * mains-only model, or a unit the app counts off battery by its 6445 supply (see `cameraPowerTier` in battery.ts),
+ * is wired even with `battery` resolved. Given
  * to EVERY egress, since any of them may be the call that creates the shared source.
  */
 function poweredOf(ctx: CommandContext): "wired" | "battery" {
-  return cameraPowerTier(ctx.model, ctx.capabilities ?? new Set());
+  return cameraPowerTier(ctx.model, ctx.capabilities ?? new Set(), ctx.paramValue);
 }
 
 /**

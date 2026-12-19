@@ -3,7 +3,7 @@ import { asBool } from "../../core/util.js";
 import { setStationScalar, setPayload, setScalar, hasCapability } from "./access.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
-import { described } from "./thing-description.js";
+import { described, powerSupplyMode } from "./thing-description.js";
 import type { Command } from "../../core/contracts.js";
 
 /**
@@ -158,11 +158,41 @@ function recordSetting(param: number, value: number, ctx: CommandContext): Comma
 const MAINS_CAMERA_MODELS = ["T8425", "T8419", "T8410", "T84A1", "T8423", "T8E00", "T8P00", "T8P10", "T8416"] as const;
 
 /**
- * Power tier of a camera for its live-media budget and standalone P2P session: `"battery"` only when it
- * resolved the `battery` capability AND is not a listed mains-only model, else `"wired"`.
+ * The supply a device reports on `APP_CMD_GET_POWER_SUPPLY_MODE` (6445), the app's `device_power_supply_mode`,
+ * decoded by {@link powerSupplyMode}. The app labels its values 1 battery, 3 USB solar, 4 "small charge" and
+ * 5 "large charge".
  */
-export function cameraPowerTier(model: string | undefined, capabilities: ReadonlySet<string>): "wired" | "battery" {
-  return capabilities.has("battery") && notMainsCamera({ model }) ? "battery" : "wired";
+const POWER_SUPPLY_MODE = 6445;
+
+/**
+ * The app's `getIsBattery` on a device reporting 6445: a doorbell is on battery unless it reports 5, any other
+ * camera only when it reports 1. `undefined` when it reports none readable.
+ */
+function onBatteryBySupply(
+  paramValue: ((param: number) => string | undefined) | undefined,
+  doorbell: boolean,
+): boolean | undefined {
+  const raw = paramValue?.(POWER_SUPPLY_MODE);
+  const mode = raw === undefined ? undefined : powerSupplyMode(raw);
+  if (mode === undefined) return undefined;
+  return doorbell ? mode !== "5" : mode === "1";
+}
+
+/**
+ * Power tier of a camera for its live-media budget and standalone P2P session: `"battery"` only when it
+ * resolved the `battery` capability AND is not a listed mains-only model AND, where it reports 6445
+ * (`paramValue`, the device's last reported raw values), is on battery by {@link onBatteryBySupply}, else `"wired"`.
+ */
+export function cameraPowerTier(
+  model: string | undefined,
+  capabilities: ReadonlySet<string>,
+  paramValue?: (param: number) => string | undefined,
+): "wired" | "battery" {
+  return capabilities.has("battery") &&
+    notMainsCamera({ model }) &&
+    (onBatteryBySupply(paramValue, capabilities.has("doorbell")) ?? true)
+    ? "battery"
+    : "wired";
 }
 
 /** False for a mains camera whose battery params are sentinels — gates every physical-cell read. */
@@ -330,9 +360,10 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
       "decode. 0/2 = not charging; a solar/USB charge (incl. a built-in solar panel, which reads 4) is non-zero.",
   },
   /**
-   * 1293 is the READABLE indicator (6445 is write-only/cloud-hidden): 0 = Battery,
-   * 1 = External Solar Panel. Values beyond 0/1 (some models report 5) read as `undefined` — `enumValues`
-   * holds only those two.
+   * 1293 is the configured charge mode: 0 = Battery, 1 = External Solar Panel. Values beyond 0/1 (some models
+   * report 5) read as `undefined` — `enumValues` holds only those two. The supply the device reports is 6445
+   * (`powerSourceInfo`), which the cloud record carries in `params` and the settings bundle reads as
+   * `device_power_supply_mode`; {@link cameraPowerTier} reads it.
    *
    * The write is the product's settings-bundle builder for `power_charge_mode`, {@link POWER_CHARGE_BUILDER};
    * the setter accepts a NAME as well as the index the getter answers. Only the 1350 `{charge_mode}` is
