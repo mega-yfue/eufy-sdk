@@ -396,7 +396,7 @@ export class DeviceRegistry {
     if (this.pollSnapshot || this.initialLockParams || !this.devices.length) return;
     this.initialLockParams = new Map();
     for (const dev of this.devices) {
-      const baseline = lockPollBaseline(() => this.capsOf(dev), dev.params);
+      const baseline = lockPollBaseline(() => this.capsOf(dev), dev.params, "startup");
       if (baseline) this.initialLockParams.set(dev.sn, baseline);
     }
   }
@@ -461,7 +461,7 @@ export class DeviceRegistry {
     for (const device of devices) {
       const prior = base?.devices.get(device.sn)?.params ?? this.initialLockParams?.get(device.sn);
       const retained =
-        this.retainBoltComparison && prior ? lockPollBaseline(() => this.capsOf(device), prior) : undefined;
+        this.retainBoltComparison && prior ? lockPollBaseline(() => this.capsOf(device), prior, "omission") : undefined;
       snapshot.set(device.sn, { device, lastSeenMs: device.lastSeenMs, params: { ...retained, ...device.params } });
     }
     this.pollSnapshot = {

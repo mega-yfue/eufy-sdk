@@ -530,14 +530,25 @@ function notifyReport(signal: InboundSignal): Record<string, unknown> | undefine
   return { slBattery: tag(0xa1), slState: tag(0xa2) };
 }
 
-/** Only a known bolt position can serve as a reference when a cloud response omits the reading. */
+/** Compare known lock readings on startup. Across later omissions only the bolt keeps a reference. */
 export function lockPollBaseline(
   caps: () => ReadonlySet<string>,
-  params?: Record<number, string>,
+  params: Record<number, string> | undefined,
+  phase: "startup" | "omission",
 ): Record<number, string> | undefined {
-  const key = LOCK_MEMBERS.locked.param;
-  const raw = params?.[key];
-  return (raw === "3" || raw === "4") && caps().has(LOCK.capability) ? { [key]: raw } : undefined;
+  if (!params) return undefined;
+  const { locked, battery } = LOCK_MEMBERS;
+  const raw = params[locked.param];
+  const known = raw === "3" || raw === "4";
+  if ((!known && phase === "omission") || !caps().has(LOCK.capability)) return undefined;
+  const baseline: Record<number, string> = {};
+  if (known) baseline[locked.param] = raw;
+  if (phase === "startup") {
+    for (const key of [battery.param, ...battery.readAliases.map((alias) => alias.paramType)]) {
+      if (params[key] !== undefined) baseline[key] = params[key];
+    }
+  }
+  return baseline;
 }
 
 /**

@@ -505,6 +505,23 @@ describe("DeviceRegistry", () => {
       expect(diff.reported).toEqual([]);
     });
 
+    it.each([1101, 6001])("reports a lock battery change on the first poll for param %i", async (key) => {
+      const lock = (battery: string) =>
+        rawDevice("B", {
+          device_model: "T8506",
+          device_type: 184,
+          params: [
+            { param_type: 6000, param_value: "4" },
+            { param_type: key, param_value: battery },
+          ],
+        });
+      const reg = new DeviceRegistry({ mega: seq([[lock("75")], [lock("74")]]), onError: () => {} });
+      await reg.getDevices(false);
+      reg.retainInitialLockParams();
+      expect((await reg.pollChanges()).params).toMatchObject([{ deviceSn: "B", paramType: key, from: "75", to: "74" }]);
+      expect((await reg.pollChanges()).params).toEqual([]);
+    });
+
     it.each([true, false])("compares across missing bolt readings only when opted in (%s)", async (enabled) => {
       const record = (value?: string) =>
         rawDevice("B", {
