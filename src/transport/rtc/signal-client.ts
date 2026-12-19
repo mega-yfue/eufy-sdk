@@ -43,6 +43,11 @@
  * DISCOVER (with no such record, the switch and then a DISCOVER). A DISCOVER reply that keeps the server but adds DISCOVER
  * UDP records during such a run switches to the best other one, 3 s after the last switch at the earliest.
  *
+ * Endpoint deadline (`ClientArmEndpointDeadline` → `ClientEndpointDeadline_callback`): a 200 DISCOVER reply with a
+ * `server_addr` while unregistered arms {@link ENDPOINT_DEADLINE_MS} once; still unregistered when it fires, the
+ * client's server is marked failed and, unless every DISCOVER UDP record failed within {@link FAIL_WINDOW_MS}, the
+ * client switches to the best other DISCOVER UDP record, else the best other DNS one.
+ *
  * Token refresh: when a PRIV1 or PM call connects while both are connected, a login 12 h old or more (and no check in
  * the last 21 s) sends a bare reg, so the 401 / reg2 / 200 exchange draws a new session key and token
  * (`WebrtcApp_Check_Token_UpdateTime` → `ClientTokenRefresh`).
@@ -171,6 +176,8 @@ const FAIL_WINDOW_MS = 60_000;
 const REDISCOVER_MS = 30_000;
 /** The least gap between two switches. */
 const SWITCH_GAP_MS = 3_000;
+/** How long a settled DISCOVER waits for a reg 200 before its server counts as failed. */
+const ENDPOINT_DEADLINE_MS = 6_000;
 
 interface RtcCall {
   type: number;
@@ -243,6 +250,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private tokenCheck = 0;
   private retried = 0;
   private retryTimer?: NodeJS.Timeout;
+  private deadline?: NodeJS.Timeout;
   /** When each record last failed a call (`last_fail_timestamp`). */
   private readonly failedAt = new Map<RtcServer, number>();
   /**
@@ -289,6 +297,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   close(): void {
     clearInterval(this.discoverTimer);
     clearTimeout(this.retryTimer);
+    clearTimeout(this.deadline);
     for (const uuid of this.calls.keys()) this.hangup(uuid);
     this.socket.close();
   }
@@ -511,6 +520,19 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     if (!next) return;
     this.switchTo(next);
     if (rediscover) this.rediscover();
+  }
+
+  /** The endpoint deadline fired (see the module doc). */
+  private endpointDeadline(): void {
+    this.deadline = undefined;
+    if (this.registered) return;
+    const now = Date.now();
+    const ip = this.endpoint.ip;
+    this.failedAt.set(this.endpoint, now);
+    const best = this.choose(1);
+    if (best && within(this.failedAt.get(best) ?? 0, FAIL_WINDOW_MS, now)) return;
+    const next = this.choose(1, ip) ?? this.choose(0, ip);
+    if (next) this.switchTo(next);
   }
 
   /** `_client_switch_to_server`: a new socket to `s`, which becomes the login address, and a reg that logs in again. */
@@ -745,6 +767,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     const o = jsonObject(readNullTerminatedString(body));
     const addr = o?.server_addr;
     if (typeof addr === "string" && addr.length >= 2) {
+      if (!this.registered) this.deadline ??= setTimeout(() => this.endpointDeadline(), ENDPOINT_DEADLINE_MS);
       if (addr === "self" || addr === this.mAddr) {
         if (addr === this.mAddr) [1, 0].forEach((p) => this.add(1, p, addr, false));
         this.discovered = true;
@@ -790,6 +813,8 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       if (this.registered && !relogin) return;
       this.registered = true;
       clearTimeout(this.retryTimer);
+      clearTimeout(this.deadline);
+      this.deadline = undefined;
       this.emit("login", this.contactId);
       this.authTimestamp = Math.floor(Date.now() / 1000);
       const { sessionKey: aes, contactId, host: addr, authTimestamp } = this;
