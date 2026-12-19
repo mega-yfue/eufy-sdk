@@ -54,6 +54,7 @@ import { type DpCatalog, EMPTY_DP_CATALOG, parseDpCatalog } from "../model/capab
 import { type CleanRecordPage, EMPTY_CLEAN_RECORD_PAGE, parseCleanRecords } from "../model/clean-records.js";
 import { parseStationStorage, type StationStorage } from "../model/station-storage.js";
 import {
+  commandCompletion,
   commandObservation,
   commandReflection,
   CommandResultError,
@@ -1051,11 +1052,13 @@ export class EufyMega extends EventEmitter {
    * app's `multipleRequest` sends each frame after the one before succeeded and stops at the first failure, and,
    * when it did, land the value it now holds under the param its member reads ({@link commandReflection}) through the realtime
    * path, so the getter reads it and `propertyChanged` announces it as for any report, and the event its
-   * {@link commandObservation} names announces the value only where it moved. A write sent unread,
+   * {@link commandObservation} names announces the value only where it moved. A write carrying a
+   * {@link commandCompletion} is first completed through the cloud and the result routed. A write sent unread,
    * refused or unanswered changes nothing here. Answers whether the device answered with success.
    */
   private async routeAndReflect(sn: string, cmd: Command): Promise<boolean> {
-    const answered = await this.routeCommand(sn, cmd);
+    const complete = commandCompletion(cmd);
+    const answered = await this.routeCommand(sn, complete ? await complete((req) => this.mega.cloudRequest(req)) : cmd);
     if (cmd.next && answered) await this.routeAndReflect(sn, cmd.next);
     if (!answered) return false;
     const reflected = commandReflection(cmd);
