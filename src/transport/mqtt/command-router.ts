@@ -416,7 +416,8 @@ export class MqttCommandRouter {
   /**
    * Publish `envelope()` to `topic` and wait `timeoutMs` for the answer `match` picks, sending again up to `retries`
    * times while none comes, as the app's `MqttDelegate.sendForRawResponse` does with the descriptor's `retryCount`
-   * (none stated: sent once). The wait is armed before each publish.
+   * (none stated: sent once). The wait is armed before each publish. `bleResult` marks an `ff09` `trans` exchange,
+   * the app's `getMqttBleResultData` wait, the only one that holds the downlink watchdog's request window open.
    */
   private async request<T>(
     mqtt: SecureMqtt,
@@ -425,10 +426,11 @@ export class MqttCommandRouter {
     match: (m: { topic?: string; raw?: unknown }) => T | undefined,
     timeoutMs: number,
     retries = 0,
+    bleResult = false,
   ): Promise<T | undefined> {
     for (let attempt = 0; attempt <= retries; attempt++) {
       const answer = this.waitForMqttMessage(mqtt, match, timeoutMs);
-      await mqtt.publish(topic, envelope(), { qos: 1 });
+      await mqtt.publish(topic, envelope(), { qos: 1, ...(bleResult && { reply: answer }) });
       const got = await answer;
       if (got !== undefined) return got;
     }
@@ -532,6 +534,8 @@ export class MqttCommandRouter {
       () => buildFf09MqttEnvelope({ trans, clientId: mqtt.id, accountId: cmd.adminUserId, deviceSn: sn }),
       (m) => MqttCommandRouter.answer(m, sn, 9),
       MqttCommandRouter.FF09_ACK_TIMEOUT_MS,
+      0,
+      true,
     );
     const acked = reply !== undefined;
     this.deps.onCommandAck({ sn, kind: "ff09-actuate", acked });
@@ -600,6 +604,8 @@ export class MqttCommandRouter {
       () => buildFf09MqttEnvelope({ trans: setTrans, clientId: mqtt.id, accountId: cmd.adminUserId, deviceSn: sn }),
       (m) => MqttCommandRouter.answer(m, sn, 9),
       MqttCommandRouter.FF09_ACK_TIMEOUT_MS,
+      0,
+      true,
     );
     const setAcked = setReply !== undefined;
     this.deps.onCommandAck({ sn, kind: "ff09-autolock", getAcked: true, acked: setAcked });
@@ -643,6 +649,8 @@ export class MqttCommandRouter {
         return { lockPayload: reply.payload.lock_payload, keyTime };
       },
       MqttCommandRouter.FF09_ACK_TIMEOUT_MS,
+      0,
+      true,
     );
     if (!getReply) {
       throw new Error(
@@ -786,6 +794,7 @@ export class MqttCommandRouter {
       (m) => MqttCommandRouter.answer(m, sn, cmd.mqttCmdCode),
       (cmd.timeoutS ?? 5) * 1000,
       cmd.retryCount,
+      true,
     );
     this.deps.onCommandAck({ sn, kind: "mqtt-dp", cmdCode: cmd.cmdCode, acked: reply !== undefined });
     return reply === true;
@@ -875,6 +884,8 @@ export class MqttCommandRouter {
         }
       },
       timeoutMs,
+      0,
+      true,
     );
   }
 

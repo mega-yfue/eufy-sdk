@@ -97,6 +97,8 @@ export interface SecureMqttOptions {
    * then retried the same way.
    */
   resubscribeMs?: number;
+  /** Run the security stack's downlink watchdog, as the app's `MqttDownlinkWatchdog` does. */
+  downlinkWatchdog?: boolean;
   /** Diagnostics sink. Omit for silence. */
   logger?: Logger;
 }
@@ -126,6 +128,17 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
   private attempt = 0;
   /** The backoff ran out of attempts and ended the client; {@link restart} reconnects it. */
   private gaveUp = false;
+  /** Every topic the broker granted, resubscribed by the downlink watchdog. */
+  private readonly grantedTopics = new Set<string>();
+  /** When the last message came down; unset until the first one. */
+  private lastInboundAt?: number;
+  /** Replies a {@link publish} awaits, and when the first of them started. */
+  private pending = 0;
+  private windowStartedAt = 0;
+  /** When the watchdog last resubscribed in this silence, and when it last reconnected. */
+  private resubscribedAt?: number;
+  private reconnectedAt?: number;
+  private watchdog?: ReturnType<typeof setInterval>;
 
   constructor(opts: SecureMqttOptions) {
     super();
@@ -190,6 +203,10 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
       this.client = client;
       let settled = false;
       client.on("connect", () => {
+        if (this.o.downlinkWatchdog && !this.watchdog) {
+          this.watchdog = setInterval(() => this.checkDownlink(), 5000);
+          this.watchdog.unref?.();
+        }
         if (!settled) {
           settled = true;
           resolve();
@@ -213,6 +230,8 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
         }
       });
       client.on("message", (topic, payload) => {
+        this.lastInboundAt = Date.now();
+        this.resubscribedAt = undefined;
         const sn = parseSecureTopic(topic)?.sn;
         let raw: unknown = payload;
         try {
@@ -291,6 +310,7 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
       const topic = topics[i]!;
       if (outcome.status === "fulfilled") {
         granted.push(topic);
+        this.grantedTopics.add(topic);
         return;
       }
       if (outcome.reason === SUBACK_LOST) {
@@ -328,13 +348,54 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    *
    * A security device left unsubscribed is subscribed first, waited on for 1 s at most and published to whatever
    * the outcome, as the app's `SecurityMqttService.doPublish` runs `ensureSubscribed`.
+   * A `reply` the caller awaits holds the downlink watchdog's request window open until it settles.
    */
-  async publish(topic: string, body: string | Buffer, opts: { qos?: 0 | 1 | 2 } = {}): Promise<void> {
+  async publish(
+    topic: string,
+    body: string | Buffer,
+    opts: { qos?: 0 | 1 | 2; reply?: Promise<unknown> } = {},
+  ): Promise<void> {
     if (!this.client) throw new Error("SecureMqtt not connected");
     const device = this.unsubscribed.get(parseSecureTopic(topic)?.sn ?? "");
     if (device)
       await Promise.race([this.subscribeDevice(device).catch(() => {}), sleep(1000, undefined, { ref: false })]);
+    if (opts.reply) {
+      if (!this.pending++) {
+        this.windowStartedAt = Date.now();
+        this.resubscribedAt = undefined;
+      }
+      const done = (): void => void this.pending--;
+      opts.reply.then(done, done);
+    }
     await this.client.publishAsync(topic, body, { qos: opts.qos ?? 1 });
+  }
+
+  /**
+   * The app's `MqttDownlinkWatchdog.check`, run every 5000 ms while connected: with a reply awaited and any message
+   * ever come down, 15 000 ms with nothing come down since the later of that message and the window's start
+   * unsubscribes and resubscribes every granted topic; still silent 10 000 ms later, the socket is dropped so the
+   * client reconnects, at most once per 60 000 ms.
+   */
+  private checkDownlink(): void {
+    const client = this.client;
+    if (!client?.connected || !this.pending || this.lastInboundAt === undefined) return;
+    const now = Date.now();
+    if (now - Math.max(this.lastInboundAt, this.windowStartedAt) < 15_000) return;
+    if (this.resubscribedAt === undefined) {
+      this.resubscribedAt = now;
+      this.logger.warn("[smqtt] downlink silent, resubscribing");
+      const topics = [...this.grantedTopics];
+      client.unsubscribe(topics);
+      void this.subscribeEach(topics).catch((e: unknown) =>
+        this.logger.debug(`[smqtt] resubscribe failed: ${e instanceof Error ? e.message : e}`),
+      );
+      return;
+    }
+    if (now - this.resubscribedAt < 10_000) return;
+    if (this.reconnectedAt !== undefined && now - this.reconnectedAt < 60_000) return;
+    this.reconnectedAt = now;
+    this.logger.warn("[smqtt] downlink still silent, reconnecting");
+    client.stream.destroy();
   }
 
   /**
@@ -381,6 +442,9 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
   async disconnect(): Promise<void> {
     this.stopResubscribe();
     this.refused.clear();
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
+    this.grantedTopics.clear();
     this.connecting = undefined;
     await this.client?.endAsync(true);
     this.client = undefined;
