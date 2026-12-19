@@ -303,10 +303,9 @@ export interface Ff09Identity {
   deviceSn: string;
 }
 
-/** @internal The semantic event a write announces once the device answered it with success. */
-export interface CommandObservation {
-  event: string;
-}
+/** @internal An event on a successful device answer, or a request to check cloud state after sending. */
+export type CommandObservation =
+  { event: string; refreshAfterSend?: never } | { refreshAfterSend: true; event?: never };
 
 const COMMAND_OBSERVATION = Symbol("command-observation");
 

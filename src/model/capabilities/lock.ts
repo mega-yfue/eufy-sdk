@@ -1,3 +1,4 @@
+import { observeCommand } from "../../core/contracts.js";
 import { isBluetoothLock, isClassicWifiLock, isSmartDrop, isVideoSmartLock, lockMqttWire } from "../device-family.js";
 import { DeviceType } from "../device-types.js";
 import { u16le } from "../../core/util.js";
@@ -62,6 +63,7 @@ function openLid(ctx: CommandContext, sink: CommandSink): Promise<void> {
  * is left out on a member stating none, as the app's Gson does, and the pass-through keys with the user's own id.
  */
 function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promise<void> {
+  const send = (command: Command) => sink.dispatch(observeCommand(command, { refreshAfterSend: true }));
   const kind = isVideoSmartLock(ctx)
     ? undefined
     : isClassicWifiLock(ctx)
@@ -77,7 +79,7 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
     );
   }
   if (!kind) {
-    return sink.dispatch({
+    return send({
       kind: "set-payload",
       cmd: VIDEO_LOCK_CMD.ACTUATE,
       channel: ctx.channel,
@@ -98,16 +100,16 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
     deviceSn: ctx.serial ?? "",
   };
   if (kind === "ff09-actuate" && nativeMqtt(ctx))
-    return sink.dispatch(
+    return send(
       serviceWrite(35, 6018, [
         tlv(0xa3, Buffer.from([engage ? 0 : 1])),
         tlv(0xa4, Buffer.from(identity.username, "utf8")),
         tlv(0xa5, Buffer.from(ctx.shortUserId, "hex")),
       ]),
     );
-  if (kind === "doorlock-pass-through-actuate") return sink.dispatch({ kind, ...identity });
-  if (kind === "keyed-payload-actuate") return sink.dispatch({ kind, adminUserId: ctx.adminUserId, ...identity });
-  return sink.dispatch({ kind, adminUserId: ctx.adminUserId!, ...identity });
+  if (kind === "doorlock-pass-through-actuate") return send({ kind, ...identity });
+  if (kind === "keyed-payload-actuate") return send({ kind, adminUserId: ctx.adminUserId, ...identity });
+  return send({ kind, adminUserId: ctx.adminUserId!, ...identity });
 }
 
 /**
@@ -526,6 +528,16 @@ function notifyReport(signal: InboundSignal): Record<string, unknown> | undefine
     return undefined;
   const tag = (t: number) => signal.frame!.fields.find((f) => f.tag === t)?.value[0]?.toString();
   return { slBattery: tag(0xa1), slState: tag(0xa2) };
+}
+
+/** Only a known bolt position can serve as a reference when a cloud response omits the reading. */
+export function lockPollBaseline(
+  caps: () => ReadonlySet<string>,
+  params?: Record<number, string>,
+): Record<number, string> | undefined {
+  const key = LOCK_MEMBERS.locked.param;
+  const raw = params?.[key];
+  return (raw === "3" || raw === "4") && caps().has(LOCK.capability) ? { [key]: raw } : undefined;
 }
 
 /**

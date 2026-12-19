@@ -120,10 +120,16 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * requests without seeing anything sooner.
    *
    * This channel carries the slow-moving state that has no push of its own (a battery level; a sensor
-   * that only reports to the cloud). Fast state — motion, doorbell, contact, lock — arrives over
+   * that only reports to the cloud). Fast state — motion, doorbell, contact — arrives over
    * push/P2P/MQTT and is unaffected by this setting.
    */
   pollMs?: number;
+  /**
+   * Check cloud state eight seconds after a lock or unlock command, even when no reply arrives.
+   * The first poll compares known lock readings with the startup inventory. An unchanged reading
+   * leaves the lock alone. Defaults to false and requires automatic realtime and polling.
+   */
+  refreshAfterLockCommand?: boolean;
   /**
    * Which semantic events speculatively pre-warm a camera's P2P session — **opt-in, default `[]`**, an
    * empty list being what disables it. Naming an event buys a stream or talkback opened right after it
