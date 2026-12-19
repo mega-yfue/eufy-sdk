@@ -24,32 +24,22 @@
  * that a thumbnail encoded at quality 30 comes back at 31, rather than washed out.
  *
  * @remarks
- * **Why the search reads the scan rather than decoding candidate frames.** "Does the scan fill this
- * frame?" can be asked by splicing a candidate header on and handing it to `jpeg-js`, since the decoder
- * throws on an under-filled frame. That answer is correct and unaffordable: a `jpeg-js` decode churns
- * about a megabyte of typed arrays whatever the frame size, glibc keeps the arenas rather than handing
- * them back, and the question has to be asked of every candidate geometry — tens of megabytes of
- * resident memory per thumbnail, permanently, which is more than an embedded host gives an app in
- * total. Its ENCODER is worse: ~40 MB of RSS on first use, which is what rules out correcting the
- * picture by rewriting pixels.
+ * **Why nothing here decodes a frame.** "Does the scan fill this frame?" and "how flat is the picture?"
+ * can both be asked by splicing a header on and handing the result to a JPEG decoder. That answer is
+ * correct and unaffordable: a decoder allocates component planes and an output image for the whole
+ * frame, glibc keeps the arenas rather than handing them back, and a 1176×880 thumbnail costs tens of
+ * megabytes of resident memory — more than an embedded host leaves an app. An ENCODER is worse, which
+ * is what rules out correcting the picture by rewriting pixels.
  *
- * `scanEntropy` answers the same question by Huffman-walking the scan and discarding every coefficient
- * it decodes: no IDCT, no component planes, no output image, one `Int32Array` of MCU count. The
- * three-hypothesis search allocates a few hundred kilobytes and runs in single-digit milliseconds, and
- * `jpeg-js` is left with the one job that needs it — decoding the ONE frame the search settles on. That
- * decode is a measurement, not a rewrite: what comes back is the camera's own scan under a corrected
- * header (see `contrastScale`), never a re-encode.
- *
- * Measured on the committed fixtures: **+0.4 MB of resident memory and 6 ms per thumbnail**, plus about
- * 13 MB and 38 ms once per process for JIT warm-up.
- *
- * Depends on `jpeg-js` (v0.4.x, BSD-3-Clause, pure-JS, **zero transitive dependencies**) for that one
- * probe decode.
+ * `scanEntropy` answers the first question by Huffman-walking the scan: no IDCT, no component planes,
+ * no output image, one `Int32Array` of MCU count. `contrastScale` answers the second on one more walk,
+ * inverse-transforming one MCU at a time into three histograms. Memory is a few hundred kilobytes
+ * whatever the frame size, and what comes back is the camera's own scan under a corrected header,
+ * never a re-encode.
  *
  * @module transport/http/decodeImageV2
  */
 import { scanEntropy } from "./jpeg-scan.js";
-import { decode as jpegDecode } from "jpeg-js";
 
 /** The `v2_eufysecurity:` wrapper prefix (including the trailing colon) that tags a v2 blob. */
 const V2_PREFIX = "v2_eufysecurity:";
@@ -160,52 +150,11 @@ function buildHeader(width: number, height: number, subsampling: number, quality
   ]);
 }
 
-interface Decoded {
-  width: number;
-  height: number;
-  data: Uint8Array;
-}
-
-/**
- * What the one probe decode may allocate before `jpeg-js` refuses it.
- *
- * The ceiling on this module's whole memory cost, and it is set for the host, not for the picture: a
- * caller under a hard cap would be killed by its watchdog long before an unbounded decoder ran out of
- * anything. 24 MB covers a 1080p frame — far above any push thumbnail — and turns a geometry that
- * wants more into a `null` rather than a dead app.
- */
-const PROBE_MEMORY_MB = 24;
-
-/**
- * What `jpeg-js` will count against `PROBE_MEMORY_MB` for a frame, by its own bookkeeping.
- *
- * The decoder refuses on a running total, so a frame over the ceiling is turned away only after most
- * of the ceiling has been allocated: measured on a refused 1920×1080 frame, 25 MB of typed arrays and
- * 19 MB of heap were taken before the throw. Counting first makes the refusal free. Per MCU the decoder
- * counts 256 bytes a coefficient block and 64 a block of samples, then 3 and 4 bytes a pixel for the
- * two output copies.
- */
-export function probeBytes(width: number, height: number, subsampling: number): number {
-  const [mcuPixelWidth, mcuPixelHeight] = MCU[subsampling]!;
-  const blocksPerMcu = (mcuPixelWidth * mcuPixelHeight) / 64 + 2;
-  const mcus = Math.ceil(width / mcuPixelWidth) * Math.ceil(height / mcuPixelHeight);
-  return mcus * blocksPerMcu * (256 + 64) + width * height * (3 + 4);
-}
-
-/** Decode a spliced header+tail; null when it is not a decodable baseline JPEG after all. */
-function decodeSpliced(header: Buffer, tail: Buffer): Decoded | null {
-  try {
-    return jpegDecode(Buffer.concat([header, tail]), { useTArray: true, maxMemoryUsageInMB: PROBE_MEMORY_MB });
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The quality the reconstruction's substitute quant tables start at, before `contrastScale`.
  *
- * Only a starting point: it decides the numbers in the DQT the probe decode reads the picture through,
- * and the stretch is measured relative to it. 85 is what the original crack used, so a thumbnail whose
+ * Only a starting point: it decides the tables `contrastScale` reads the picture through, and the
+ * stretch is measured relative to it. 85 is what the original crack used, so a thumbnail whose
  * camera encoded near it comes out unchanged.
  */
 const REFERENCE_QUALITY = 85;
@@ -217,10 +166,7 @@ const MAX_STRETCH = 8;
 const CUTOFF_PERCENT = 0.5;
 
 /** One channel's range, with `cutoff`% of the pixels trimmed off each end so a few outliers cannot set it. */
-function trimmedRange(data: Uint8Array, channel: number, total: number, cutoff: number): { lo: number; hi: number } {
-  const hist = new Array<number>(256).fill(0);
-  for (let i = 0; i < total; i++) hist[data[i * 4 + channel]!]!++;
-
+function trimmedRange(hist: Uint32Array, total: number, cutoff: number): { lo: number; hi: number } {
   let remaining = Math.floor((total * cutoff) / 100);
   let lo = 0;
   while (lo < 255 && remaining > 0) {
@@ -238,32 +184,105 @@ function trimmedRange(data: Uint8Array, channel: number, total: number, cutoff: 
   return { lo, hi };
 }
 
+/** `IDCT[x * 8 + u]`: the weight of frequency `u` at sample `x` in the 1-D inverse DCT (spec A.3.3). */
+const IDCT = Float64Array.from(
+  { length: 64 },
+  (_, i) => (((i & 7) === 0 ? Math.SQRT1_2 : 1) * Math.cos(((2 * (i >> 3) + 1) * (i & 7) * Math.PI) / 16)) / 2,
+);
+
+/**
+ * Dequantize and inverse-transform the zig-zag block at `at` into 64 samples at the same offset of `out`.
+ *
+ * `scratch` is 128 entries of working space: the dequantized block in natural order, then the row pass.
+ */
+function blockSamples(
+  coefficients: Int32Array,
+  at: number,
+  quant: readonly number[],
+  out: Uint8ClampedArray,
+  scratch: Float64Array,
+): void {
+  for (let k = 0; k < 64; k++) scratch[ZIGZAG[k]!] = coefficients[at + k]! * quant[ZIGZAG[k]!]!;
+  for (let v = 0; v < 8; v++) {
+    for (let x = 0; x < 8; x++) {
+      let sum = 0;
+      for (let u = 0; u < 8; u++) sum += IDCT[x * 8 + u]! * scratch[v * 8 + u]!;
+      scratch[64 + v * 8 + x] = sum;
+    }
+  }
+  for (let x = 0; x < 8; x++) {
+    for (let y = 0; y < 8; y++) {
+      let sum = 0;
+      for (let v = 0; v < 8; v++) sum += IDCT[y * 8 + v]! * scratch[64 + v * 8 + x]!;
+      out[at + y * 8 + x] = sum + 128;
+    }
+  }
+}
+
+/**
+ * The most MCUs `contrastScale` inverse-transforms. A frame with more is read at an even stride, which
+ * bounds the time a large frame takes; 4096 MCUs are at least 262 144 pixels, against a trim of 0.5%.
+ */
+const MEASURED_MCUS = 4096;
+
 /**
  * How much to amplify the reconstruction, as a factor on its quantization tables.
  *
  * The v2 head takes the camera's own quant tables with it, so the substitute tables are right only up
- * to a scale — and a scale on the tables IS a scale on every dequantized coefficient, so the decoded
- * picture comes out as `128 + k·(deviation)`. Too small a `k` is the "fog": a flat, washed-out image
- * where the camera's had contrast.
+ * to a scale — and a scale on the tables IS a scale on every dequantized coefficient, so the picture
+ * read through them comes out as `128 + k·(deviation)`. Too small a `k` is the "fog": a flat,
+ * washed-out image where the camera's had contrast.
  *
  * The factor that undoes it is the one that opens the picture up to the full 0–255 range, and it can
- * be applied by rewriting the DQT rather than by rewriting pixels — which is the whole point, because
- * a pixel rewrite has to be re-encoded, and `jpeg-js`'s encoder costs ~40 MB of RSS on first use — more
- * than a memory-capped host gives an app in total (see the module doc). The measurement is symmetric
- * about 128 because that is JPEG's own level-shift midpoint: the DC coefficient a block carries is its
+ * be applied by rewriting the DQT rather than by rewriting pixels. The measurement is symmetric about
+ * 128 because that is JPEG's own level-shift midpoint: the DC coefficient a block carries is its
  * deviation from mid-grey.
+ *
+ * The pixels are the scan's own, read through the `REFERENCE_QUALITY` tables one MCU at a time
+ * (chroma replicated to the luma grid) and kept only as three histograms.
  *
  * RGB rather than luma, and the tightest channel wins, so amplification never clips a channel that was
  * already at the rail. A picture that already spans the range measures 1 and is left exactly as it is,
  * and a channel with no range at all is skipped rather than stretched: it says nothing about scale, and
  * amplifying it would turn a flat picture into a black-and-white one.
  */
-function contrastScale(img: Decoded, cutoff = CUTOFF_PERCENT): number {
-  const total = img.width * img.height;
+function contrastScale(tail: Buffer, { subsampling, width, height }: Geometry, cutoff = CUTOFF_PERCENT): number {
+  const [mcuWidth, mcuHeight] = MCU[subsampling]!;
+  const h = mcuWidth / 8;
+  const v = mcuHeight / 8;
+  const lumaBlocks = h * v;
+  const lumaQuant = scaleQuant(QUANT_LUMA, REFERENCE_QUALITY);
+  const chromaQuant = scaleQuant(QUANT_CHROMA, REFERENCE_QUALITY);
+  const stride = Math.ceil((width * height) / (mcuWidth * mcuHeight) / MEASURED_MCUS);
+  const samples = new Uint8ClampedArray((lumaBlocks + 2) * 64);
+  const scratch = new Float64Array(128);
+  const rgb = new Uint8ClampedArray(3);
+  const hists = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  let mcu = 0;
+  let total = 0;
+  scanEntropy(tail, subsampling, [DHT_DC_LUMA, DHT_AC_LUMA], (coefficients) => {
+    if (mcu++ % stride !== 0) return;
+    for (let block = 0; block < lumaBlocks + 2; block++) {
+      blockSamples(coefficients, block * 64, block < lumaBlocks ? lumaQuant : chromaQuant, samples, scratch);
+    }
+    for (let y = 0; y < mcuHeight; y++) {
+      for (let x = 0; x < mcuWidth; x++) {
+        const luma = samples[((y >> 3) * h + (x >> 3)) * 64 + (y & 7) * 8 + (x & 7)]!;
+        const chroma = lumaBlocks * 64 + ((y / v) | 0) * 8 + ((x / h) | 0);
+        const cb = samples[chroma]! - 128;
+        const cr = samples[chroma + 64]! - 128;
+        rgb[0] = luma + 1.402 * cr;
+        rgb[1] = luma - 0.3441363 * cb - 0.71413636 * cr;
+        rgb[2] = luma + 1.772 * cb;
+        for (let channel = 0; channel < 3; channel++) hists[channel]![rgb[channel]!]!++;
+      }
+    }
+    total += mcuWidth * mcuHeight;
+  });
   if (total === 0) return 1;
   let stretch = Number.POSITIVE_INFINITY;
-  for (let channel = 0; channel < 3; channel++) {
-    const { lo, hi } = trimmedRange(img.data, channel, total, cutoff);
+  for (const hist of hists) {
+    const { lo, hi } = trimmedRange(hist, total, cutoff);
     if (hi <= lo) continue;
     if (lo < 128) stretch = Math.min(stretch, 128 / (128 - lo));
     if (hi > 128) stretch = Math.min(stretch, 127 / (hi - 128));
@@ -290,9 +309,9 @@ function qualityForStretch(stretch: number): number {
 /**
  * The widest and tallest frame a reconstruction will claim.
  *
- * A guard on the ONE `jpeg-js` decode this module still makes, not a statement about cameras: a
- * factorisation of a corrupt scan's MCU count could otherwise name a 1×N frame of any size, and the
- * decode that follows would allocate for it. Comfortably above 4K in either direction.
+ * A guard on the header this module writes, not a statement about cameras: a factorisation of a
+ * corrupt scan's MCU count could otherwise name a 1×N frame of any size. Comfortably above 4K in
+ * either direction.
  */
 const MAX_EDGE = 4096;
 
@@ -381,7 +400,7 @@ function findGeometry(tail: Buffer): Geometry | null {
  *
  * The last SOS wins: the entropy-coded scan after the real SOS stuffs every `FF` data byte with `00`,
  * so `FF DA` cannot occur there, and an earlier match can only be encrypted bytes that happen to take
- * the same shape. A tail cut at the wrong place still fails the geometry search and the probe decode.
+ * the same shape. A tail cut at the wrong place still fails the geometry search.
  */
 function findScanCut(data: Buffer): number {
   const sos = data.lastIndexOf(SOS_HEADER);
@@ -415,11 +434,10 @@ export function isV2Image(data: Buffer): boolean {
  * Decode a v2 blob to a plain JPEG buffer by reconstructing its header, or null if it isn't v2, the
  * plaintext scan can't be located, or no frame shape explains it.
  *
- * Three steps and no pixel rewrite: the frame shape is read out of the entropy scan,
- * one probe decode both proves the spliced JPEG decodes and measures how far the substitute quant
- * tables fall short of the camera's, and the answer is the same tail under a header carrying the
- * corrected tables. See the module doc for the keyless-splice rationale and for why neither the search
- * nor the correction decodes candidate frames or re-encodes the picture.
+ * Three steps and no pixel rewrite: the frame shape is read out of the entropy scan, a second walk of
+ * the scan measures how far the substitute quant tables fall short of the camera's, and the answer is
+ * the same tail under a header carrying the corrected tables. See the module doc for the
+ * keyless-splice rationale and for why neither step decodes a frame or re-encodes the picture.
  */
 export function decodeImageV2(data: Buffer): Buffer | null {
   if (!isV2Image(data)) return null;
@@ -429,13 +447,7 @@ export function decodeImageV2(data: Buffer): Buffer | null {
   const geometry = findGeometry(tail);
   if (!geometry) return null;
 
-  const { width, height, subsampling } = geometry;
-  if (probeBytes(width, height, subsampling) > PROBE_MEMORY_MB * 1024 * 1024) return null;
-  const reference = buildHeader(width, height, subsampling, REFERENCE_QUALITY);
-  const probe = decodeSpliced(reference, tail);
-  if (!probe) return null;
-
-  const stretch = contrastScale(probe);
-  const header = stretch > 1.01 ? buildHeader(width, height, subsampling, qualityForStretch(stretch)) : reference;
-  return Buffer.concat([header, tail]);
+  const stretch = contrastScale(tail, geometry);
+  const quality = stretch > 1.01 ? qualityForStretch(stretch) : REFERENCE_QUALITY;
+  return Buffer.concat([buildHeader(geometry.width, geometry.height, geometry.subsampling, quality), tail]);
 }
