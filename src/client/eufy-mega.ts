@@ -1359,7 +1359,7 @@ export class EufyMega extends EventEmitter {
 
   /** The secure-MQTT wire the app drives `dev`'s lock frames on ({@link lockMqttWire}), `undefined` for none. */
   private ff09OverMqtt(dev: EufyDevice): "native" | "bundle" | undefined {
-    return lockMqttWire(dev.model, !homeBaseAttached((dev.raw ?? {}) as Record<string, any>, dev.sn));
+    return lockMqttWire(dev.model, dev.sn, !homeBaseAttached((dev.raw ?? {}) as Record<string, any>, dev.sn));
   }
 
   /**

@@ -10,6 +10,7 @@ import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { asBool, isStationSerial } from "../../core/util.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
+import { isThingModelLock } from "../device-family.js";
 import { aiotDp, setJson, setPayload } from "./access.js";
 import type { AvailabilityContext, CommandContext } from "./types.js";
 import { reflectCommand, type Command, type LiveFrames, type SessionFrame } from "../../core/contracts.js";
@@ -240,7 +241,10 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
  * station's ({@link topologyOf}). The data holds the rows of the topologies its probes ran on; a device on another has
  * none, and nothing is sent or read for it.
  */
-export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
+export function bundleEntry(
+  identifier: string,
+  ctx: AvailabilityContext & { serial?: string },
+): BundleEntry | undefined {
   const model = ctx.things?.productCode ?? ctx.model ?? "";
   const data = wiresOf(model);
   const groups = data.wires[identifier];
@@ -258,7 +262,8 @@ export function bundleEntry(identifier: string, ctx: AvailabilityContext): Bundl
   const read = memberOf(reads, topology);
   const write = memberOf(entry?.write, topology);
   const esl =
-    ESL_SETTINGS.test(model) || (model.startsWith("T8530") && identifier === "device_loitering_detection_response");
+    (ESL_SETTINGS.test(model) && !isThingModelLock(ctx.serial)) ||
+    (model.startsWith("T8530") && identifier === "device_loitering_detection_response");
   const lockService = !attached && esl;
   const rain = !!ctx.things?.properties.device_rain_mode;
   const own = write

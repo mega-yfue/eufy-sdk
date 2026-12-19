@@ -186,6 +186,14 @@ describe("lock capability module", () => {
     expect(sent[1]).toEqual({ ...sent[0], engage: true }); // lock (engage)
   });
 
+  it("lock/unlock on a T85V0 whose serial's seventh character is 6 or 8 take its bundle's ff09-actuate, not the service", async () => {
+    for (const serial of ["T85V0K6000000000", "T85V0K8000000000"]) {
+      const { acts, sent } = lockOf({ ...mqttCtx, model: "T85V0", serial, homeBaseAttached: false });
+      await acts.lock!();
+      expect(sent[0]).toMatchObject({ kind: "ff09-actuate", engage: true, deviceSn: serial });
+    }
+  });
+
   it("lock/unlock reject on missing member identity, on either transport", async () => {
     await expect(lockOf({ ...p2pCtx, adminUserId: undefined }).acts.lock!()).rejects.toThrow(/member identity/);
     await expect(lockOf({ ...mqttCtx, shortUserId: undefined }).acts.unlock!()).rejects.toThrow(/member identity/);

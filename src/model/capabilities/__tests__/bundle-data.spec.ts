@@ -319,6 +319,20 @@ describe("a standalone T8531 / T85V0 lock setting", () => {
     expect(write(13, { faceEnabled: 1, faceWakeType: 0, fingerprintEnabled: 1 })).toBeUndefined();
   });
 
+  it("is the bundle's own frame, not the settings service, on a T85V0 whose serial's seventh character is 6 or 8", () => {
+    for (const serial of ["T85V0K6000000000", "T85V0K8000000000"]) {
+      const ctx = { ...standalone("smart_lock_notification_locked_switch", "T85V0", "bool"), serial };
+      expect(thingWrite("smart_lock_notification_locked_switch", "1", ctx)).toEqual({
+        kind: "mqtt-json",
+        mqttCmdCode: 9,
+        cmd: 1919,
+        payload: { mode: 1 },
+        needAck: false,
+        timeoutS: 15,
+      });
+    }
+  });
+
   it("is a station JSON body as its cmd and payload", () => {
     const ctx = standalone("device_rain_mode", "T85V0", "bool");
     expect(thingWrite("device_rain_mode", "1", ctx)).toEqual({

@@ -115,7 +115,7 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
  * through the lock's own MQTT settings service ({@link serviceWrite}), not as an `ff09-*` intent.
  */
 const nativeMqtt = (ctx: CommandContext): boolean =>
-  lockMqttWire(ctx.model, !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined)) === "native";
+  lockMqttWire(ctx.model, ctx.serial, !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined)) === "native";
 
 const tlv = (tag: number, value: Buffer) => ({ tag, value });
 
