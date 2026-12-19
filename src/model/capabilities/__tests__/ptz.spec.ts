@@ -325,6 +325,42 @@ describe("ptz capability module", () => {
       expect(bind<PtzActions>("ptz", ctx(3)).acts.rotate360).toBeUndefined();
     });
 
+    it.each([
+      ["T8419", { kind: "set-json", param: 6017, data: { transaction: expect.any(String) }, channel: 3 }],
+      [
+        "T8423",
+        {
+          kind: "set-payload",
+          cmd: 6017,
+          payload: { rotate_type: 0, cmd_type: 0, transaction: expect.any(String) },
+          channel: 3,
+          mValue3: 0,
+        },
+      ],
+      [
+        "T8170",
+        {
+          kind: "set-payload",
+          cmd: 6251,
+          payload: { res: 0, transaction: expect.any(String) },
+          channel: 3,
+          mValue3: 0,
+          notify: { cmd: 1351, subCmd: 6251 },
+        },
+      ],
+    ])("calibrate on a %s sends the frame its bundle builds for ptz_calibrate", async (model, frame) => {
+      const { acts, sent } = bind<PtzActions>("ptz", { ...ctx(3), model });
+      await acts.calibrate!();
+      expect(sent).toEqual([frame]);
+    });
+
+    it("calibrate is present only where the bundle builds ptz_calibrate", () => {
+      for (const model of ["T8410", "T6310", "T8423", "T8170", "T8L60"]) {
+        expect(typeof bind<PtzActions>("ptz", { ...ctx(3), model }).acts.calibrate, model).toBe("function");
+      }
+      expect(bind<PtzActions>("ptz", ctx(3)).acts.calibrate).toBeUndefined();
+    });
+
     it("zoom action is present only on a dual-lens (zoom-evidence) device", () => {
       expect(bind<PtzActions>("ptz", ctx(3)).acts.zoom).toBeUndefined(); // single-lens PT cam
       expect(typeof bind<PtzActions>("ptz", zoomCtx(3)).acts.zoom).toBe("function"); // dual-lens
