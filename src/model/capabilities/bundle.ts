@@ -607,7 +607,7 @@ function timezoneWrite(id: string, ctx: CommandContext): Command | undefined {
 }
 
 /** A reported zone as the app maps it to an id: by its `|1.` sn, else its rule or id, else its last `|` part. */
-function timezoneRead(s: string): string {
+export function timezoneRead(s: string): string {
   const sn = s.split("|1.")[1]?.split("|")[0];
   const last = s.includes("/") ? s.split("|").at(-1) : undefined;
   const entries = Object.entries(ZONES);

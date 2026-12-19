@@ -3,7 +3,7 @@ import { DeviceType } from "../device-types.js";
 import { u16le } from "../../core/util.js";
 import { LockPushEvent } from "../push-events.js";
 import { describeDevice } from "./access.js";
-import { thingWrite } from "./bundle.js";
+import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { CapabilityModule, CommandContext, InboundSignal } from "./types.js";
 import type {
@@ -222,44 +222,111 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
  */
 const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
 
-/** The cloud schedule the app records for a permanent code. */
-const PERMANENT_SCHEDULE = JSON.stringify({
-  startDate: 0,
-  endDate: -1,
-  timePeriodNum: 1,
-  timePeriods: [{ periodic: 127, startTime: "0:0", endTime: "-1:-1" }],
-});
+/**
+ * A permanent code's window: in the frame, start date `00000000`, end date `ffffffff`, every weekday `7f` and
+ * `00:00` to no end time `ffff` (`A5`–`A9`), validity `0` (`AD`); in the cloud, the unbounded schedule.
+ */
+const PERMANENT = {
+  fields: [
+    Buffer.from([0, 0, 0, 0]),
+    Buffer.from([0xff, 0xff, 0xff, 0xff]),
+    Buffer.from([0x7f]),
+    Buffer.from([0, 0]),
+    Buffer.from([0xff, 0xff]),
+  ],
+  validity: 0,
+  schedule: JSON.stringify({
+    startDate: 0,
+    endDate: -1,
+    timePeriodNum: 1,
+    timePeriods: [{ periodic: 127, startTime: "0:0", endTime: "-1:-1" }],
+  }),
+};
 
 /**
- * Add a permanent keypad code as the app does: the cloud creates the user and assigns its short id, the lock
- * stores the code under it and answers the code's password id in `a1`, and the cloud records that id in
- * upper-case hex. The frame's fields are the code in ASCII, user type `4`, start date `00000000`, end date
- * `ffffffff`, every weekday `7f`, `00:00` to no end time `ffff`, `0`, the name, the short id and validity `0`.
- * An add the lock does not answer in time is read back under the short id, the password id the lock answers an
- * add with: the code there completes the add. A failure after the user is created names it, and what the lock may
- * hold; a lock refusal leaves it holding no code, as the app does.
+ * The instant, in seconds, that `wall` (a wall time read as UTC, in seconds) names in the zone the app maps the lock's
+ * reported `tz` to ({@link timezoneRead}). Throws on a zone it maps to none.
+ */
+function onLockClock(tz: string | undefined, wall: number): number {
+  let clock: Intl.DateTimeFormat;
+  try {
+    clock = new Intl.DateTimeFormat("en-US", { timeZone: timezoneRead(tz ?? ""), timeZoneName: "longOffset" });
+  } catch {
+    throw new Error(`lock.addPasscode: the lock's zone ${JSON.stringify(tz)} is not one the app maps`);
+  }
+  const offset = (at: number) => {
+    const [, sign = "+", h = "0", m = "0"] = /GMT([+-])(\d{2}):(\d{2})/.exec(clock.format(at * 1000)) ?? [];
+    return (sign === "-" ? -1 : 1) * (Number(h) * 3600 + Number(m) * 60);
+  };
+  return wall - offset(wall - offset(wall));
+}
+
+/** A `YYYY-MM-DDTHH:MM` wall time, it and its day's midnight read as UTC in seconds; `undefined` for no real minute. */
+function wallTime(text: string) {
+  const d = new Date(`${text}Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 16) !== text) return undefined;
+  const [year, month, day] = [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
+  const [hour, minute, at] = [d.getUTCHours(), d.getUTCMinutes(), d.getTime() / 1000];
+  return { year, month, day, hour, minute, at, midnight: at - hour * 3600 - minute * 60 };
+}
+
+/**
+ * A Time Span's window as the app adds one: in the frame, each date as `u16 LE year ‖ month ‖ day`, every weekday
+ * `ff`, each time as `[hour, minute]`, validity `2`; in the cloud, the first day's midnight and the last day's
+ * 23:59:59 as instants on the lock's clock `tz`, `periodic` 255 and the times as `HH:MM`. Throws on a bound that is
+ * not a whole minute of a real date, an end not after its start, or a zone {@link onLockClock} maps to none.
+ */
+function timeSpan(span: { starts: string; ends: string }, tz: string | undefined): typeof PERMANENT {
+  const [s, e] = [wallTime(span.starts), wallTime(span.ends)];
+  if (!s || !e || e.at <= s.at) throw new Error(`lock.addPasscode: ${JSON.stringify(span)} is not a time span`);
+  return {
+    fields: [
+      Buffer.from([s.year & 0xff, s.year >> 8, s.month, s.day]),
+      Buffer.from([e.year & 0xff, e.year >> 8, e.month, e.day]),
+      Buffer.from([0xff]),
+      Buffer.from([s.hour, s.minute]),
+      Buffer.from([e.hour, e.minute]),
+    ],
+    validity: 2,
+    schedule: JSON.stringify({
+      startDate: onLockClock(tz, s.midnight),
+      endDate: onLockClock(tz, e.midnight + 86399),
+      timePeriodNum: 1,
+      timePeriods: [{ periodic: 255, startTime: span.starts.slice(11), endTime: span.ends.slice(11) }],
+    }),
+  };
+}
+
+/**
+ * Add a keypad code as the app does: the cloud creates the user and assigns its short id, the lock stores the code
+ * under it and answers the code's password id in `a1`, and the cloud records that id in upper-case hex with the
+ * code's schedule. The frame's fields are the code in ASCII, user type `4`, the window's `A5`–`A9`, `0`, the name,
+ * the short id and the window's validity. The window is {@link PERMANENT}, or the {@link timeSpan} `span` gives on
+ * the lock's clock `tz`. A code or span that cannot be sent rejects before anything is sent. An add the lock does not
+ * answer in time is read back under the short id, the password id the lock answers an add with: the code there
+ * completes the add. A failure after the user is created names it, and what the lock may hold; a lock refusal leaves
+ * it holding no code, as the app does.
  */
 async function addPasscode(
   users: DeviceUserDirectory,
   exchange: NonNullable<Ff09SettingsReader["exchange"]>,
   name: string,
   passcode: string,
+  span: { starts: string; ends: string } | undefined,
+  tz: string | undefined,
 ): Promise<{ shortUserId: string; passwordId: string }> {
   if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
+  const window = span ? timeSpan(span, tz) : PERMANENT;
   const shortUserId = await users.addUser(name);
   const remains = `cloud user ${shortUserId} remains`;
   const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
     Buffer.from(passcode, "ascii"),
     Buffer.from([4]),
-    Buffer.from([0, 0, 0, 0]),
-    Buffer.from([0xff, 0xff, 0xff, 0xff]),
-    Buffer.from([0x7f]),
-    Buffer.from([0, 0]),
-    Buffer.from([0xff, 0xff]),
+    ...window.fields,
     Buffer.from([0]),
     Buffer.from(name, "utf8"),
     Buffer.from(shortUserId, "hex"),
-    Buffer.from([0]),
+    Buffer.from([window.validity]),
   ]).then(
     (reply) => {
       if (reply.status !== 0) throw new Error(`lock.addPasscode: device result ${reply.status} (${remains})`);
@@ -278,7 +345,7 @@ async function addPasscode(
       throw new Error(`lock.addPasscode: ${e.message}; the lock ${lock} (${remains})`, { cause: e });
     },
   );
-  await users.savePassword(shortUserId, passwordId, PERMANENT_SCHEDULE).catch((e: Error) => {
+  await users.savePassword(shortUserId, passwordId, window.schedule).catch((e: Error) => {
     throw new Error(
       `lock.addPasscode: code ${passwordId} of user ${shortUserId} is on the lock, not in the cloud: ${e.message}`,
       { cause: e },
@@ -437,16 +504,20 @@ export const LOCK_MEMBERS = {
     speaksFf09Settings,
   ),
 
-  /** Add a permanent keypad code for a new user on a Smart Lock C33 or C30; answers its short id and password id. */
+  /**
+   * Add a keypad code for a new user on a Smart Lock C33 or C30: permanent, or within `span`, wall times
+   * `YYYY-MM-DDTHH:MM` on the lock's own clock. Answers the user's short id and the code's password id.
+   */
   addPasscode: provided(
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
       return (ctx.deviceType === DeviceType.LOCK_85L0 || ctx.deviceType === DeviceType.LOCK_85D0) && exchange
-        ? (name: string, passcode: string) => addPasscode(users, exchange, name, passcode)
+        ? (name: string, passcode: string, span?: { starts: string; ends: string }) =>
+            addPasscode(users, exchange, name, passcode, span, ctx.deviceTimezone)
         : undefined;
     },
-    "Add a permanent keypad passcode for a new user.",
+    "Add a keypad passcode for a new user: permanent, or within a time span.",
   ),
 
   /** Delete a keypad user and every code under it from a Smart Lock C33 and the cloud; refuses the account's own. */
