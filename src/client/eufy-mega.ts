@@ -461,7 +461,7 @@ export class EufyMega extends EventEmitter {
         return transport as SecureMqtt;
       },
     });
-    this.tuya = new TuyaCommandRouter({ allowUnverified: this.opts.tuyaAllowUnverified });
+    this.tuya = new TuyaCommandRouter();
     this.mega.tuya = this.tuya;
     this.tuyaDpRouter = new TuyaDpRouter();
     this.tuyaDpRouter.setListener(this.makeTuyaDpInbound());

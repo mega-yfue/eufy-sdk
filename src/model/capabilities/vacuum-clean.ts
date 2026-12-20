@@ -1,4 +1,4 @@
-import type { RawDpCodec, RawDpField } from "../../core/contracts.js";
+import type { Command, RawDpCodec, RawDpField } from "../../core/contracts.js";
 import type { ParamValue } from "../types.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { asBool } from "../../core/util.js";
@@ -6,7 +6,7 @@ import { rawDp, type RawDpWriter } from "../../core/raw-dp-writer.js";
 import { isAiotVacuum, isTuyaVacuum } from "../device-family.js";
 import { VACUUM_DOCK_INFO_SOURCE } from "./vacuum-dock.js";
 import { pickDpParams, aiotDp } from "./access.js";
-import { bundleEntry, thingRead } from "./bundle.js";
+import { bundleEntry, thingRead, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import {
   decodeUsableVacuumSceneCount,
@@ -1589,10 +1589,9 @@ export function decodeTuyaActivity(ctx: CommandContext): VacuumActivity {
 /**
  * Bound RoboVac reads and controls — the object returned by `dev.vacuumClean()`.
  *
- * All reads, `setPower`, and the three mode-control verbs are DERIVED from `VACUUM_CLEAN_MEMBERS`.
- * Each getter is present only when the device reports the backing DP. `setPower` and the three
- * mode-control verbs are AIoT-only: no Tuya clean-line write has been confirmed on a device, so none
- * is dispatched.
+ * All reads, `setPower`, and the mode-control verbs are DERIVED from `VACUUM_CLEAN_MEMBERS`.
+ * Each getter is present only when the device reports the backing DP. `setPower` is AIoT-only; start,
+ * pause, resume and return to dock are also sent on the Tuya line, as the product's bundle sends them.
  *
  * Tuya clean-line read members (`lifetimeCleanTime`, `lifetimeCleanArea`, `waterTank`, `mopPad`)
  * are populated only once the device has reported those DPs over MQTT or the initial Tuya DP poll.
@@ -1600,13 +1599,28 @@ export function decodeTuyaActivity(ctx: CommandContext): VacuumActivity {
 export type VacuumCleanActions = Surface<typeof VACUUM_CLEAN_MEMBERS>;
 
 /**
+ * A clean-line verb: `aiot`'s ModeCtrl frame on the AIoT line, else the frame the product's settings bundle
+ * builds for the `ecl_*` action `identifier` with `input`. Present on AIoT, and on Tuya where that bundle
+ * has a write for it.
+ */
+function cleanVerb(aiot: () => Command, identifier: string, input: object, description: string) {
+  return method(
+    ({ ctx, sink }) =>
+      (): Promise<void> =>
+        sink.dispatch(isAiotVacuum(ctx) ? aiot() : thingWrite(identifier, JSON.stringify(input), ctx)!),
+    description,
+    (ctx: CommandContext) => isAiotVacuum(ctx) || !!bundleEntry(identifier, ctx)?.write,
+  );
+}
+
+/**
  * Every `vacuum_clean` read plus the writes and mode-control verbs.
  *
- * Every write here is AIoT-only, gated on `isAiotVacuum`: `power` (DP 151) and the three mode-control
- * verbs (`startCleaning`, `returnToDock`, `pauseCleaning`, all DP 152 `ModeCtrlRequest`). DP 151 and
- * DP 152 belong to the shared AIoT product schema rather than to a device's reported param set, so
- * gating them on a reported DP would hide them on real hardware. No legacy Tuya clean-line write is
- * dispatched at all — that direction is unconfirmed.
+ * The AIoT writes are gated on `isAiotVacuum`: `power` (DP 151) and the mode-control verbs (DP 152
+ * `ModeCtrlRequest`). DP 151 and DP 152 belong to the shared AIoT product schema rather than to a
+ * device's reported param set, so gating them on a reported DP would hide them on real hardware. On the
+ * Tuya line, `startCleaning`, `pauseCleaning`, `resumeCleaning` and `returnToDock` send the frame the
+ * product's bundle builds for its `ecl_*` action, and are absent where it has none.
  *
  * Each AIoT mode-control verb carries its own `seq` counter per bind (the device accepts per-closure
  * counters — two separately-obtained action objects both starting at 112 do not cause the device to
@@ -2730,12 +2744,11 @@ export const VACUUM_CLEAN_MEMBERS = {
    * Carry on with a paused job rather than starting a new one — the counterpart to
    * {@link VACUUM_CLEAN_MEMBERS.pauseCleaning}.
    */
-  resumeCleaning: method(
-    ({ sink }) =>
-      (): Promise<void> =>
-        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.RESUME_TASK, nextModeCtrlSeq()))),
-    "Resume a paused job (ModeCtrlRequest method 14 over DP 152).",
-    isAiotVacuum,
+  resumeCleaning: cleanVerb(
+    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.RESUME_TASK, nextModeCtrlSeq())),
+    "ecl_continue_or_pause",
+    { enable: true },
+    "Resume a paused job (ModeCtrlRequest method 14 over DP 152; the bundle's ecl_continue_or_pause, enable true, on Tuya).",
   ),
   /**
    * Send the robot to the dock to wash its mops. Distinct from the dock's own `washMops`, which asks
@@ -2898,29 +2911,26 @@ export const VACUUM_CLEAN_MEMBERS = {
     description:
       "Stop smart-follow mode (ModeCtrlRequest method 18 over DP 152). Method number not captured — unverified.",
   },
-  /** Start an auto-clean run via ModeCtrlRequest method 0 with one `AutoClean` pass (DP 152). AIoT only — Tuya write unverified. */
-  startCleaning: method(
-    ({ sink }) =>
-      (): Promise<void> =>
-        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeAutoClean())),
-    "Start an auto-clean run (ModeCtrlRequest method 0, AutoClean clean_times 1, over DP 152).",
-    isAiotVacuum,
+  /** Start an auto-clean run: ModeCtrlRequest method 0 with one `AutoClean` pass (DP 152), or the bundle's `ecl_start_auto_clean`. */
+  startCleaning: cleanVerb(
+    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeAutoClean()),
+    "ecl_start_auto_clean",
+    { cleanTimes: 1 },
+    "Start an auto-clean run (ModeCtrlRequest method 0, AutoClean clean_times 1, over DP 152; the bundle's ecl_start_auto_clean on Tuya).",
   ),
-  /** Return to the dock via ModeCtrlRequest method 6 (DP 152). AIoT only — Tuya write unverified. */
-  returnToDock: method(
-    ({ sink }) =>
-      (): Promise<void> =>
-        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GOHOME, nextModeCtrlSeq()))),
-    "Return to the dock (ModeCtrlRequest method 6 over DP 152).",
-    isAiotVacuum,
+  /** Return to the dock: ModeCtrlRequest method 6 (DP 152), or the bundle's `ecl_start_go_home`. */
+  returnToDock: cleanVerb(
+    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GOHOME, nextModeCtrlSeq())),
+    "ecl_start_go_home",
+    {},
+    "Return to the dock (ModeCtrlRequest method 6 over DP 152; the bundle's ecl_start_go_home on Tuya).",
   ),
-  /** Pause the current cleaning task via ModeCtrlRequest method 13 (DP 152). AIoT only — Tuya write unverified. */
-  pauseCleaning: method(
-    ({ sink }) =>
-      (): Promise<void> =>
-        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.PAUSE_TASK, nextModeCtrlSeq()))),
-    "Pause the current cleaning task (ModeCtrlRequest method 13 over DP 152).",
-    isAiotVacuum,
+  /** Pause the current cleaning task: ModeCtrlRequest method 13 (DP 152), or the bundle's `ecl_continue_or_pause`. */
+  pauseCleaning: cleanVerb(
+    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.PAUSE_TASK, nextModeCtrlSeq())),
+    "ecl_continue_or_pause",
+    { enable: false },
+    "Pause the current cleaning task (ModeCtrlRequest method 13 over DP 152; the bundle's ecl_continue_or_pause, enable false, on Tuya).",
   ),
 
   /**
