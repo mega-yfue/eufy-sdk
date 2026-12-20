@@ -202,6 +202,12 @@ describe("a door-lock pass-through actuation", () => {
       "base64",
     );
     expect(tlv.subarray(4, 7).toString("hex")).toBe("a20100");
+
+    (router as unknown as { onStationFrame(sn: string, f: object): void }).onStationFrame(STATION_SN, {
+      json: { cmd: 1916, payload: { lock_cmd: 8, seq_num: 600 } },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(session.sendSetPayload).toHaveBeenCalledTimes(3);
   });
 
   it("seals AES-128-ECB for a station on firmware 2.1.2.2l_1.3", async () => {

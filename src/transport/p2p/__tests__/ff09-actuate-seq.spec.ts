@@ -86,4 +86,14 @@ describe("an ff09 actuation over the lock's own P2P session", () => {
     notify(router, STATION_SN);
     await vi.waitFor(() => expect(session.sendSetPayload).toHaveBeenCalledTimes(2));
   });
+
+  it("takes mark + 1 only for a notify naming the ff09 opcode, not a pass-through's on the same station", async () => {
+    const { router, session } = makeRouter(STATION_SN);
+    await router.dispatchCommand(LOCK_SN, cmd);
+    (router as unknown as { onStationFrame(sn: string, f: object): void }).onStationFrame(STATION_SN, {
+      json: { cmd: 1916, payload: { lock_cmd: 8, seq_num: 500 } },
+    });
+    expect((router as unknown as { eslSeq: Map<string, number> }).eslSeq.get(STATION_SN)).toBe(500);
+    expect(session.sendSetPayload).toHaveBeenCalledTimes(1);
+  });
 });

@@ -642,7 +642,7 @@ export class P2PCommandRouter {
   /**
    * A frame from a station's session: a `P2P_SEQ` notify moves {@link keyedSeq} on, sets the station's
    * {@link eslSeq} to its `seq_num` and resends the station's last command of its `lock_cmd`, as the app's
-   * `ESLStationP2PService.onReceiveSquNum` does; on a serial the `ff09` sender keeps a command under, the counter
+   * `ESLStationP2PService.onReceiveSquNum` does; for an `ff09` command (`lock_cmd` 35) the counter
    * takes `seq_num + 1` instead, as `ESLP2PService`'s handler does. A command is resent once, and only within the
    * app's overtime ({@link KEYED_REPLY_MS}), after which the app has failed it. Then the client decodes it.
    */
@@ -650,10 +650,9 @@ export class P2PCommandRouter {
     const mark = keyedPayloadSeqMark(f.json);
     if (mark !== undefined) {
       this.keyedSeq = mark + 1;
-      const sent = this.eslSent.get(stationSn);
-      this.eslSeq.set(stationSn, sent?.has(LOCK_COMMAND_CODE.ON_OFF_LOCK) ? mark + 1 : mark);
       const lockCmd = (f.json!.payload as { lock_cmd?: unknown }).lock_cmd;
-      const pending = typeof lockCmd === "number" ? sent?.get(lockCmd) : undefined;
+      this.eslSeq.set(stationSn, lockCmd === LOCK_COMMAND_CODE.ON_OFF_LOCK ? mark + 1 : mark);
+      const pending = typeof lockCmd === "number" ? this.eslSent.get(stationSn)?.get(lockCmd) : undefined;
       if (pending && Date.now() - pending.at < P2PCommandRouter.KEYED_REPLY_MS) {
         pending.at = 0;
         void pending.send().catch((e) => this.reportError(e));
@@ -2228,12 +2227,12 @@ export class P2PCommandRouter {
    * MQTT transport — see `transport/ff09.ts`) and dispatch it in the `1940` TRANSFER_PAYLOAD envelope
    * (`{apiCommand, lock_payload, seq_num, time}`) as a `set-payload` (1350), `mValue3=0`, on the lock's
    * device channel, its `seq_num` the lock's next one and resent on a `P2P_SEQ` notify naming opcode 35
-   * ({@link sendSequenced}), as the app's `ESLP2PService`. This is the P2P envelope; the capability module only supplies
+   * ({@link sendSequenced}), as the app's `ESLP2PService`. It is kept under the session's key, where that notify
+   * arrives (the lock's own serial on its own session). This is the P2P envelope; the capability module only supplies
    * identity, never wire bytes and never the routing channel — that's re-resolved here from the device record.
    */
   private async sendFf09Actuate(sn: string, cmd: Ff09Identity): Promise<void> {
     const resolved = await this.resolveSession(sn);
-    // Kept under the session's key, where its `P2P_SEQ` notify arrives (the lock's own serial on its own session).
     await this.sendSequenced(resolved.parentSn, LOCK_COMMAND_CODE.ON_OFF_LOCK, async (seqNum) => {
       const frame = buildFf09Frame({
         engage: cmd.engage,
