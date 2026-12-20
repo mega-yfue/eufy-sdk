@@ -333,6 +333,16 @@ describe("a standalone T8531 / T85V0 lock setting", () => {
     }
   });
 
+  it("sends the bundle's loitering frame, not the lock service's, on a thing-model T85V0", () => {
+    const id = "detection_loitering_detection_switch";
+    const ctx = standalone(id, "T85V0", "bool");
+    expect(thingWrite(id, "1", ctx)?.kind).toBe("mqtt-json");
+    expect(thingWrite(id, "1", { ...ctx, serial: "T85V0K6000000000" })).toMatchObject({
+      kind: "set-payload",
+      cmd: 2706,
+    });
+  });
+
   it("is a station JSON body as its cmd and payload", () => {
     const ctx = standalone("device_rain_mode", "T85V0", "bool");
     expect(thingWrite("device_rain_mode", "1", ctx)).toEqual({

@@ -252,7 +252,7 @@ export function bundleEntry(
   const attached = ctx.homeBaseAttached ?? ctx.stationSerial !== undefined;
   const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
   const topology = attached && !outdoor ? topologyOf(ctx.stationSerial ?? "") : "standalone";
-  const java = javaEntry(identifier, model, !attached);
+  const java = isThingModelLock(ctx.serial) ? undefined : javaEntry(identifier, model, !attached);
   if (java) return java;
   const frame = (f: BundleFrame | number) => (typeof f === "number" ? data.frames?.[f] : f);
   const frames = (w: Grouped<BundleFrame | number> = {}) =>
