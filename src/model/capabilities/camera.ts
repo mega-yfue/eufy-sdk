@@ -499,18 +499,21 @@ export const CAMERA_MEMBERS = {
     "Download a recording the station holds → H.264 or H.265 and AAC elementary streams.",
   ),
   /**
-   * Push audio from the host to this camera's speaker. Gated on the **speaker** param specifically —
-   * not the `audio` capability, which resolves on a microphone alone and would advertise a speaker the
-   * device never reported. Talkback holds a media session open for its duration, so it carries the same
-   * power hint `live` does; without it a battery camera talked to with no stream running would stream
-   * unbounded.
+   * Push audio from the host to this camera's speaker. Gated on the **speaker** param, or the live toolbar the
+   * description lists offering the speaker — not the `audio` capability, which resolves on a microphone alone and
+   * would advertise a speaker the device never reported. Talkback holds a media session open for its duration, so
+   * it carries the same power hint `live` does; without it a battery camera talked to with no stream running would
+   * stream unbounded.
    */
   talkback: provided(
     "media",
     (m, { ctx }) =>
       isCameraCodec(ctx) &&
       m.talkback &&
-      ctx.paramIds.has(AUDIO_CMD.AUDIO_SPEAKER) &&
+      (ctx.paramIds.has(AUDIO_CMD.AUDIO_SPEAKER) ||
+        !!ctx.things?.properties.live_bottom_toolbar_list?.members.some(
+          (member) => member.desc === "BCTabBarFunctionSpeaker",
+        )) &&
       ((opts?: Parameters<NonNullable<MediaProvider["talkback"]>>[0]) =>
         m.talkback!({ powered: cameraPowerTier(ctx), ...opts })),
     "Push audio from the host to the camera's speaker.",
