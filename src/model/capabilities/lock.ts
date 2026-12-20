@@ -217,7 +217,7 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 }
 
 /**
- * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33 and a C30: add a code,
+ * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
  * read one back by its password id (QUERY_PW, the code in `a1`), and delete a user with every code stored under it.
  */
 const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
@@ -520,13 +520,20 @@ export const LOCK_MEMBERS = {
     "Add a keypad passcode for a new user: permanent, or within a time span.",
   ),
 
-  /** Delete a keypad user and every code under it from a Smart Lock C33 and the cloud; refuses the account's own. */
+  /**
+   * Delete a keypad user and every code under it from a Smart Lock C33 or C30 or a FamiLock S3 and the cloud; refuses
+   * the account's own.
+   */
   deleteUser: provided(
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
       const own = ctx.shortUserId;
-      return ctx.deviceType === DeviceType.LOCK_85L0 && exchange && own
+      const keypad =
+        ctx.deviceType === DeviceType.LOCK_85L0 ||
+        ctx.deviceType === DeviceType.LOCK_85D0 ||
+        ctx.deviceType === DeviceType.LOCK_85V0;
+      return keypad && exchange && own
         ? (shortUserId: string) => deleteUser(users, exchange, own, shortUserId)
         : undefined;
     },

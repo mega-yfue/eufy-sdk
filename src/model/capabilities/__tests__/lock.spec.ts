@@ -512,13 +512,22 @@ describe("lock capability — keypad passcodes", () => {
     expect(deviceUsers.deleteUser).not.toHaveBeenCalled();
   });
 
-  it("offers deleteUser on a C33 bound to the cloud's users and an ff09 exchange, once the account's own id is known", () => {
+  it("offers deleteUser on a C33, C30 or S3 bound to the cloud's users and an ff09 exchange, once the account's own id is known", () => {
     const { ff09Settings, deviceUsers } = keypad(answer(0));
     const { exchange: _exchange, ...readOnly } = ff09Settings;
     const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
       "deleteUser" in bind<LockActions>("lock", ctx, deps).acts;
 
     expect(has(c33Ctx, { ff09Settings, deviceUsers })).toBe(true);
+    expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_85D0, model: "T85D0" }, { ff09Settings, deviceUsers })).toBe(
+      true,
+    );
+    expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_85V0, model: "T85V0" }, { ff09Settings, deviceUsers })).toBe(
+      true,
+    );
+    expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_8506, model: "T8506" }, { ff09Settings, deviceUsers })).toBe(
+      false,
+    );
     expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
     expect(has({ ...c33Ctx, shortUserId: undefined }, { ff09Settings, deviceUsers })).toBe(false);
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
