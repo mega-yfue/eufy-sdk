@@ -1083,7 +1083,8 @@ export interface MediaProvider {
  * It is unnecessary where the audio is already AAC — see {@link TalkbackHandle}. A camera whose speaker
  * plays `aac-eld` refuses an encoder: a talkback opened with one is rejected before the speaker path opens.
  *
- * `encode` receives 16-bit little-endian mono PCM at 16 kHz and returns whole ADTS frames, zero or
+ * `encode` receives 16-bit little-endian mono PCM at 16 kHz and returns whole ADTS frames at the talkback's
+ * {@link TalkbackHandle.channels}, zero or
  * more per call (an encoder buffers until it has a full 1024-sample block). `flush` drains a partial
  * trailing block; `close` releases whatever the encoder holds.
  */
@@ -1099,7 +1100,7 @@ export interface AacEncoder {
  *
  * Audio must be in the codec the camera's speaker plays, {@link TalkbackHandle.codec}:
  *
- *  - **`aac-lc`:** AAC-LC, 16 kHz, mono, in ADTS frames, through `write` / `writable()`. Chunk boundaries are
+ *  - **`aac-lc`:** AAC-LC, 16 kHz, in ADTS frames of {@link TalkbackHandle.channels}, through `write` / `writable()`. Chunk boundaries are
  *    irrelevant; frames are recovered from the stream. With an {@link AacEncoder}, `write` takes 16-bit
  *    little-endian mono PCM at 16 kHz instead.
  *  - **`aac-eld`:** one raw AAC-ELD access unit with LD-SBR (16 kHz, mono, 512 samples) per `write`, or per
@@ -1127,6 +1128,8 @@ export interface TalkbackHandle {
    * when that stream carries no audio. It decides what {@link write} and {@link writable} take.
    */
   readonly codec: TalkbackCodec;
+  /** The channel count `aac-lc` audio must carry: 2 on a speaker that plays stereo, else 1. */
+  readonly channels: 1 | 2;
   /**
    * Queue audio: ADTS frames or PCM for `aac-lc`, one access unit per call for `aac-eld`. Partial ADTS frames are
    * held.

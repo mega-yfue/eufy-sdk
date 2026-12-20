@@ -216,6 +216,9 @@ const NO_RECONNECT_PREFIXES = (
  */
 export const TALKBACK_CODEC_WAIT_MS = 3000;
 
+/** Models whose speaker plays `aac-lc` talkback in stereo; every other `aac-lc` speaker plays mono. */
+const STEREO_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8200", "T8201"]);
+
 /** Models whose speaker plays `aac-eld` talkback; every other model talks `aac-lc`. */
 const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C", "T8215"]);
 
@@ -1195,13 +1198,14 @@ export class P2PCommandRouter {
       consumer.on("stop", () => {
         void talk.stop().catch((e: unknown) => logger.warn?.(`talkback: stop for ${sn} failed: ${String(e)}`));
       });
-      const codec = ELD_TALKBACK_MODELS.has(this.recordFor(sn)?.model ?? "")
+      const model = this.recordFor(sn)?.model ?? "";
+      const codec = ELD_TALKBACK_MODELS.has(model)
         ? await speakerCodec(consumer, talk, TALKBACK_CODEC_WAIT_MS)
         : "aac-lc";
       if (this.talkbacks.get(key) !== talk) {
         throw new Error(`talkback: ${sn} was closed while its speaker codec was being read`);
       }
-      return talk.start(codec);
+      return talk.start(codec, undefined, STEREO_TALKBACK_MODELS.has(model) ? 2 : 1);
     } catch (e) {
       if (this.talkbacks.get(key) === talk) this.talkbacks.delete(key);
       consumer?.stop();
