@@ -2436,7 +2436,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     description: "Waste-water-filter hours — ConsumableRuntime.dirty_waterfilter (DP 168, Raw protobuf).",
   },
   /**
-   * Hours since the robot's own dirty-water basin was last cleaned.
+   * Hours run on the robot's own dirty-water basin.
    */
   robDirtyWaterBasinHours: {
     readsFrom: "sideBrushHours",
@@ -2449,7 +2449,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     description: "Robot dirty-water-basin hours — ConsumableRuntime.rob_dirty_water_basin (DP 168, Raw protobuf).",
   },
   /**
-   * Hours since the station's filter tray was last cleaned.
+   * Hours run on the station's filter tray.
    */
   staFilterTrayHours: {
     readsFrom: "sideBrushHours",

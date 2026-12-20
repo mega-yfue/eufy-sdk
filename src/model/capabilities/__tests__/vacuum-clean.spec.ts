@@ -790,6 +790,18 @@ describe("one payload, many reads — DP 176 settings and DP 168 consumables", (
     expect(acts.staFilterTrayHours).toBe(1);
   });
 
+  it("reads the basin and filter tray when the Duration counts durMins", () => {
+    // The shape the parts arrive in on a device that reports minutes (field 22), not hours.
+    const minutes = frame(sub(1, [...sub(1, int(22, 600)), ...sub(41, int(22, 90)), ...sub(43, int(22, 30))]));
+    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(undefined, undefined, dps), {
+      rawDp: byteCodec,
+      read: (name) => (name === "sideBrushHours" ? { value: minutes } : undefined),
+    });
+    expect(acts.sideBrushHours).toBe(10);
+    expect(acts.robDirtyWaterBasinHours).toBe(1.5);
+    expect(acts.staFilterTrayHours).toBe(0.5);
+  });
+
   it("publishes exactly one property per DP, however many members read it", () => {
     // Eighteen getters over two data points. The schema still describes two reports, because that is
     // what the device sends — the extra readings are derived, not extra wire claims.
