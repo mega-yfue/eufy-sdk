@@ -1865,10 +1865,15 @@ export const wired = (identifier: string, value: (v: boolean | number | string) 
  *
  * A boolean member writes `"1"`/`"0"` and reads each param with the polarity the bundle's map gives it. An
  * `enumerated` member's value is the app's UI value, the description's own: it reads `map[raw]` (a quality
- * config through its decoder) and writes the UI values this topology has a frame for, labelled as the
- * description names them, a `bool` property's 0/1 as Off/On.
+ * config through its decoder) and writes the UI values this topology has a frame for, labelled `names[value]`
+ * where the app titles the value itself, else as the description names it, a `bool` property's 0/1 as Off/On.
  */
-export function bundled(identifiers: readonly string[], param: number, enumerated = false) {
+export function bundled(
+  identifiers: readonly string[],
+  param: number,
+  enumerated = false,
+  names: Record<number, string> = {},
+) {
   const id = (ctx: AvailabilityContext) => identifiers.find((i) => ctx.things?.properties[i]);
   const entry = (ctx: AvailabilityContext) => {
     const i = id(ctx);
@@ -1913,7 +1918,7 @@ export function bundled(identifiers: readonly string[], param: number, enumerate
       const members = listed(ctx)?.length
         ? listed(ctx)!
         : writeDomain(ctx).map((v) => ({ value: String(v), desc: "" }));
-      const options = members.map((m) => [Number(m.value), m.desc.trim()] as const);
+      const options = members.map((m) => [Number(m.value), names[Number(m.value)] ?? m.desc.trim()] as const);
       const named = options.filter(([, label]) => label);
       return named.length ? Object.fromEntries(named) : undefined;
     },
