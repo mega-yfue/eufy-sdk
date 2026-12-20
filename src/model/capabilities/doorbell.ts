@@ -12,7 +12,8 @@ import type { MediaProvider } from "../../core/contracts.js";
  * The app's doorbell device types (`TYPE_DEVICE_DOORBELL` 5, `TYPE_DEVICE_BATTERY_DOORBELL` 7,
  * `TYPE_DEVICE_BATTERY_DOORBELL_SMALL` 16, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8213` 91,
  * `TYPE_DEVICE_DOORBELL_DUAL_8203` 93, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8214` 94, and the C30/C31
- * `BATTERY_DOORBELL_C30` 95 / `BATTERY_DOORBELL_C31` 96, whose ring arrives as `PRESS_DOORBELL`).
+ * `BATTERY_DOORBELL_C30` 95 / `BATTERY_DOORBELL_C31` 96, whose ring arrives as `PRESS_DOORBELL`), and the Video
+ * Smart Lock S330 (`LOCK_8530`), whose button press arrives as `PRESS_DOORBELL`.
  */
 const DOORBELL_TYPES: number[] = [
   DeviceType.DOORBELL,
@@ -23,6 +24,7 @@ const DOORBELL_TYPES: number[] = [
   DeviceType.BATTERY_DOORBELL_PLUS_E340,
   DeviceType.BATTERY_DOORBELL_C30,
   DeviceType.BATTERY_DOORBELL_C31,
+  DeviceType.LOCK_8530,
 ];
 
 /** No doorbell write has been tried on a C30/C31 or a video lock, so only their ring event binds. */
