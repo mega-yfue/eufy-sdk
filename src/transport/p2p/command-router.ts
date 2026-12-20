@@ -810,6 +810,9 @@ export class P2PCommandRouter {
     switch (cmd.kind) {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
+        if (cmd.param === CommandType.CMD_DEVS_SWITCH) {
+          return this.sendUnansweredScalar(sn, cmd.param, cmd.value, cmd.form === "int-pair", cmd.stationAccount);
+        }
         return (
           (await this.resolveScalarParam(
             sn,
@@ -1723,16 +1726,38 @@ export class P2PCommandRouter {
     pair = false,
     station = false,
   ): Promise<boolean | void> {
-    return this.sendAnswered(
-      sn,
-      outerCmd,
-      ({ session, channel, accountId, zmediaAccountId }) => {
-        const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
-        return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
-      },
-      undefined,
-      !answered,
-    );
+    return this.sendAnswered(sn, outerCmd, this.directBinarySend(outerCmd, value, pair, station), undefined, !answered);
+  }
+
+  /** The send of a group-A scalar body, as {@link sendDirectBinary} and {@link sendUnansweredScalar} make it. */
+  private directBinarySend(
+    outerCmd: number,
+    value: number,
+    pair: boolean,
+    station: boolean,
+  ): (r: ResolvedSession) => boolean | void {
+    return ({ session, channel, accountId, zmediaAccountId }) => {
+      const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
+      return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
+    };
+  }
+
+  /**
+   * Camera power (`CMD_DEVS_SWITCH`, 1035): the device sends no result for it, so it is sent once, outside the
+   * station's request queue, and resolves when sent. A write that could not be sent rejects.
+   */
+  private async sendUnansweredScalar(
+    sn: string,
+    outerCmd: number,
+    value: number,
+    pair = false,
+    station = false,
+  ): Promise<boolean> {
+    const r = await this.resolveSession(sn);
+    if (this.directBinarySend(outerCmd, value, pair, station)(r) === false) {
+      throw new Error(`command ${outerCmd} for ${sn} was never sent (session not connected)`);
+    }
+    return true;
   }
 
   /**

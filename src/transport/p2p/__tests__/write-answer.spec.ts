@@ -8,8 +8,11 @@ const P2P_DID = "XXXXXXX-000000-XXXXX";
 
 /** The device channel the shared fixture records for `DEVICE_SN`. */
 const CHANNEL = 1;
-/** A direct-binary setting: the outer command is the param id, and the device answers under it. */
-const PARAM = 1035;
+/**
+ * A direct-binary setting: the outer command is the param id, and the device answers under it. Not camera power
+ * (1035), which devices never answer (see `unanswered-scalar.spec.ts`).
+ */
+const PARAM = 1045;
 
 /**
  * A keyed station whose device answers each direct-binary send with the next code in `codes`, under the
