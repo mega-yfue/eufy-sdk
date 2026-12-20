@@ -341,8 +341,18 @@ describe("lock capability — keypad passcodes", () => {
     status,
     fields: new Map(a1 ? [[0xa1, Buffer.from(a1, "hex")]] : []),
   });
+  const s3Ctx: CommandContext = {
+    ...c33Ctx,
+    deviceType: DeviceType.LOCK_85V0,
+    model: "T85V0",
+    serial: "T85V0K0000000000",
+  };
   const NEW_YORK = "EST5EDT,M3.2.0,M11.1.0|1.1159";
-  const keypad = (reply: Ff09Reply | ((code: number) => Promise<Ff09Reply>), timezone?: string) => {
+  const keypad = (
+    reply: Ff09Reply | ((code: number) => Promise<Ff09Reply>),
+    timezone?: string,
+    ctx: CommandContext = c33Ctx,
+  ) => {
     const order: string[] = [];
     const deviceUsers: DeviceUserDirectory = {
       addUser: vi.fn(async () => (order.push("addUser"), "0007")),
@@ -355,7 +365,7 @@ describe("lock capability — keypad passcodes", () => {
         async (code: number) => (order.push("exchange"), typeof reply === "function" ? reply(code) : reply),
       ),
     };
-    const { acts } = bind<LockActions>("lock", { ...c33Ctx, deviceTimezone: timezone }, { ff09Settings, deviceUsers });
+    const { acts } = bind<LockActions>("lock", { ...ctx, deviceTimezone: timezone }, { ff09Settings, deviceUsers });
     return { acts, deviceUsers, ff09Settings, order };
   };
 
@@ -422,6 +432,23 @@ describe("lock capability — keypad passcodes", () => {
     expect(JSON.parse(vi.mocked(deviceUsers.savePassword).mock.calls[0]![2])).toMatchObject({ startDate, endDate });
   });
 
+  it("records an S3's code as the frame's window in hex, with no zone needed", async () => {
+    const permanent = keypad(answer(0, "000c"), undefined, s3Ctx);
+    await permanent.acts.addPasscode!("Guest", "13572468");
+    expect(vi.mocked(permanent.deviceUsers.savePassword).mock.calls[0]![2]).toBe(
+      JSON.stringify({ startDay: "00000000", endDay: "FFFFFFFF", week: "FF", startTime: "0000", endTime: "FFFF" }),
+    );
+
+    const span = keypad(answer(0, "000c"), undefined, s3Ctx);
+    await span.acts.addPasscode!("Guest", "13572468", { starts: "2026-11-10T10:00", ends: "2026-12-10T09:00" });
+    const fields = vi.mocked(span.ff09Settings.exchange!).mock.calls[0]![2].map((f) => f.toString("hex"));
+    expect(fields.slice(2, 7)).toEqual(["ea070b0a", "ea070c0a", "ff", "0a00", "0900"]);
+    expect(fields[10]).toBe("02");
+    expect(vi.mocked(span.deviceUsers.savePassword).mock.calls[0]![2]).toBe(
+      JSON.stringify({ startDay: "EA070B0A", endDay: "EA070C0A", week: "FF", startTime: "0A00", endTime: "0900" }),
+    );
+  });
+
   it("names the cloud user a refusal leaves, and sends nothing for a code or span it cannot send", async () => {
     const refused = keypad(answer(17));
     await expect(refused.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
@@ -474,7 +501,7 @@ describe("lock capability — keypad passcodes", () => {
     expect([empty, silent].map((k) => vi.mocked(k.deviceUsers.savePassword).mock.calls.length)).toEqual([0, 0]);
   });
 
-  it("is present only on a C33 or C30 bound to the cloud's users and an ff09 exchange", () => {
+  it("is present only on a C33, C30 or S3 bound to the cloud's users and an ff09 exchange", () => {
     const { ff09Settings, deviceUsers } = keypad(answer(0));
     const { exchange: _exchange, ...readOnly } = ff09Settings;
     const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
@@ -483,7 +510,8 @@ describe("lock capability — keypad passcodes", () => {
     expect(has(c33Ctx, { ff09Settings, deviceUsers })).toBe(true);
     expect(has({ ...mqttCtx, deviceType: DeviceType.LOCK_85D0 }, { ff09Settings, deviceUsers })).toBe(true);
     expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
-    expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_85V0, model: "T85V0" }, { ff09Settings, deviceUsers })).toBe(
+    expect(has(s3Ctx, { ff09Settings, deviceUsers })).toBe(true);
+    expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_8506, model: "T8506" }, { ff09Settings, deviceUsers })).toBe(
       false,
     );
     expect(has(c33Ctx, { ff09Settings })).toBe(false);
