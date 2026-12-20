@@ -51,7 +51,7 @@ const ALL_CAPS: readonly Capability[] = MODULES.map((m) => m.capability);
 
 /**
  * Describe the bound objects of a synthetic device. By default it HAS every capability; pass `caps` to
- * bind a realistic subset (e.g. a plain camera, where a lock would suppress the battery `level` read).
+ * bind a realistic subset (e.g. a plain camera without a lock).
  */
 const describeAll = (
   paramIds: Set<number>,
@@ -209,13 +209,13 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     });
   });
 
-  it("gives a lock sole ownership of the `battery` property, the battery capability yielding its `level`", () => {
+  it("gives battery.level sole ownership of a lock’s battery property", () => {
     const paramIds = allParams();
     const lockAndBattery = describeAll(paramIds, ["lock", "battery"]);
     const owners = lockAndBattery.flatMap((cap) =>
       cap.reads.filter((r) => r.property === "battery").map((r) => `${cap.accessor}.${r.accessor}`),
     );
-    expect(owners).toEqual(["lock.battery"]);
+    expect(owners).toEqual(["battery.level"]);
     const battery = lockAndBattery.find((d) => d.capability === "battery")!;
     expect(battery.reads.some((r) => r.accessor === "temperature")).toBe(true);
   });

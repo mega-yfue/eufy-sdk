@@ -4,6 +4,7 @@ import { setStationScalar, setScalar, hasCapability } from "./access.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
 import { bundleEntry, thingRead, thingWrite } from "./bundle.js";
+import { reportsLock } from "./lock.js";
 import { described } from "./thing-description.js";
 import type { Command } from "../../core/contracts.js";
 
@@ -17,6 +18,8 @@ export const BATTERY_PARAM = {
   // ── battery / power ───────────────────────────────────────────────────────────────────────────
   /** Battery level 0-100 (app `BATTERY_VALUE`). */
   BATTERY: 1101,
+  /** Smart-lock battery percentage (CMD_SMARTLOCK_QUERY_BATTERY_LEVEL). */
+  LOCK_BATTERY: 6001,
   /**
    * Battery/charge **status bitfield** (app `BATTERY_STATUS`). The app decodes it, not shown raw:
    * `charging = value ∉ {0,2}`; solar-panel-connected when `value ∈ {4,5,12,20}`. Drives the battery
@@ -229,7 +232,7 @@ const notSensor = (ctx: AvailabilityContext): boolean => ctx.codec !== "sensor";
 
 /**
  * Withhold every battery member but `sensorOnly` on the `sensor` codec, composing with any gate a member
- * already carries (the cell gate's {@link hasCell}, `level`'s lock check). A sensor
+ * already carries (e.g. {@link hasCell}). A sensor
  * then exposes its low-battery flag and nothing else — rather than a bogus percentage plus a dozen
  * `unknown` camera-power reads for params it never speaks.
  */
@@ -262,12 +265,8 @@ export function isChargingState(v: string | number | boolean): boolean {
  */
 const CAMERA_BATTERY_MEMBERS = cellGated({
   /**
-   * The headline percentage, and this capability's detection evidence: reporting 1101 is what proves a
-   * device is battery-powered, which is also the fact `MediaProvider` reads to decide a stream needs a
-   * power budget. Published flat as `battery` — `level` alone is claimed by `suction` too.
-   *
-   * Withheld on a device that resolved `lock`, whose own `battery` member reads the same param 1101 and
-   * owns the `battery` property there, so the two do not both claim it.
+   * One percentage for both the standard level and a lock's status reports. Published flat as
+   * `battery` because `level` alone is claimed by `suction` too.
    */
   level: {
     param: BATTERY_PARAM.BATTERY,
@@ -275,8 +274,10 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
-    available: (ctx: AvailabilityContext) => !hasCapability(ctx, "lock"),
-    description: "Battery level 0-100 (param 1101).",
+    readAliases: [
+      { paramType: BATTERY_PARAM.LOCK_BATTERY, available: (ctx: AvailabilityContext) => hasCapability(ctx, "lock") },
+    ],
+    description: "Battery level 0-100 (param 1101, alias 6001 on locks).",
   },
   /**
    * Derived from `BATTERY_STATUS` (2111), NOT `powerCharge` (1293): the app decodes it as
@@ -534,13 +535,15 @@ export const BATTERY: CapabilityModule = {
   members: BATTERY_MEMBERS,
   properties: propertiesOf(BATTERY_MEMBERS),
   /**
-   * A reported battery-level param (1101) is the proof the device is battery-powered. A thing description
+   * A reported battery-level param (1101, or 6001 on a lock) is the proof the device is battery-powered. A thing description
    * listing `battery_value` proves a battery before 1101 is reported. No mains camera lists it, and
    * {@link hasCell} still gates the per-member reads.
    */
   detection: {
     evidenceParams: [BATTERY_PARAM.BATTERY],
-    detect: (rec) => rec.things !== undefined && "battery_value" in rec.things.properties,
+    detect: (rec, codec) =>
+      (rec.things !== undefined && "battery_value" in rec.things.properties) ||
+      (Object.hasOwn(rec.params ?? {}, BATTERY_PARAM.LOCK_BATTERY) && reportsLock(rec, codec)),
   },
   /**
    * `batteryAlert` is an FCM threshold push (`CusPushEvent` 6 LOW / 7 HOT / 11 FULL) — a STATE with no

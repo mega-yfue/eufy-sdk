@@ -563,7 +563,7 @@ describe("inspectParams — enrichment export", () => {
 
 describe("mergeProperties — shared props dedupe across capabilities", () => {
   it("collapses repeated props first-wins", () => {
-    const props = mergeProperties(["lock", "battery"]); // both contribute battery
+    const props = mergeProperties(["battery", "battery"]);
     expect(props.filter((p) => p.name === "battery")).toHaveLength(1);
   });
 
