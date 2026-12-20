@@ -1205,7 +1205,7 @@ export class EufyMega extends EventEmitter {
       const v = (this.registry.list().find((d) => d.sn === serial)?.raw as Record<string, unknown>)?.main_sw_version;
       return typeof v === "string" ? v : "";
     };
-    const live = device?.model
+    const live = device
       ? rtcLiveFrames(thingCode(device), route.stationSn, { own: firmware(sn), parent: firmware(route.stationSn) })
       : undefined;
     return this.rtc.mediaProviderFor({ ...route, cameraSn: sn, channel, live, ...(sensors && { sensors }) });
