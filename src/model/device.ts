@@ -290,7 +290,8 @@ export class Device {
    * settings over whichever transport the device has; `rawDp` reads the structured payloads a few params
    * carry in place of a scalar; `deviceUsers` is the cloud's record of its local users. All are optional and
    * named for the job, not the caller — a member needing one is absent without it. See
-   * `CapabilityModule.actions`'s doc before threading another. The final `buildActions` arg is the live-state
+   * `CapabilityModule.actions`'s doc before threading another. The capabilities read `ctx.paramValue` off this
+   * device's own raw params, so a value reported after the bind is read too. The final `buildActions` arg is the live-state
    * reader backing the capabilities' typed read getters (`dev.battery()?.level`): it closes over
    * `this.getProperty`, so a getter built once here stays current as realtime/poll updates land in `this.state`.
    */
@@ -303,7 +304,7 @@ export class Device {
     deviceUsers?: DeviceUserDirectory,
   ): void {
     this.actionMap = buildActions(this.capabilities, {
-      ctx,
+      ctx: { ...ctx, paramValue: (param) => this.raw.get(param) ?? ctx.paramValue?.(param) },
       sink,
       read: (name) => this.getProperty(name),
       media,

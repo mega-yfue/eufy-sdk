@@ -43,6 +43,7 @@ import {
   type VoicePackState,
   type ConsumablePart,
 } from "../vacuum-clean.js";
+import { Device } from "../../device.js";
 import { bind } from "./bind.js";
 import { byteCodec, frame, int, str, sub, varint } from "./proto-bytes.js";
 
@@ -110,7 +111,6 @@ describe("vacuum_clean capability module", () => {
       "voicePack",
       "cleanType",
       "errorCode",
-      "workStatus",
       "workMode",
       "cleaningStrength",
       "mopWater",
@@ -1775,5 +1775,43 @@ describe("mop_mode — two scalars in one wrapper", () => {
   it("still publishes one property for DP 154, now with six readings of it", () => {
     const named = VACUUM_CLEAN.properties.filter((p) => p.paramType === VACUUM_DP.CLEAN_PARAM).map((p) => p.name);
     expect(named).toEqual(["cleanType"]);
+  });
+});
+
+describe("Tuya clean-line activity, as the product's getStatus table builds it", () => {
+  const activity = (model: string, dps: Record<number, string>) =>
+    bind<VacuumCleanActions>("vacuum_clean", {
+      ...fakeCtx(model, "eufy_home_tuya", new Set([15])),
+      paramValue: (p: number) => dps[p],
+    }).acts.activity;
+
+  it("T2276: the last condition that holds, a pause on DP 122 reading paused while running", () => {
+    expect(activity("T2276", { 15: "Running", 5: "auto" })).toBe("cleaning");
+    expect(activity("T2276", { 15: "Running", 5: "auto", 122: "Pause" })).toBe("paused");
+    expect(activity("T2276", { 15: "standby", 122: "Pause" })).toBe("idle");
+    expect(activity("T2276", { 15: "standby", 106: "3" })).toBe("error");
+    expect(activity("T2276", { 15: "Charging", 106: "3" })).toBe("docked");
+    expect(activity("T2276", { 15: "CC_Recharge" })).toBe("returning");
+  });
+
+  it("T2210: its numeric DP 15", () => {
+    expect(activity("T2210", { 15: "4" })).toBe("returning");
+    expect(activity("T2210", { 15: "2", 5: "1" })).toBe("cleaning");
+    expect(activity("T2210", { 15: "7", 5: "1" })).toBe("paused");
+  });
+
+  it("reads a DP the device reports after the bind", () => {
+    const params = { 15: "Running", 5: "auto" };
+    const dev = Device.fromRecord("T2276000", { model: "T2276", params });
+    const ctx = { ...fakeCtx("T2276", "eufy_home_tuya", new Set([15])), paramValue: (p: number) => params[p as 15] };
+    dev.bindActions(ctx, { dispatch: async () => undefined });
+    const clean = dev.vacuumClean?.();
+    expect(clean?.activity).toBe("cleaning");
+    dev.applyParams({ 122: "Pause" });
+    expect(clean?.activity).toBe("paused");
+  });
+
+  it("absent on a product whose bundle states no table", () => {
+    expect(activity("T0000", { 15: "Running" })).toBeUndefined();
   });
 });

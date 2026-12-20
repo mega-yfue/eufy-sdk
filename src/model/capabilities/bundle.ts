@@ -123,6 +123,34 @@ interface BundleRead {
   field?: { param: number; path?: string; message?: Messages; map?: Readonly<Record<string, string>> };
   /** A base64 report read as its UTF-8 text ({@link textOf}), through the named `transform` ({@link TRANSFORMS}). */
   text?: { param: number; asIs?: true; transform?: string };
+  /** A `getStatus` state table: the value of the last `[value, condition]` whose condition holds (`holds`). */
+  rules?: readonly (readonly [number, Cond])[];
+}
+
+/**
+ * A condition of a robot bundle's `getStatus` state table over the reported data points: `==` and `!=` compare
+ * as JS `==` does, `>` the data point as a number, `?` its truth, `&&` and `||` join, `false` never holds.
+ */
+type Cond =
+  | false
+  | readonly ["==" | "!=" | ">", number, string | number]
+  | readonly ["?", number]
+  | readonly ["&&" | "||", ...Cond[]];
+
+/**
+ * Whether `c` holds over the raw data points `raw` answers. A data point arrives as text, a boolean as `"1"`/`"0"`,
+ * so its truth is any text but `""`, `"0"` and `"false"`, and a number literal compares with the text as a number.
+ */
+function holds(c: Cond, raw: (param: number) => string | undefined): boolean {
+  if (c === false) return false;
+  if (c[0] === "&&") return c.slice(1).every((x) => holds(x as Cond, raw));
+  if (c[0] === "||") return c.slice(1).some((x) => holds(x as Cond, raw));
+  const [op, dp, value] = c as readonly [string, number, string | number];
+  const v = raw(dp);
+  if (op === "?") return v !== undefined && !["", "0", "false"].includes(v);
+  if (op === ">") return Number(v) > Number(value);
+  const eq = v !== undefined && (typeof value === "string" ? v === value : Number(v) === value);
+  return op === "==" ? eq : !eq;
 }
 
 /**
@@ -1737,8 +1765,8 @@ export function thingReadback(identifier: string, value: string, ctx: Availabili
 
 /**
  * `identifier`'s value as the bundle reads it from the params `raw` answers: the first `>` rank with a
- * reported param, the last reported of its `+` params, mapped; the description's default when none is.
- * `device_is_online` is worked out live ({@link AvailabilityContext.online}), never read.
+ * reported param, the last reported of its `+` params, mapped; the description's default when none is. A state
+ * table reads its value, none when no condition holds. `device_is_online` is worked out live ({@link AvailabilityContext.online}), never read.
  */
 export function thingRead(
   identifier: string,
@@ -1762,6 +1790,10 @@ export function thingRead(
   if (zones !== undefined && isOutOfViewZone(identifier, ctx)) return outOfViewZoneRead(zones);
   if (javaOverridden(identifier, ctx)) return undefined;
   const read = bundleEntry(identifier, ctx)?.read;
+  if (read?.rules) {
+    const value = read.rules.findLast(([, c]) => holds(c, raw))?.[0];
+    return value === undefined ? undefined : String(value);
+  }
   for (const rank of ranksOf(read)) {
     const param = rank.findLast((p) => raw(p) !== undefined);
     if (param !== undefined) return valueOn(read!, param, raw(param)!, raw);

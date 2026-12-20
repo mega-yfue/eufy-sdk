@@ -1,11 +1,12 @@
 import type { RawDpCodec, RawDpField } from "../../core/contracts.js";
 import type { ParamValue } from "../types.js";
-import type { AvailabilityContext, CapabilityModule } from "./types.js";
+import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { asBool } from "../../core/util.js";
 import { rawDp, type RawDpWriter } from "../../core/raw-dp-writer.js";
 import { isAiotVacuum, isTuyaVacuum } from "../device-family.js";
 import { VACUUM_DOCK_INFO_SOURCE } from "./vacuum-dock.js";
 import { pickDpParams, aiotDp } from "./access.js";
+import { bundleEntry, thingRead } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import {
   decodeUsableVacuumSceneCount,
@@ -166,28 +167,6 @@ export const TUYA_VACUUM_DP = {
   /** WiFi RSSI in dBm (DP 134, Value). */
   RSSI: 134,
 } as const;
-
-/**
- * `thing.m.device.ref.info.list` v5.4 `schemaInfo.schema` confirmed values for DP 15 (status).
- *
- * Exported but not published — `VacuumActivity` is the
- * union that matters externally.
- * @internal
- */
-export const TUYA_WORK_STATUS_VALUES = [
-  "standby",
-  "Running",
-  "Sleeping",
-  "Recharge",
-  "Charging",
-  "completed",
-  "Goto",
-  "Locating",
-  "Collecting",
-  "RollAutoCleaning",
-  "CC_Recharge",
-  "CC_Charging",
-] as const;
 
 /**
  * Confirmed values for DP 5 (mode) from schemaInfo.schema.
@@ -501,41 +480,6 @@ export const VACUUM_ACTIVITIES = ["idle", "error", "docked", "cleaning", "return
  * cruising and manual remote driving, which the wire distinguishes and this union does not.
  */
 export type VacuumActivity = (typeof VACUUM_ACTIVITIES)[number];
-
-/**
- * DP 15 wire string → {@link VacuumActivity} for the X8 Pro.
- *
- * Values from schemaInfo.schema (`thing.m.device.ref.info.list` v5.4, product `wahqax6ifjgs1c4n`).
- * The sSchema.statusSchemaList maps six of these:
- * Sleeping→sleep, Running→cleaning, Recharge→goto_charge, Charging→charging, completed→charge_done,
- * standby→standby. The remaining six (Goto / Locating / Collecting / RollAutoCleaning / CC_Recharge /
- * CC_Charging) have no sSchema entry — mapped best-effort.
- */
-const X8_STATUS_TO_ACTIVITY: Record<string, VacuumActivity> = {
-  Sleeping: "idle", // sSchema: sleep
-  standby: "idle", // sSchema: standby
-  Running: "cleaning", // sSchema: cleaning
-  Recharge: "returning", // sSchema: goto_charge
-  Charging: "docked", // sSchema: charging
-  completed: "docked", // sSchema: charge_done
-  Goto: "returning", // no sSchema entry
-  Locating: "cleaning", // no sSchema entry
-  Collecting: "cleaning", // no sSchema entry
-  RollAutoCleaning: "cleaning", // no sSchema entry
-  CC_Recharge: "returning", // no sSchema entry
-  CC_Charging: "docked", // no sSchema entry
-};
-
-/**
- * Decode a DP 15 string to a {@link VacuumActivity} for the X8 Pro. Returns `"unknown"` for any
- * value absent from the confirmed schema set, so every valid raw string from the device yields
- * a typed result rather than `undefined`.
- * @internal
- */
-export function decodeTuyaWorkStatus(raw: ParamValue | undefined): VacuumActivity {
-  if (typeof raw !== "string") return "unknown";
-  return X8_STATUS_TO_ACTIVITY[raw] ?? "unknown";
-}
 
 /**
  * `WorkStatus.state` (protobuf field #2) → {@link VacuumActivity}.
@@ -1623,6 +1567,25 @@ export function decodeVacuumActivity(raw: ParamValue | undefined, codec: RawDpCo
     : activity;
 }
 
+/** The thing identifiers a Tuya clean-line bundle builds `WorkStatus.state` and the cleaning sub-state under. */
+const TUYA_STATE = "ecl_status_state";
+const TUYA_CLEANING_STATE = "ecl_status_cleaning_state";
+
+/**
+ * The Tuya clean line's {@link VacuumActivity}: the `WorkStatus.state` its bundle's `getStatus` table builds
+ * from the reported DPs, through {@link WORK_STATE_ACTIVITY}, `CLEANING` with cleaning sub-state `1` (DP 122
+ * `"Pause"` on most tables) read as `"paused"` as {@link resolveCleaningState} reads it on the AIoT line.
+ * `"unknown"` when no condition holds or the state is outside the table.
+ * @internal
+ */
+export function decodeTuyaActivity(ctx: CommandContext): VacuumActivity {
+  const raw = (param: number) => ctx.paramValue?.(param);
+  const state = Number(thingRead(TUYA_STATE, ctx, raw));
+  const activity = WORK_STATE_ACTIVITY[state];
+  if (activity === undefined) return "unknown";
+  return state === WORK_STATE_CLEANING && thingRead(TUYA_CLEANING_STATE, ctx, raw) === "1" ? "paused" : activity;
+}
+
 /**
  * Bound RoboVac reads and controls — the object returned by `dev.vacuumClean()`.
  *
@@ -1672,16 +1635,29 @@ export const VACUUM_CLEAN_MEMBERS = {
     write: (v, _ctx) => aiotDp(VACUUM_DP.POWER, asBool(v)),
     available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
   },
-  /** Stored as the raw structured payload; the activity is decoded out of it at read time. */
+  /**
+   * Stored as the raw structured payload; the activity is decoded out of it at read time. On the Tuya clean
+   * line it is read once DP 15 is reported, on a product whose bundle states its `ecl_status_state` table
+   * ({@link decodeTuyaActivity}).
+   */
   activity: {
     param: VACUUM_DP.WORK_STATUS,
     type: "string",
-    decode: (raw, codec) => decodeVacuumActivity(raw as ParamValue | undefined, codec),
+    readAliases: [
+      {
+        paramType: TUYA_VACUUM_DP.WORK_STATUS,
+        available: (ctx: AvailabilityContext) => isTuyaVacuum(ctx) && !!bundleEntry(TUYA_STATE, ctx)?.read?.rules,
+      },
+    ],
+    decode: (raw, codec, ctx) =>
+      isTuyaVacuum(ctx) ? decodeTuyaActivity(ctx) : decodeVacuumActivity(raw as ParamValue | undefined, codec),
     decodedKind: "enum",
     decodedValues: VACUUM_ACTIVITIES,
     description:
       "High-level activity from WorkStatus (DP 153 work status, Raw protobuf). Reads the state field, " +
-      "then the sub-messages that separate cleaning from paused and from a mop cycle on the dock.",
+      "then the sub-messages that separate cleaning from paused and from a mop cycle on the dock. On the " +
+      "Tuya clean line, the WorkStatus state and cleaning sub-state the product's bundle builds from DP 15, " +
+      "5, 106, 122 and the others its getStatus table names.",
   },
   /**
    * The robot's own speaker loudness — its spoken prompts and chimes, nothing to do with suction noise.
@@ -1917,20 +1893,6 @@ export const VACUUM_CLEAN_MEMBERS = {
     description:
       "Current fault code, 0 = none. ErrorCode.error[0] (DP 177 faultAlert, Raw protobuf) falling " +
       "back to ErrorCode.warn[0], or the plain DP 106 integer on the legacy Tuya clean line.",
-  },
-  /**
-   * High-level activity for the X8 Pro Tuya clean line (DP 15, Enum string). Decoded from the device's
-   * `status` string to a {@link VacuumActivity} via `decodeTuyaWorkStatus`. `"unknown"` covers any value absent from the schema-confirmed set.
-   *
-   * Distinct from {@link activity} (DP 153, protobuf), which the AIoT line reports instead.
-   */
-  workStatus: {
-    param: TUYA_VACUUM_DP.WORK_STATUS,
-    type: "string",
-    decode: (raw) => decodeTuyaWorkStatus(raw as ParamValue | undefined),
-    decodedKind: "enum",
-    decodedValues: VACUUM_ACTIVITIES,
-    description: "High-level activity from DP 15 (status, Enum). X8 Pro Tuya clean line.",
   },
   /**
    * Cleaning mode (DP 5, Enum string). Distinct from the AIoT suction/mode
