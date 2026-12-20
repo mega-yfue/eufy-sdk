@@ -842,7 +842,7 @@ export interface DeviceActionMap {
   siren: SirenActions;
   /** Guard mode: the `mode` a station reports + `setAlarmDelayConfig(mode, config)`; a house is armed by `setHouseMode`. */
   arming: ArmingActions;
-  /** Doorbell: `playQuickResponse(voiceId)` (the canned voice replies). */
+  /** Doorbell: `quickResponses()` (the canned voice replies list). */
   doorbell: DoorbellActions;
   /** Motion/PIR: `setDetection(on)` (sensitivity is read-only until its write wire is captured). */
   motion: MotionActions;

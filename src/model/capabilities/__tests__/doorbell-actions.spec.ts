@@ -3,16 +3,23 @@ import { CAMERA_CMD } from "../camera.js";
 import type { AudioActions } from "../audio.js";
 import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
-import { parseThingsList, type ThingDescription } from "../thing-description.js";
+import { parseThingsList } from "../thing-description.js";
 import type { MediaProvider } from "../../../core/contracts.js";
 
+const listing = (model: string, ...actions: string[]) =>
+  parseThingsList({
+    things_list: [
+      { profile: { product_code: model }, properties: [], actions: actions.map((identifier) => ({ identifier })) },
+    ],
+  })[model];
+
 /** The bound `dev.doorbell()` object — every method is a member, derived in the barrel. */
-const doorbellOf = (media?: MediaProvider) => bind<DoorbellActions>("doorbell", ctx, { media });
+const doorbellOf = (media?: MediaProvider) =>
+  bind<DoorbellActions>("doorbell", { ...ctx, things: listing("T8214", "play_quickresponse") }, { media });
 
 /**
  * Doorbell capability-native surface (offline). The status LED is NOT a doorbell action — it's the
- * shared `camera().setStatusLed()` surface (family-aware; see camera.spec). Here: play rides the
- * `set-param` direct-binary scalar (1706, value = voice_id), and the `quickResponses` query accessor
+ * shared `camera().setStatusLed()` surface (family-aware; see camera.spec). Here: the `quickResponses` query accessor
  * is present only when a media provider is bound (and parses its generic p2pQuery reply).
  */
 const ctx: CommandContext = { channel: 3, codec: "camera", deviceType: 94, model: "T8214", paramIds: new Set() };
@@ -23,42 +30,12 @@ describe("doorbell actions", () => {
     expect((acts as Record<string, unknown>).setStatusLed).toBeUndefined();
   });
 
-  it("playQuickResponse with {engage:false} emits a direct-binary set-param (1706, value = voiceId)", async () => {
-    const { acts, sent } = doorbellOf();
-    // Caller says they already have a stream open → skip engagement, just dispatch.
-    await acts.playQuickResponse!(2, { engage: false });
-    expect(sent).toEqual([{ kind: "set-param", stationAccount: true, param: 1706, value: 2, channel: 3 }]);
-  });
-
-  it("playQuickResponse THROWS when engage is requested but no stream comes up (no silent success)", async () => {
-    const { acts, sent } = doorbellOf();
-
-    // (a) engage default, but the device isn't bound to a live client (no media provider).
-    await expect(acts.playQuickResponse!(2)).rejects.toThrow(/not bound to a live client/);
-
-    // (b) engage default, media present but live() fails → must reject, and NOT dispatch 1706.
-    const media = {
-      live: async () => {
-        throw new Error("stream boom");
-      },
-    } as unknown as MediaProvider;
-    await expect(doorbellOf(media).acts.playQuickResponse!(2)).rejects.toThrow(/could not engage a live stream/);
-    expect(sent).toEqual([]); // nothing fired into the void
-  });
-
-  it("installs playQuickResponse where the description lists play_quickresponse, and without a description", () => {
-    const listing = (model: string, ...actions: string[]) =>
-      parseThingsList({
-        things_list: [
-          { profile: { product_code: model }, properties: [], actions: actions.map((identifier) => ({ identifier })) },
-        ],
-      })[model];
-    const has = (model: string, things?: ThingDescription) =>
-      "playQuickResponse" in bind<DoorbellActions>("doorbell", { ...ctx, model, things }).acts;
-    expect(has("T8223", listing("T8223", "play_quickresponse", "play_quickresponse_p2p"))).toBe(true);
-    expect(has("T85M0", listing("T85M0", "play_quickresponse_p2p"))).toBe(false);
-    expect(has("T0000", listing("T0000", "add_quickresponse"))).toBe(false);
-    expect(has("T8224")).toBe(true);
+  it("has no playQuickResponse, even where the description lists play_quickresponse (no 1706 frame shown)", () => {
+    for (const [model, things] of [
+      ["T8223", listing("T8223", "play_quickresponse", "play_quickresponse_p2p")],
+      ["T8224", undefined],
+    ] as const)
+      expect("playQuickResponse" in bind<DoorbellActions>("doorbell", { ...ctx, model, things }).acts).toBe(false);
   });
 
   it("quickResponses is absent without a media provider, and parses the generic p2pQuery reply with one", async () => {

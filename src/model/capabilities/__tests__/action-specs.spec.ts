@@ -42,7 +42,6 @@ const DESCRIBED_MODULES = [
   "arming",
   "audio",
   "battery",
-  "doorbell",
   "camera",
   "contact",
   "light",
