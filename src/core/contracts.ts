@@ -625,8 +625,7 @@ export type VideoCodec = "h264" | "h265" | "av1";
  */
 export interface LiveVideoFrame {
   /**
-   * The device's clock in Unix ms, as it stamped the unit; absent when the transport carries none. Unchecked: a
-   * host pacing on it treats a step of 300 ms or more as a reset, as the app's player does.
+   * The device's clock in Unix ms (u64), as it stamped the unit and unchecked; absent when the transport carries none.
    */
   sourceTimestamp?: number;
   /** True on an IDR — a unit a consumer may begin decoding at, never a continuation of an earlier one. */

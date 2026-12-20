@@ -62,9 +62,7 @@ export interface VideoFrameHeader {
   /** Frame height (s16 LE @ 0x0c). */
   height: number;
   /**
-   * Device clock, Unix ms (u64 LE @ 0x0e), read whole and unchecked as the app reads it. The app's player waits
-   * out steps of 1 to 499 ms and resets its clock on one of 300 ms or more, so an odd high word costs it one
-   * reset; joining a split unit reads the low 32 bits only.
+   * Device clock, Unix ms (u64 LE @ 0x0e), read whole and unchecked. Joining a split unit reads the low 32 bits only.
    */
   timestamp: number;
 }
