@@ -123,9 +123,10 @@ announcements name the property with no value — re-read it through the accesso
 
 ## Controls
 
-Every write below is **AIoT-only**. The legacy Tuya clean line dispatches nothing at all — that
-direction has no live capture behind it — so a Tuya robot binds the reads and none of the verbs, and
-the missing method is the signal.
+The four whole-floor verbs (`startCleaning`, `pauseCleaning`, `resumeCleaning`, `returnToDock`) also
+work on the legacy Tuya clean line, where each sends the frame the product's own settings bundle builds
+for it. A Tuya model whose bundle has no write for a verb does not bind it. Every other write below is
+**AIoT-only**: a Tuya robot binds the reads and the four verbs, and the missing method is the signal.
 
 Each verb is also optional on the surface, because whether a device has it is a runtime fact. The `?.`
 is not defensive style — it is the type telling you to check.
