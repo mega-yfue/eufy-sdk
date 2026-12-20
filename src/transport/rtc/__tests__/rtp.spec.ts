@@ -32,6 +32,15 @@ describe("RtpDepacketizer h264", () => {
     expect(d.dropped).toBe(0);
   });
 
+  it("resumes from a sequence that jumps back, counting the gap", () => {
+    const units: Buffer[] = [];
+    const d = new RtpDepacketizer("h264", (u) => units.push(u));
+    for (let seq = 5000; seq < 5010; seq++) d.push(rtp(seq, [0x61, 5], true));
+    for (let seq = 100; seq < 2000; seq++) d.push(rtp(seq, [0x61, 5], true));
+    expect(units).toHaveLength(10 + 1899);
+    expect(d.dropped).toBe(1);
+  });
+
   it("counts a gap lost once 32 packets wait past it, drops its unit, and ignores RTCP", () => {
     const units: Buffer[] = [];
     const d = new RtpDepacketizer("h264", (u) => units.push(u));

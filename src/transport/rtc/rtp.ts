@@ -71,9 +71,9 @@ const REORDER_WINDOW = 32;
  * packets; it calls `onUnit` with each complete Annex-B access unit when the marker bit closes it. Packets are put
  * back in sequence order first, as the app's WebRTC receiver does: one that arrives early waits until the gap before
  * it fills, or until {@link REORDER_WINDOW} packets wait, when the gap counts as lost. A unit with a lost packet or
- * an unterminated fragment is dropped, never delivered short; a packet older than the next one expected is a late
- * repeat and skipped. RTCP multiplexed on the same transport (PT 200-207, which reads as 72-79 in the RTP
- * payload-type bits) is skipped.
+ * an unterminated fragment is dropped, never delivered short; a packet just older than the next one expected is a late
+ * repeat and skipped, one further back is a restarted sequence and resumes from it. RTCP multiplexed on the same
+ * transport (PT 200-207, which reads as 72-79 in the RTP payload-type bits) is skipped.
  */
 export class RtpDepacketizer {
   private nals: Buffer[] = [];
@@ -98,8 +98,13 @@ export class RtpDepacketizer {
     if (pt >= 72 && pt <= 79) return;
     const seq = packet.readUInt16BE(2);
     this.next ??= seq;
-    const ahead = (seq - this.next) & 0xffff;
-    if (ahead >= 0x8000) return;
+    let ahead = (seq - this.next) & 0xffff;
+    if (ahead >= 0x8000) {
+      if (((this.next - seq) & 0xffff) <= REORDER_WINDOW) return;
+      this.early.clear();
+      this.next = seq;
+      ahead = 0;
+    }
     this.early.set(seq, packet);
     if (ahead > 0) {
       if (this.early.size <= REORDER_WINDOW) return;
