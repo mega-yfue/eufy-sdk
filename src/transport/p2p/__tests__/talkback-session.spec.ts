@@ -417,6 +417,28 @@ describe("Talkback input validation", () => {
     expect(talk.pending).toBe(0);
   });
 
+  it("takes stereo frames and refuses mono on a speaker started for stereo", () => {
+    const sink = fakeSink();
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc", undefined, 2);
+    const errors: Error[] = [];
+    talk.on("error", (e) => errors.push(e));
+    talk.write(adtsFrame(64, { channels: 2 }));
+    expect(talk.pending).toBe(1);
+    talk.write(adtsFrame(64));
+    expect(errors.map((e) => e.message)).toEqual([expect.stringMatching(/AAC-LC 16000 Hz stereo, got .* 1 channel/)]);
+    expect(talk.channels).toBe(2);
+  });
+
+  it("refuses stereo on a speaker started without a channel count", () => {
+    const sink = fakeSink();
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
+    const errors: Error[] = [];
+    talk.on("error", (e) => errors.push(e));
+    talk.write(adtsFrame(64, { channels: 2 }));
+    expect(errors.map((e) => e.message)).toEqual([expect.stringMatching(/AAC-LC 16000 Hz mono, got .* 2 channel/)]);
+    expect(talk.channels).toBe(1);
+  });
+
   it("rejects a frame longer than the device accepts", () => {
     const sink = fakeSink();
     const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
@@ -892,6 +914,17 @@ describe("Talkback wiring installed by the router", () => {
     const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
     expect(talk.codec).toBe("aac-lc");
     expect(sink.started).toEqual([0]);
+  });
+
+  it.each([
+    ["T8200", 2],
+    ["T8201", 2],
+    ["T8400", 1],
+  ] as const)("opens a %s's aac-lc talkback with %i channel(s)", async (model, channels) => {
+    const { router } = routerWithFakeSource({ audio: null, model });
+    const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
+    expect(talk.codec).toBe("aac-lc");
+    expect(talk.channels).toBe(channels);
   });
 
   it("opens aac-lc for a device with no loaded record", async () => {
