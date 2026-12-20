@@ -32,10 +32,10 @@ export function recordString(raw: Record<string, unknown>, key: string): string 
 }
 
 /**
- * The product code the app keys a device's thing description by (`MegaDevice.devicePn`): the record's
- * `device_new_pn`, else its `device_model`.
+ * The product code the app keys a device's thing description and settings bundle by (`MegaDevice.devicePn`):
+ * the record's `device_new_pn`, else its `device_model`.
  */
-const thingCode = (dev: EufyDevice): string =>
+export const thingCode = (dev: EufyDevice): string =>
   recordString((dev.raw ?? {}) as Record<string, unknown>, "device_new_pn") ?? dev.model ?? "";
 
 /** The house a listed device is in: its record's own `house_id`, absent where that is empty. */
