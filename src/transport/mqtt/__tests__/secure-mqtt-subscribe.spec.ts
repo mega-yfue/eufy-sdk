@@ -124,20 +124,7 @@ describe("SecureMqtt.subscribe — explicit filters", () => {
   });
 });
 
-describe("SecureMqtt resubscribe, as the app's checkSubFail", () => {
-  const topic = `biz/eufy_home/T2000/${VACUUM.sn}/req`;
-
-  async function retrying() {
-    vi.useFakeTimers();
-    const m = new SecureMqtt({ credentials: CREDS, resubscribeMs: 5000 });
-    m.on("error", () => {});
-    const p = m.connect();
-    (await nextClient(fakeClients)).emit("connect");
-    await p;
-    const client = fakeClients[0]!;
-    return { m, asked: () => client.subscribeAsync.mock.calls.filter(([t]) => t === topic).length };
-  }
-
+describe("SecureMqtt resubscribe", () => {
   beforeEach(() => {
     fakeClients.length = 0;
     refused = new Set();
@@ -145,36 +132,52 @@ describe("SecureMqtt resubscribe, as the app's checkSubFail", () => {
     silent = new Set();
   });
 
-  it("retries a refused topic at once, then 5 s and 10 s later, and drops it after 3 retries", async () => {
+  it("retries a refused device topic every resubscribeMs until granted, as the app's checkSubFail", async () => {
+    vi.useFakeTimers();
     try {
-      const { m, asked } = await retrying();
+      const m = new SecureMqtt({ credentials: CREDS, resubscribeMs: 5000 });
+      m.on("error", () => {});
+      const p = m.connect();
+      (await nextClient(fakeClients)).emit("connect");
+      await p;
+      const client = fakeClients[0]!;
+      const topic = "biz/eufy_home/T2000/T2000P0000000000/req";
       refused = new Set([topic]);
       await m.subscribeDevice(VACUUM);
-      expect(asked()).toBe(2);
+      const asked = () => client.subscribeAsync.mock.calls.filter(([t]) => t === topic).length;
+      expect(asked()).toBe(1);
       await vi.advanceTimersByTimeAsync(5000);
+      expect(asked()).toBe(2);
+      refused = new Set();
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(15000);
       expect(asked()).toBe(3);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(asked()).toBe(4);
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(asked()).toBe(4);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("fails a topic whose SUBACK is not back in 10 s and retries it until granted", async () => {
+  it("fails a topic whose SUBACK is not back in 10 s and retries it every resubscribeMs until granted", async () => {
+    vi.useFakeTimers();
     try {
-      const { m, asked } = await retrying();
+      const m = new SecureMqtt({ credentials: CREDS, resubscribeMs: 5000 });
+      m.on("error", () => {});
+      const p = m.connect();
+      (await nextClient(fakeClients)).emit("connect");
+      await p;
+      const client = fakeClients[0]!;
+      const topic = `biz/eufy_home/T2000/${VACUUM.sn}/req`;
       silent = new Set([topic]);
       const subscribed = m.subscribeDevice(VACUUM);
       await vi.advanceTimersByTimeAsync(10_000);
       await expect(subscribed).resolves.toBeUndefined();
-      expect(asked()).toBe(2);
+      const asked = () => client.subscribeAsync.mock.calls.filter(([t]) => t === topic).length;
+      expect(asked()).toBe(1);
       silent = new Set();
       await vi.advanceTimersByTimeAsync(5000);
-      expect(asked()).toBe(3);
-      await vi.advanceTimersByTimeAsync(120_000);
-      expect(asked()).toBe(3);
+      expect(asked()).toBe(2);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(asked()).toBe(2);
     } finally {
       vi.useRealTimers();
     }
