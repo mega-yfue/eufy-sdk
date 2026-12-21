@@ -309,8 +309,20 @@ Only structurally valid, bounded JPEG bytes are retained. `eufysecurity:` wrappe
 validation: a v1 wrapper is decrypted with its device record's key input, and a v2 wrapper — which is
 not encrypted, only stripped of its header — is reconstructed from its own entropy-coded scan. A
 `v8_eufysecurity:` wrapper is encrypted in full to the account's Local Advanced Encryption key, which the
-SDK does not hold, so it stays `invalid-image`; the `[stored-snapshot-cache] candidate failed` warning
-then carries `format: "v8"`, so a log tells a sealed image from a corrupt one.
+cache does not hold, so it stays `invalid-image`; the `[stored-snapshot-cache] candidate failed` warning
+then carries `format: "v8"`, so a log tells a sealed image from a corrupt one. A host that has the owner's
+vault password passes it as `vaultPassword` and opens such an image with `eufy.decodeV8Image(blob)`, which
+fetches the vault key once per vault and answers the JPEG or the step it stopped at:
+
+<!-- typecheck: host blob, show -->
+
+```ts
+const out = await eufy.decodeV8Image(blob);
+if ("jpeg" in out) show(out.jpeg);
+else if (out.phase === "locked") {
+  // the account's vault-key attempt limit: it is not asked again for this client's life
+}
+```
 
 `download-failed` covers everything between observing a URL and holding an image, so the SDK also logs
 WHY, as a `cause` on the `[stored-snapshot-cache] candidate failed` warning. It is a closed vocabulary,
