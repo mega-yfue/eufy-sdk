@@ -165,4 +165,23 @@ describe("P2PCommandRouter.exchangeFf09", () => {
     expect(tlv.get(0xa2)?.toString("ascii")).toBe(ADMIN);
     expect(tlv.get(0xa3)?.toString("ascii")).toBe("1357");
   });
+
+  it("sends the frame under the lock's next seq_num, on the counter its lock commands take", async () => {
+    const { router, session } = makeRouter(Buffer.from("00a1020007", "hex"), { replyTo: 6012 });
+    const counters = (router as unknown as { eslSeq: Map<string, number> }).eslSeq;
+    counters.set(SN, 500);
+
+    const p = router.exchangeFf09(SN, {
+      adminUserId: ADMIN,
+      deviceSn: SN,
+      commandCode: 0x27,
+      apiCommand: 6012,
+      fields: [],
+    });
+    await vi.advanceTimersByTimeAsync(2500);
+    await p;
+
+    expect((vi.mocked(session.sendSetPayload).mock.calls[0]![1] as { seq_num: number }).seq_num).toBe(501);
+    expect(counters.get(SN)).toBe(501);
+  });
 });

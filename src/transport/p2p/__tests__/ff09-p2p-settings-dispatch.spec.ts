@@ -164,6 +164,22 @@ describe("P2PCommandRouter.sendFf09Autolock (ff09-autolock command-router branch
     expect(parsed.fields.get(0xa8)?.readUInt16LE(0)).toBe(22); // preserved from GET
   });
 
+  it("sends the GET and the SET under the lock's next two seq_nums", async () => {
+    const { router, calls } = makeRouter({ delay: 59, a7: 11, a8: 22, replyTimeAsHex: true });
+    (router as unknown as { eslSeq: Map<string, number> }).eslSeq.set(SN, 500);
+    const p = router.dispatchCommand(SN, {
+      kind: "ff09-autolock",
+      adminUserId: ADMIN,
+      deviceSn: SN,
+      enabled: true,
+      delaySeconds: 200,
+    });
+    await vi.advanceTimersByTimeAsync(2500);
+    await p;
+
+    expect(calls.map((c) => c.payload.seq_num)).toEqual([501, 502]);
+  });
+
   it("preserves the current delay when delaySeconds is omitted", async () => {
     const { router, calls } = makeRouter({ delay: 77, a7: 1, a8: 2, replyTimeAsHex: true });
     const p = router.dispatchCommand(SN, {
