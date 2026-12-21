@@ -59,7 +59,8 @@
  * 6. Answers on that socket, by status: 100 Trying = `turn`, once; 200 = `ftv`, `pbsdp` (else `transport_caps`) and
  *    `turn` if no Trying came, then once per session the ack (kind 3, fresh ts and seq, byte 43 echoed, body =
  *    {@link callBodyHead}). Any other status deletes only the session, unless header byte 13 is in 4..8: then 480
- *    hangs the call up, 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
+ *    hangs the call up and logs in again with a bare reg, because the server answers 480 to a call made under a login
+ *    it no longer holds; 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
  * 7. A station INFO (kind 4) request is answered 200 with its own header: for a session of ours its whole body,
  *    twice 15 ms apart; otherwise the body head, once, on the signalling socket. A PM session reads `sdp` once
  *    (`ice-u`, `ice-p`, `asc`, `vsc`, `sg`, `sgc`) and `candidate`, one per host / srflx / relay.
@@ -291,6 +292,11 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     clearTimeout(this.retryTimer);
     for (const uuid of this.calls.keys()) this.hangup(uuid);
     this.socket.close();
+  }
+
+  /** Whether the client is logged in. It isn't while a login is in progress, for example after a call was refused. */
+  get loggedIn(): boolean {
+    return this.registered;
   }
 
   /** Call the station on a PRIV1 or PM channel; `flag` is `sdp_info` byte 2. */
@@ -672,6 +678,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       if (status === 480) {
         this.hangup(uuid);
         this.emit("hangup", uuid);
+        this.retryLogin(false);
       } else if (status === 486) {
         clearTimeout(c.timer);
         this.emit("busy", uuid);

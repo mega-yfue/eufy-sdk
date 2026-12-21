@@ -219,7 +219,7 @@ describe("RtcSignalClient call", () => {
       expect(lines.filter((l) => l.includes(secret))).toEqual([]);
   });
 
-  it("486 is busy and ends the repeat, socket open until the 5 s without Trying; 480 hangs up; byte 13 outside 4..8 deletes only the session", () => {
+  it("486 is busy and ends the repeat, socket open until the 5 s without Trying; 480 hangs up and logs in again; byte 13 outside 4..8 deletes only the session", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(TS * 1000);
     const busy = vi.fn();
@@ -240,6 +240,9 @@ describe("RtcSignalClient call", () => {
     station(priv1, 2, 480, b);
     vi.advanceTimersByTime(5000);
     expect([hangup.mock.calls, count(priv1), close.mock.calls.length]).toEqual([[[b], [a]], 1, 1]);
+    expect(client.loggedIn).toBe(false);
+    station(priv1, 1, 200, b);
+    expect(client.loggedIn).toBe(true);
 
     const c = client.call(6).uuid;
     const pm2 = sent.at(-1)!.socket;
