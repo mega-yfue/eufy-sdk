@@ -206,6 +206,7 @@ export class RtcCommandRouter {
    */
   async dispatchCommand(route: RtcRoute, cmd: Command): Promise<boolean> {
     const { id, body, channel } = this.frame(route, cmd);
+    this.station(route).kept = true;
     const data = await this.dataChannel(route);
     const code = replyCode(await data.command(id, body, channel));
     if (code !== 0) throw new CommandResultError(route.stationSn, id, code, 20_000);
@@ -329,6 +330,7 @@ export class RtcCommandRouter {
    * ({@link RtcCommandRouterDeps.onFrame}); the reply only carries a code.
    */
   async getParams(route: RtcRoute, channel: number): Promise<void> {
+    this.station(route).kept = true;
     const data = await this.dataChannel(route);
     await data.command(CommandType.CMD_CAMERA_INFO, GET_PARAMS_BODY, channel);
   }
@@ -338,6 +340,7 @@ export class RtcCommandRouter {
    * until {@link close}, so the disposer has nothing to release.
    */
   keepWarm(route: RtcRoute): () => void {
+    this.station(route).kept = true;
     this.dataChannel(route).catch((e: unknown) => this.deps.onError?.(e instanceof Error ? e : new Error(String(e))));
     return () => undefined;
   }
@@ -516,13 +519,11 @@ export class RtcCommandRouter {
   /**
    * The station's connected data channel, its PRIV1 call placed once the signalling is logged in. A channel that
    * closes counts a failure, which the station's answer to a PRIV1 call clears; from the third failure on, the next
-   * call waits as the app's `scall_sleep` does: 20 s, then 50 s, then 100 s, each plus 0 to 9 s. Once
-   * anything other than a live view (`view`) asks for the channel, it stays open after the views end.
+   * call waits as the app's `scall_sleep` does: 20 s, then 50 s, then 100 s, each plus 0 to 9 s.
    */
-  private async dataChannel(route: RtcRoute, signal?: AbortSignal, view = false): Promise<RtcDataChannel> {
+  private async dataChannel(route: RtcRoute, signal?: AbortSignal): Promise<RtcDataChannel> {
     const sn = route.stationSn;
     const st = this.station(route);
-    if (!view) st.kept = true;
     const deadline = AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(signal ? [signal] : [])]);
     await this.loggedIn(sn, st, deadline, signal);
     try {
@@ -566,16 +567,21 @@ export class RtcCommandRouter {
 
   /**
    * Keep the station's data channel open during a live view. Without that channel's heartbeat, a battery station
-   * silently drops the PM call after about 24 s. If the channel doesn't connect, the view carries on without it. The
-   * returned function closes the channel when the last view ends, so a battery station can sleep, unless a command has
-   * used it.
+   * silently drops the PM call after about 24 s. If the channel closes during the view, it is opened again. If it
+   * doesn't connect, the view carries on without it. The returned function closes the channel when the last view ends,
+   * so a battery station can sleep, unless a command has used it.
    */
   private holdDataChannel(route: RtcRoute, st: Station): () => void {
     const held = new AbortController();
     st.views++;
-    this.dataChannel(route, held.signal, true).catch((e: unknown) => {
-      if (!held.signal.aborted) this.deps.logger?.warn(`[rtc] live view without a data channel: ${String(e)}`);
-    });
+    const open = (): void =>
+      void this.dataChannel(route, held.signal).then(
+        (data) => data.once("close", () => held.signal.aborted || open()),
+        (e: unknown) => {
+          if (!held.signal.aborted) this.deps.logger?.warn(`[rtc] live view without a data channel: ${String(e)}`);
+        },
+      );
+    open();
     return () => {
       if (held.signal.aborted) return;
       held.abort();
@@ -615,6 +621,7 @@ export class RtcCommandRouter {
   ): Promise<T> {
     const cmd = cmds[0];
     const timeoutMs = opts.timeoutMs ?? DB_TABLE_TIMEOUT_MS;
+    this.station(route).kept = true;
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
     const data = await this.dataChannel(route, opts.signal);
     return new Promise<T>((resolve, reject) => {

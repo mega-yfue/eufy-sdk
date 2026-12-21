@@ -350,6 +350,19 @@ describe("RtcCommandRouter on the native layers", () => {
     }
   });
 
+  it("opens the data channel again if it closes during a live view", async () => {
+    const { router, data, agent, priv1 } = layers();
+    const starting = router.mediaProviderFor(ROUTE).live();
+    await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+    showView(agent);
+    const view = await starting;
+    expect(priv1).toHaveBeenCalledOnce();
+    data.emit("close");
+    await vi.waitFor(() => expect(priv1).toHaveBeenCalledTimes(2));
+    view.stop();
+    router.close();
+  });
+
   it("lets the station's answer set the PM remote description but on a T8223 to 3319 and a T8224 below 3420", async () => {
     const own = [];
     for (const [stationSn, version] of [
