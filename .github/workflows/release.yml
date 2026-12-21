@@ -114,6 +114,8 @@ jobs:
     # A branch cannot reach `release` and a tag cannot reach `prerelease`: each environment's deployment
     # branch policy admits only its own refs, so the gate does not depend on this expression being
     # right.
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     environment:
       name: ${{ startsWith(github.ref, 'refs/heads/') && 'prerelease' || 'release' }}
       url: https://www.npmjs.com/package/@mega-yfue/eufy-sdk
@@ -217,4 +219,41 @@ jobs:
         run: npm pack --dry-run
 
       - name: Publish to npmjs
-        run: npm publish --tag ${{ steps.channel.outputs.tag }} --provenance --access public
+        id: version
+        run: |
+          npm publish --tag ${{ steps.channel.outputs.tag }} --provenance --access public
+          echo "version=$(npm pkg get version | tr -d '"')" >> "$GITHUB_OUTPUT"
+
+  # Every pull request this push ships, whoever merged it, gets "Released in `X`." and so does each
+  # open issue it closes, with `fix next release` (the issue stays open until the stable release). Its
+  # own job so the publish job never holds write access to pull requests. A re-run skips what is
+  # already commented.
+  announce:
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.publish.outputs.version }}
+          RANGE: ${{ github.event.before }}...${{ github.sha }}
+        run: |
+          set -euo pipefail
+          body="Released in \`$V\`."
+          # A new branch has no `before`: only its head counts.
+          [[ "$RANGE" == 0000000* ]] && RANGE="${{ github.sha }}...${{ github.sha }}"
+          for sha in $(gh api "repos/$GITHUB_REPOSITORY/compare/$RANGE" --jq '.commits[].sha'); do
+            gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq '.[] | select(.merged_at) | .number'
+          done | sort -un | while read -r n; do
+            gh pr view "$n" -R "$GITHUB_REPOSITORY" --json comments --jq '.comments[].body' | grep -q '^Released in' && continue
+            gh pr comment "$n" -R "$GITHUB_REPOSITORY" --body "$body"
+            for i in $(gh pr view "$n" -R "$GITHUB_REPOSITORY" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
+              [ "$(gh issue view "$i" -R "$GITHUB_REPOSITORY" --json state --jq .state)" = OPEN ] || continue
+              gh issue edit "$i" -R "$GITHUB_REPOSITORY" --add-label "fix next release"
+              gh issue comment "$i" -R "$GITHUB_REPOSITORY" --body "$body"
+            done
+          done
