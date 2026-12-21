@@ -20,6 +20,7 @@ describe("capability feature-command ids", () => {
     expect(LIGHT_CMD.FLOODLIGHT_SWITCH).toBe(CommandType.CMD_SET_FLOODLIGHT_MANUAL_SWITCH);
     expect(PTZ_CMD.PTZ_ROTATE).toBe(CommandType.CMD_INDOOR_ROTATE);
     expect(CAMERA_CMD.PRIVACY_MODE).toBe(CommandType.CMD_INDOOR_ENABLE_PRIVACY_MODE_S350);
+    expect(DOORBELL_CMD.QUICK_RESPONSE).toBe(CommandType.CMD_BAT_DOORBELL_QUICK_RESPONSE);
     expect(CAMERA_CMD.DOORBELL_LED).toBe(CommandType.CMD_BAT_DOORBELL_SET_LED_ENABLE);
     expect(AUDIO_CMD.AUDIO_MICROPHONE).toBe(CommandType.CMD_SET_DEV_MIC_MUTE);
     expect(AUDIO_CMD.AUDIO_SPEAKER).toBe(CommandType.CMD_SET_DEV_SPEAKER_MUTE);
@@ -38,6 +39,7 @@ describe("capability feature-command ids", () => {
     expect(P2P_ENVELOPE.SET_PAYLOAD).toBe(1350);
     expect(P2P_ENVELOPE.GET_CAMERA_INFO).toBe(1103);
     expect(P2P_ENVELOPE.CONTROL_PAYLOAD).toBe(1700);
+    expect(DOORBELL_CMD.QUICK_RESPONSE).toBe(1706);
     expect(DOORBELL_CMD.GET_QUICK_RESPONSE_LIST).toBe(6237);
     expect(CAMERA_CMD.DOORBELL_LED).toBe(1716);
     expect(AUDIO_CMD.AUDIO_MICROPHONE).toBe(1240);

@@ -1,8 +1,10 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { coerceEnumValue, enumLabels } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
 import { DoorbellPushEvent } from "../push-events.js";
+import { setScalar } from "./access.js";
 import { bundled, wired } from "./bundle.js";
-import { propertiesOf, provided, type Members, type Surface } from "./members.js";
+import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { CapabilityModule } from "./types.js";
 import type { MediaProvider } from "../../core/contracts.js";
 
@@ -31,6 +33,8 @@ const DOORBELL_TYPES: number[] = [
  * `transport/p2p/commands.ts`).
  */
 export const DOORBELL_CMD = {
+  /** Play a stored quick response at the visitor: a direct-binary scalar whose value is the `voice_id`. */
+  QUICK_RESPONSE: 1706,
   /** Whether the doorbell rings the existing wired chime box, written as the product's settings bundle sends it. */
   MECHANICAL_CHIME_SWITCH: 1703,
   /** Whether the HomeBase plays the doorbell's chime, written as the product's settings bundle sends it. */
@@ -50,6 +54,9 @@ export const DOORBELL_CMD = {
    */
   GET_QUICK_RESPONSE_LIST: 6237,
 } as const;
+
+/** Products with no evidence of the 1706 frame (no bundle row, no capture), so `playQuickResponse` stays absent. */
+const NO_QUICK_RESPONSE_1706: ReadonlySet<string> = new Set(["T8223", "T8224", "T85V0", "T85M0", "T8530"]);
 
 /**
  * Doorbell chime ("ding-dong") ringtone selection, as a 0-indexed list in the app picker's
@@ -72,11 +79,11 @@ export type DoorbellRingtoneValue = (typeof DoorbellRingtone)[keyof typeof Doorb
 
 /**
  * One of a Video Doorbell's **quick responses** — a canned voice reply it can play at a visitor.
- * Returned by `dev.doorbell()?.quickResponses()`. Owned by the
+ * Returned by `dev.doorbell()?.quickResponses()`; pass `voiceId` to `playQuickResponse`. Owned by the
  * doorbell capability (the client transport stays doorbell-agnostic — it only knows generic P2P).
  */
 export interface QuickResponse {
-  /** The response's `voice_id`. */
+  /** The response's `voice_id` — pass to `playQuickResponse` to play it. */
   voiceId: number;
   /** Human-readable label, e.g. "Please leave it at the door". */
   name: string;
@@ -90,7 +97,8 @@ export interface QuickResponse {
  * Bound doorbell controls — the object returned by `dev.doorbell()`. The status LED is NOT here: a
  * doorbell is a `camera`-codec device, so its LED lives on the shared `dev.camera().setStatusLed()`
  * surface, which swaps to the doorbell's own wire by family (one action, not a duplicate here).
- * `quickResponses` (a P2P request/reply query that RETURNS data) is present only when the device is bound to a live client
+ * `playQuickResponse` is always present (it orchestrates a live stream); `quickResponses` (a P2P
+ * request/reply query that RETURNS data) is present only when the device is bound to a live client
  * with a {@link MediaProvider} — hence optional, call with `?.`.
  */
 export type DoorbellActions = Surface<typeof DOORBELL_MEMBERS>;
@@ -221,6 +229,54 @@ export const DOORBELL_MEMBERS = {
     description:
       "Notification config JSON {notification_motion_onoff,notification_ring_onoff," + "notification_style} (1710).",
   },
+  /**
+   * Play one of the doorbell's quick responses at the visitor. `voiceId` comes from
+   * {@link DOORBELL_MEMBERS.quickResponses}. The doorbell only plays while it has an active media
+   * session, so by default this briefly engages a live stream, sends, then tears it down.
+   * `{ engage: false }` leaves an already-open stream alone.
+   *
+   * If engagement was requested but no stream comes up this THROWS, rather than firing 1706 into the
+   * void and reporting success — the doorbell would play nothing. The wire is `QUICK_RESPONSE` 1706,
+   * the SAME direct-binary command as camera on/off, carrying the voice id as its value.
+   */
+  playQuickResponse: method(
+    ({ ctx, sink, media }) =>
+      async (voiceId: number, opts: { engage?: boolean } = {}): Promise<void> => {
+        const engage = opts.engage ?? true;
+        let stream: Awaited<ReturnType<MediaProvider["live"]>> | undefined;
+        if (engage) {
+          if (!media) {
+            throw new Error(
+              "playQuickResponse needs a live media session to engage, but the device is not bound to a " +
+                "live client — open a stream and call with { engage: false }",
+            );
+          }
+          try {
+            stream = await media.live();
+          } catch (e) {
+            throw new Error(
+              `playQuickResponse could not engage a live stream (the doorbell only plays while live): ${
+                e instanceof Error ? e.message : String(e)
+              }`,
+            );
+          }
+          await sleep(2500); // let the doorbell come live
+        }
+        try {
+          await sink.dispatch(setScalar(DOORBELL_CMD.QUICK_RESPONSE, voiceId, ctx));
+          if (stream) await sleep(1500); // let playback start before teardown
+        } finally {
+          try {
+            stream?.stop();
+          } catch {
+            /* ignore */
+          }
+        }
+      },
+    "Play a quick response at the visitor.",
+    (ctx) => !NO_QUICK_RESPONSE_1706.has(ctx.model ?? ""),
+  ),
+
   /**
    * Fetch the doorbell's quick-response list — a P2P request/reply query that returns data, so it
    * exists only on a device bound to a media provider that offers one.
