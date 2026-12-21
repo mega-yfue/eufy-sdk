@@ -1843,6 +1843,28 @@ export class EufyMega extends EventEmitter {
     const d = this.registry.list().find((x) => x.sn === parentSn);
     if (!d) return "wired";
     if (d.deviceClass === "homebase") return "wired";
+    return this.powerOf(d);
+  }
+
+  /**
+   * How a listed device is powered, as its own live media is budgeted: `"battery"` or `"wired"`, read off its
+   * capabilities, its description and the values it last reported, as the SDK's own media egress reads it. A camera
+   * on a HomeBase answers for itself, not for its station. `undefined` for a serial the device list does not hold.
+   *
+   * @example
+   * ```ts
+   * if (eufy.powerTierOf(sn) === "battery") {
+   *   // wake it only on demand
+   * }
+   * ```
+   */
+  powerTierOf(sn: string): "wired" | "battery" | undefined {
+    const d = this.registry.list().find((x) => x.sn === sn);
+    return d && this.powerOf(d);
+  }
+
+  /** {@link cameraPowerTier} for a listed device, on the context its resolved capabilities and description give. */
+  private powerOf(d: EufyDevice): PowerTier {
     const raw = (d.raw ?? {}) as Record<string, any>;
     const things = this.registry.thingsOf(d.sn);
     const params = d.params ?? {};
