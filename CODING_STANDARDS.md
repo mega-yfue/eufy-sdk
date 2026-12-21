@@ -150,8 +150,9 @@ those layers. CI-enforced by `guard:capability-ownership`.
 - A capability owns its **semantics** (parameter polarity, frame shape); family classification owns
   only **pure classification** — no parameter ids, no wire forms. Compose family predicates in the
   capability rather than duplicating device-type sets.
-- **What a product offers comes from its thing description, not a model list** — see
-  `src/model/capabilities/README.md`.
+- **What a product offers comes from its thing description or its settings bundle, not a model list** — see
+  `src/model/capabilities/README.md`. A list or pattern of models, serial prefixes or device types stays only
+  where the current app keys on the same list, and the pull request that adds or keeps it shows the app's.
 - Transport **encryption level** is a runtime topology fact, resolved once in the transport — never a
   family trait.
 - **Every property declares what its value MEANS (`kind`)**, not just how it is stored.
