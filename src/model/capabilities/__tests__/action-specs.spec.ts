@@ -54,6 +54,7 @@ const DESCRIBED_MODULES = [
   "siren",
   "smart_light",
   "suction",
+  "treat",
   "vacuum_clean",
 ] as const;
 
