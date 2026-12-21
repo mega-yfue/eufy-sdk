@@ -213,6 +213,9 @@ const NO_RECONNECT_PREFIXES = (
   "T8503 T8502 T8506 T8531 T85V0 T87B0 T87B1 T87B2 T87B3 T87B4 T87B5 T8150 T8151 T8152 T8153 T86P2 T8110 T8115 T814X"
 ).split(" ");
 
+/** The Wi-Fi bridge's serial prefix (`SnUtils.Z4`), whose session the app's `ESLWifiBridgeP2pReceiver` reads. */
+const WIFI_BRIDGE_PREFIX = "T8021";
+
 /**
  * How long a talkback waits for an audio frame, counted from the first frame of either kind its media session
  * delivers, to learn which codec the speaker plays. A live session delivers audio every 30–64 ms, so a running stream
@@ -640,23 +643,27 @@ export class P2PCommandRouter {
   }
 
   /**
-   * A frame from a station's session: a `P2P_SEQ` notify moves {@link keyedSeq} on, sets the station's
-   * {@link eslSeq} to its `seq_num` and resends the station's last command of its `lock_cmd`, as the app's
-   * `ESLStationP2PService.onReceiveSquNum` does; for an `ff09` command (`lock_cmd` 35) the counter
-   * takes `seq_num + 1` instead, as `ESLP2PService`'s handler does. A command is resent once, and only within the
-   * app's overtime ({@link KEYED_REPLY_MS}), after which the app has failed it. Then the client decodes it.
+   * A frame from a station's session. A `P2P_SEQ` notify moves {@link keyedSeq} on and, by the session's family as
+   * the app's `P2PReceiver` routes it, sets a counter of {@link eslSeq} and resends the pending command of its
+   * `lock_cmd` under it, on every notify naming it. From a Wi-Fi bridge (`ESLStationP2PService.onReceiveSquNum`) the
+   * counter is the bridge's and takes `seq_num`; from any other session (`ESLP2PService`) it is the payload's `dev_sn`
+   * (else the session's) and takes `seq_num + 1`. The bridge's `CMD_DOORLOCK_DATA_PASS_THROUGH` reply naming a
+   * `lock_cmd` ends that command's pending. Then the client decodes the frame.
    */
   private onStationFrame(stationSn: string, f: P2PFrame): void {
     const mark = keyedPayloadSeqMark(f.json);
+    const { lock_cmd: lockCmd, dev_sn: devSn } = (f.json?.payload ?? {}) as { lock_cmd?: unknown; dev_sn?: unknown };
     if (mark !== undefined) {
       this.keyedSeq = mark + 1;
-      const lockCmd = (f.json!.payload as { lock_cmd?: unknown }).lock_cmd;
-      this.eslSeq.set(stationSn, lockCmd === LOCK_COMMAND_CODE.ON_OFF_LOCK ? mark + 1 : mark);
-      const pending = typeof lockCmd === "number" ? this.eslSent.get(stationSn)?.get(lockCmd) : undefined;
+      const bridge = stationSn.startsWith(WIFI_BRIDGE_PREFIX);
+      const sn = bridge || typeof devSn !== "string" ? stationSn : devSn;
+      this.eslSeq.set(sn, bridge ? mark : mark + 1);
+      const pending = typeof lockCmd === "number" ? this.eslSent.get(sn)?.get(lockCmd) : undefined;
       if (pending && Date.now() - pending.at < P2PCommandRouter.KEYED_REPLY_MS) {
-        pending.at = 0;
         void pending.send().catch((e) => this.reportError(e));
       }
+    } else if (f.json?.cmd === CommandType.CMD_DOORLOCK_DATA_PASS_THROUGH && typeof lockCmd === "number") {
+      this.eslSent.get(stationSn)?.delete(lockCmd);
     }
     this.deps.onFrame(stationSn, f);
   }
@@ -2226,14 +2233,14 @@ export class P2PCommandRouter {
    * **`ff09-actuate` intent** — build the `ff09` AES-128-CBC frame ({@link buildFf09Frame}, shared with the
    * MQTT transport — see `transport/ff09.ts`) and dispatch it in the `1940` TRANSFER_PAYLOAD envelope
    * (`{apiCommand, lock_payload, seq_num, time}`) as a `set-payload` (1350), `mValue3=0`, on the lock's
-   * device channel, its `seq_num` the lock's next one and resent on a `P2P_SEQ` notify naming opcode 35
-   * ({@link sendSequenced}), as the app's `ESLP2PService`. It is kept under the session's key, where that notify
-   * arrives (the lock's own serial on its own session). This is the P2P envelope; the capability module only supplies
-   * identity, never wire bytes and never the routing channel — that's re-resolved here from the device record.
+   * device channel, its `seq_num` the next one of the lock's own counter, behind a station too, and resent on a
+   * `P2P_SEQ` notify naming opcode 35 ({@link sendSequenced}), as the app's `ESLP2PService`. This is the P2P
+   * envelope; the capability module only supplies identity, never wire bytes and never the routing channel — that's
+   * re-resolved here from the device record.
    */
   private async sendFf09Actuate(sn: string, cmd: Ff09Identity): Promise<void> {
     const resolved = await this.resolveSession(sn);
-    await this.sendSequenced(resolved.parentSn, LOCK_COMMAND_CODE.ON_OFF_LOCK, async (seqNum) => {
+    await this.sendSequenced(sn, LOCK_COMMAND_CODE.ON_OFF_LOCK, async (seqNum) => {
       const frame = buildFf09Frame({
         engage: cmd.engage,
         adminUserId: cmd.adminUserId,
@@ -2305,9 +2312,9 @@ export class P2PCommandRouter {
     return { lock_payload: frame.lockPayload, seq_num: seqNum, apiCommand: lock.apiCommand, time: frame.time };
   }
 
-  /** Per session key, the last pass-through or `ff09` `seq_num` (`ESLSeqNumManager`); unseen, the clock in seconds. */
+  /** Per serial, the last `seq_num` (`ESLSeqNumManager`): a lock's for `ff09`, a station's for a pass-through. */
   private readonly eslSeq = new Map<string, number>();
-  /** Per session key, the last command sent per `lock_cmd` and when, kept to be sent again on a `P2P_SEQ` notify. */
+  /** Per {@link eslSeq} serial, the pending command per `lock_cmd` and when it was first sent. */
   private readonly eslSent = new Map<string, Map<number, { send: () => Promise<void>; at: number }>>();
 
   /**
@@ -2365,8 +2372,10 @@ export class P2PCommandRouter {
 
   /**
    * Sends `send` under the next `seq_num` of `sn`'s {@link eslSeq} (`ESLSeqNumManager`), unseen the clock in
-   * seconds plus one, and keeps it as `sn`'s pending `lockCmd`, sent again under the new mark by a `P2P_SEQ` notify
-   * naming it ({@link onStationFrame}).
+   * seconds plus one, and keeps it as `sn`'s pending `lockCmd`, sent again under the next number on every `P2P_SEQ`
+   * notify naming it ({@link onStationFrame}). The app keeps it until its lock screen closes (`recycle`); the SDK has
+   * no screen and keeps it for the command's overtime ({@link KEYED_REPLY_MS}) from the first send, or until a
+   * newer `lockCmd` for `sn` replaces it.
    */
   private async sendSequenced(sn: string, lockCmd: number, send: (seqNum: number) => Promise<void>): Promise<void> {
     const next = async () => {
