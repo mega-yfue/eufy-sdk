@@ -624,7 +624,9 @@ export type VideoCodec = "h264" | "h265" | "av1";
  * headers promise decodes to no picture at all.
  */
 export interface LiveVideoFrame {
-  /** Source-reported unsigned 32-bit timestamp; unit and clock origin are unspecified. */
+  /**
+   * The device's clock in Unix ms (u64), as it stamped the unit and unchecked; absent when the transport carries none.
+   */
   sourceTimestamp?: number;
   /** True on an IDR — a unit a consumer may begin decoding at, never a continuation of an earlier one. */
   keyframe: boolean;
@@ -718,7 +720,7 @@ export type LiveAudioFrame =
       /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`. */
       data: Buffer;
       config?: undefined;
-      /** Source-reported unsigned 32-bit timestamp, when supplied by the transport. */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
       sourceTimestamp?: number;
     }
   | {
@@ -728,7 +730,7 @@ export type LiveAudioFrame =
       data: Buffer;
       /** AudioSpecificConfig (ISO/IEC 14496-3) that decodes `data`. */
       config: Buffer;
-      /** Source-reported unsigned 32-bit timestamp, when supplied by the transport. */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
       sourceTimestamp?: number;
     };
 

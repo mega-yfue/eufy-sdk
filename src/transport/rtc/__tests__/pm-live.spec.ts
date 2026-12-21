@@ -228,12 +228,12 @@ describe("RtcPmLiveStream", () => {
     expect(errors.filter((e) => e instanceof StationUnreachableError)).toEqual([]);
   });
 
-  it("emits the decrypted key frame from a station RTP stream, parameter sets opened from byte 2", () => {
+  it("emits the decrypted key frame from a station RTP stream, parameter sets opened from byte 2, stamped with its trailer's Unix ms", () => {
     const { agent, s, frames } = stream();
     s.start();
     for (const p of keyframe(100)) agent.emit("data", p);
     expect(frames).toHaveLength(1);
-    expect(frames[0]).toMatchObject({ codec: "h264", keyframe: true, sourceTimestamp: 9000 });
+    expect(frames[0]).toMatchObject({ codec: "h264", keyframe: true, sourceTimestamp: 1_700_000_000_000 });
     expect(frames[0]!.data).toEqual(Buffer.concat([sc, sps, sc, pps, sc, idr]));
   });
 

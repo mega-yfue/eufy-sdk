@@ -88,7 +88,7 @@ export class RtpDepacketizer {
   /** `single`, when given, maps each single-NAL packet's payload before it joins the unit. */
   constructor(
     private readonly codec: "h264" | "h265",
-    private readonly onUnit: (unit: Buffer, timestamp: number) => void,
+    private readonly onUnit: (unit: Buffer) => void,
     private readonly single?: (nal: Buffer) => Buffer,
   ) {}
 
@@ -120,7 +120,6 @@ export class RtpDepacketizer {
   private depacketize(packet: Buffer): void {
     const marker = (packet[1]! & 0x80) !== 0;
     const seq = packet.readUInt16BE(2);
-    const timestamp = packet.readUInt32BE(4);
     if (this.lastSeq >= 0 && seq !== ((this.lastSeq + 1) & 0xffff)) this.broken = true;
     this.lastSeq = seq;
     const p = rtpPayload(packet);
@@ -154,7 +153,7 @@ export class RtpDepacketizer {
       else if (this.nals.length) {
         const parts: Buffer[] = [];
         for (const n of this.nals) parts.push(START_CODE, n);
-        this.onUnit(Buffer.concat(parts), timestamp);
+        this.onUnit(Buffer.concat(parts));
       }
       this.nals = [];
       this.fu = undefined;
