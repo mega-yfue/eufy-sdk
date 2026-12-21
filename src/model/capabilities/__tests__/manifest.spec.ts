@@ -171,10 +171,7 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
       "stop",
     ]);
     const argsOf = (name: string) => t8170.actions.find((action) => action.name === name)?.args;
-    expect(argsOf("trigger")).toEqual([
-      expect.objectContaining({ name: "types", kind: "enum", values: [0, 1, 2, 3] }),
-      expect.objectContaining({ name: "seconds", kind: "seconds", optional: true }),
-    ]);
+    expect(argsOf("trigger")).toEqual([expect.objectContaining({ name: "types", kind: "enum", values: [0, 1, 2, 3] })]);
     expect(argsOf("stop")).toEqual([expect.objectContaining({ values: [0, 1, 2, 3], optional: true })]);
     expect(camera.reads).toEqual([]);
     expect(camera.actions.map((action) => action.name)).toEqual(["trigger", "stop"]);
