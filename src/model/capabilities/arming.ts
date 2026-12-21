@@ -444,7 +444,7 @@ export const ARMING_MEMBERS = {
   /**
    * Whether the device on `channel` sends a push notification in `mode`: its {@link DEVICE_NOTIFY_FLAG}
    * in the action table the station reports for that mode. `undefined` where the station reports no table
-   * or the table does not list `channel`. A standalone device whose description lists
+   * or the table does not list `channel`. A standalone device, not a station, whose description lists
    * `arming_modedetail_devices_rules` answers from its own 1225/1239/1148 flags, for its own channel only.
    * A device's channel is `EufyDevice.channel`.
    */
@@ -460,13 +460,15 @@ export const ARMING_MEMBERS = {
         return typeof action === "number" ? (action & DEVICE_NOTIFY_FLAG) !== 0 : undefined;
       },
     "Whether the device on a channel sends a push notification in a guard mode (home/away/custom1).",
-    (ctx) => ctx.model === "T8010" || !!ctx.things?.properties.arming_modedetail_devices_rules,
+    (ctx) =>
+      ctx.model === "T8010" ||
+      (!isStationSerial(ctx.serial ?? "") && !!ctx.things?.properties.arming_modedetail_devices_rules),
   ),
 
   /**
    * Turn the push notification of the device on `channel` on or off in `mode` (cmd
    * {@link ARMING_CMD.SET_ALL_ACTION}): the station's reported table written back with that one flag
-   * changed. A standalone device whose description lists the `arming_config` action is sent a one-entry
+   * changed. A standalone device, not a station, whose description lists the `arming_config` action is sent a one-entry
    * `{mode_id, devices}` table built from its own flags, for its own channel only. Rejects, sending
    * nothing, where the table does not list `channel`. A write builds on the last one sent for that mode
    * until the device reports a table (`${mode}Action` on a standalone device) 15 s after it, so a second
@@ -502,7 +504,7 @@ export const ARMING_MEMBERS = {
       };
     },
     "Turn the push notification of the device on a channel on or off in a guard mode (home/away/custom1).",
-    (ctx) => ctx.model === "T8010" || !!ctx.things?.actions.arming_config,
+    (ctx) => ctx.model === "T8010" || (!isStationSerial(ctx.serial ?? "") && !!ctx.things?.actions.arming_config),
   ),
 } as const satisfies Members;
 

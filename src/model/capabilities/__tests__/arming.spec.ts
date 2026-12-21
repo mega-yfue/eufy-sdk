@@ -273,6 +273,13 @@ describe("arming capability module", () => {
       expect(bind<ArmingActions>("arming", t8170).acts.deviceNotification!("away", 0)).toBeUndefined();
     });
 
+    it("offers neither on a station whose description lists them, the T8010 aside", () => {
+      const station: CommandContext = { ...ctx, model: "T8030", serial: "T8030P0000000000", things: described(true) };
+      const { acts } = bind<ArmingActions>("arming", station, { read });
+      expect(acts.deviceNotification).toBeUndefined();
+      expect(acts.setDeviceNotification).toBeUndefined();
+    });
+
     it("writes its one entry with only flag 0x08 changed, keeping the Light Alarm bit", async () => {
       const { acts, sent } = bind<ArmingActions>("arming", t8170, { read });
       await acts.setDeviceNotification!("home", 0, false);

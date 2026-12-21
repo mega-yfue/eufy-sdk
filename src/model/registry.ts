@@ -67,13 +67,13 @@ export const MODEL_REGISTRY: Readonly<Record<string, RegistryEntry>> = {
   T8114: { codec: "camera", caps: ["light", "battery"], name: "eufyCam" },
   // ptz is NOT curated on these rows on purpose — infer.ts proves it from evidence for the
   // whole family: SoloCam (T8170/T8171) via their reported PTZ preset params
-  // (6090/6091/6092, 6210); Indoor-PT (T8410) via its vendor deviceType 31 = INDOOR_PT_CAMERA.
+  // (6090/6091/6092, 6210) or the product's `ptz_action_control` action.
   // The rotate command (6030) is write-only and leaves no param trace, so it is never the signal.
   // T8171 reports 1400/1401/1403 but has no physical spotlight, so those params are not light
   // evidence for it; light.ts gates on the thing description.
   // `arming` here is the STANDALONE case only — `ownedByStation` withholds it again once the record
   // shows a parent, so an attached cam never advertises the hub's guard mode.
-  T8170: { codec: "camera", caps: ["battery", "arming"], name: "SoloCam" },
+  T8170: { codec: "camera", caps: ["arming"], name: "SoloCam" },
   T8171: { codec: "camera", caps: ["arming"], name: "T8171" },
   // Baby Monitor E21, vendor deviceType 86 (category eufy_care), standalone.
   T8354: { codec: "camera", name: "Baby Monitor E21" },
