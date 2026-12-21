@@ -13,13 +13,14 @@ export function buildFf09ResponseFrame(
   adminUserId: string,
   deviceSn: string,
   opcode = 0x35,
+  clear = false,
 ): string {
   const key = Buffer.concat([Buffer.from(adminUserId.slice(-12), "ascii"), u32be(keyTime)]);
   const iv = Buffer.alloc(16);
   Buffer.from(deviceSn, "ascii").copy(iv);
   const cipher = createCipheriv("aes-128-cbc", key, iv);
-  const ct = Buffer.concat([cipher.update(plain), cipher.final()]);
-  const body = Buffer.concat([Buffer.from([0x03, 0x00, 0x02]), Buffer.from([0x48, opcode]), ct]);
+  const ct = clear ? plain : Buffer.concat([cipher.update(plain), cipher.final()]);
+  const body = Buffer.concat([Buffer.from([0x03, 0x00, 0x02]), Buffer.from([clear ? 0x00 : 0x48, opcode]), ct]);
   const size = 2 + 2 + body.length + 1;
   const sizeBuf = Buffer.alloc(2);
   sizeBuf.writeUInt16LE(size);

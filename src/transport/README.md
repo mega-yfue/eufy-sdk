@@ -19,8 +19,7 @@ split:
 - **command router** — maps a `Command` to its wire frame + envelope and owns the connection lifecycle
   per send. `p2p/command-router.ts` (`P2PCommandRouter`), `mqtt/command-router.ts` (`MqttCommandRouter`).
   ALL frame/envelope building for a command family lives here (P2P: the `1940` payload; MQTT: the
-  `trans`/`{head,payload}` envelope + `buildFf09Trans`/`buildFf09MqttEnvelope`/`ff09MqttTopic`/
-  `parseFf09SettingsResponseTrans`). A router's module doc describes it as _the transport's command
+  `trans`/`{head,payload}` envelope + `buildFf09Trans`/`buildFf09MqttEnvelope`/`ff09MqttTopic`). A router's module doc describes it as _the transport's command
   router_, not one wire family — `ff09-*` is today's payload; a future family (`ff08`, `pp45`, tuya) is
   one more `dispatchCommand` branch, not a rename. Routers are internal (imported by the facade via
   direct path, NOT re-exported from the barrel), like both current routers.

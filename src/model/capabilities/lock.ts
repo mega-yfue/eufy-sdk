@@ -623,14 +623,14 @@ function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
 }
 
 /**
- * The lock status notify (`ff09` opcode 74) a lock on secure MQTT sends after its state changes, read as the app's
- * `ESLCmNotify`: on status 0, tag 0xA1 is the battery and 0xA2 the raw lock state, written as-is into 6000 as the app
- * writes its param cache.
+ * The lock status notify (`ff09` opcode 74) a lock sends after its state changes, on secure MQTT or over its own P2P
+ * session, read as the app's `ESLCmNotify`: on status 0, tag 0xA1 is the battery and 0xA2 the raw lock state, written
+ * as-is into 6000 as the app writes its param cache.
  */
 function notifyReport(signal: InboundSignal): Record<string, unknown> | undefined {
-  if (signal.source !== "mqtt" || signal.frame?.cmd !== FF09_STATUS_NOTIFY || signal.frame.status !== 0)
-    return undefined;
-  const tag = (t: number) => signal.frame!.fields.find((f) => f.tag === t)?.value[0]?.toString();
+  const frame = signal.source === "mqtt" || signal.source === "p2p-frame" ? signal.frame : undefined;
+  if (frame?.cmd !== FF09_STATUS_NOTIFY || frame.status !== 0) return undefined;
+  const tag = (t: number) => frame.fields.find((f) => f.tag === t)?.value[0]?.toString();
   return { slBattery: tag(0xa1), slState: tag(0xa2) };
 }
 
