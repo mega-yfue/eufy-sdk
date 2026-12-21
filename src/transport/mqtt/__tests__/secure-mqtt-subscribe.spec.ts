@@ -10,14 +10,17 @@ import type { EufyDevice } from "../../../core/types.js";
  */
 type FakeClient = EventEmitter & {
   end: ReturnType<typeof vi.fn>;
+  publishAsync: ReturnType<typeof vi.fn>;
   subscribeAsync: ReturnType<typeof vi.fn>;
 };
 const fakeClients: FakeClient[] = [];
 let refused = new Set<string>();
 let broken: Error | undefined;
+let silent = new Set<string>();
 
 function suback(topics: readonly string[]): Promise<unknown> {
   if (broken) return Promise.reject(broken);
+  if (topics.some((t) => silent.has(t))) return new Promise(() => {});
   const granted = topics.map((t) => (refused.has(t) ? 128 : 1));
   if (granted.some((g) => g & 0x80)) {
     return Promise.reject(Object.assign(new Error("Subscribe error: Unspecified error"), { packet: { granted } }));
@@ -30,6 +33,7 @@ vi.mock("mqtt", () => ({
     connect: vi.fn(() => {
       const client = new EventEmitter() as FakeClient;
       client.end = vi.fn();
+      client.publishAsync = vi.fn(async () => {});
       client.subscribeAsync = vi.fn((topic: string | string[]) => suback(Array.isArray(topic) ? topic : [topic]));
       fakeClients.push(client);
       return client;
@@ -97,6 +101,25 @@ describe("SecureMqtt.subscribeDevice — a partly refused line", () => {
     await expect(m.subscribeDevice(VACUUM)).rejects.toThrow(/every topic denied on credential scope "eufy_mega"/);
   });
 
+  it("subscribes a security device whose subscribe failed again before publishing to it, as the app's doPublish", async () => {
+    const { m, client } = await connected();
+    const lock = { sn: "T8500P0000000000", model: "T8500", category: "eufy_security" } as unknown as EufyDevice;
+    broken = new Error("client disconnecting");
+    await expect(m.subscribeDevice(lock)).rejects.toThrow("client disconnecting");
+    broken = undefined;
+
+    await m.publish(`cmd/eufy_security/T8500/${lock.sn}/req`, "{}");
+    await m.publish(`cmd/eufy_security/T8500/${lock.sn}/req`, "{}");
+
+    expect(client.subscribeAsync.mock.calls.map(([t]) => t)).toEqual([
+      `cmd/eufy_security/T8500/${lock.sn}/res`,
+      `cmd/eufy_security/T8500/${lock.sn}/res`,
+    ]);
+    expect(client.subscribeAsync.mock.invocationCallOrder[1]).toBeLessThan(
+      client.publishAsync.mock.invocationCallOrder[0]!,
+    );
+  });
+
   it("rethrows a failure that carries no SUBACK", async () => {
     const { m } = await connected();
     broken = new Error("client disconnecting");
@@ -127,6 +150,7 @@ describe("SecureMqtt resubscribe", () => {
     fakeClients.length = 0;
     refused = new Set();
     broken = undefined;
+    silent = new Set();
   });
 
   it("retries a refused device topic every resubscribeMs until granted, as the app's checkSubFail", async () => {
@@ -149,6 +173,55 @@ describe("SecureMqtt resubscribe", () => {
       await vi.advanceTimersByTimeAsync(5000);
       await vi.advanceTimersByTimeAsync(15000);
       expect(asked()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resubscribes the cmd topic at once when its first SUBACK is not back in 10 s, then retries it untimed", async () => {
+    vi.useFakeTimers();
+    try {
+      const warned: string[] = [];
+      const logger = { debug() {}, info() {}, warn: (msg: string) => warned.push(msg), error() {} };
+      const m = new SecureMqtt({ credentials: CREDS, resubscribeMs: 5000, logger });
+      m.on("error", () => {});
+      const p = m.connect();
+      (await nextClient(fakeClients)).emit("connect");
+      await p;
+      const client = fakeClients[0]!;
+      const cmd = `cmd/eufy_home/T2000/${VACUUM.sn}/res`;
+      const asked = (topic: string) => client.subscribeAsync.mock.calls.filter(([t]) => t === topic).length;
+      silent = new Set([cmd]);
+      const subscribed = m.subscribeDevice(VACUUM);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(subscribed).resolves.toBeUndefined();
+      expect(asked(cmd)).toBe(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(warned.filter((w) => w.includes("no SUBACK"))).toHaveLength(1);
+      silent = new Set();
+      await vi.advanceTimersByTimeAsync(5000);
+      const settled = asked(cmd);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(asked(cmd)).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a device's other topics untimed, as the app times only the cmd topic", async () => {
+    vi.useFakeTimers();
+    try {
+      const m = new SecureMqtt({ credentials: CREDS, resubscribeMs: 5000 });
+      m.on("error", () => {});
+      const p = m.connect();
+      (await nextClient(fakeClients)).emit("connect");
+      await p;
+      const client = fakeClients[0]!;
+      const biz = `biz/eufy_home/T2000/${VACUUM.sn}/req`;
+      silent = new Set([biz]);
+      void m.subscribeDevice(VACUUM);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(client.subscribeAsync.mock.calls.filter(([t]) => t === biz)).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }

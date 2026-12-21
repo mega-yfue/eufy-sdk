@@ -228,12 +228,12 @@ describe("RtcPmLiveStream", () => {
     expect(errors.filter((e) => e instanceof StationUnreachableError)).toEqual([]);
   });
 
-  it("emits the decrypted key frame from a station RTP stream, parameter sets opened from byte 2", () => {
+  it("emits the decrypted key frame from a station RTP stream, parameter sets opened from byte 2, stamped with its trailer's Unix ms", () => {
     const { agent, s, frames } = stream();
     s.start();
     for (const p of keyframe(100)) agent.emit("data", p);
     expect(frames).toHaveLength(1);
-    expect(frames[0]).toMatchObject({ codec: "h264", keyframe: true, sourceTimestamp: 9000 });
+    expect(frames[0]).toMatchObject({ codec: "h264", keyframe: true, sourceTimestamp: 1_700_000_000_000 });
     expect(frames[0]!.data).toEqual(Buffer.concat([sc, sps, sc, pps, sc, idr]));
   });
 
@@ -249,11 +249,11 @@ describe("RtcPmLiveStream", () => {
     };
     agent.emit("data", p(1, CHANNEL + 1));
     agent.emit("data", p(2, CHANNEL));
-    agent.emit("data", p(4, CHANNEL));
+    for (let seq = 4; seq <= 36; seq++) agent.emit("data", p(seq, CHANNEL));
     expect(frames).toHaveLength(0);
     s.stop();
     expect(debug.filter((m) => m.startsWith("[rtc-pm] video"))).toEqual([
-      "[rtc-pm] video: 0 units delivered; dropped 1 for an RTP gap, 1 for the channel trailer, 0 for the key frame tag, 1 waiting for a key frame",
+      "[rtc-pm] video: 0 units delivered; dropped 1 for an RTP gap, 1 for the channel trailer, 0 for the key frame tag, 33 waiting for a key frame",
     ]);
   });
 

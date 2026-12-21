@@ -330,6 +330,39 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(signal.hangup).toHaveBeenCalledWith("pm-call");
   });
 
+  it("keeps the data channel open during a live view and closes it afterward, unless a command used it", async () => {
+    for (const commanded of [false, true]) {
+      const { router, data, agent, priv1 } = layers();
+      const starting = router.mediaProviderFor(ROUTE).live();
+      await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+      showView(agent);
+      const view = await starting;
+      expect(priv1).toHaveBeenCalledOnce();
+      if (commanded) await router.dispatchCommand(ROUTE, { kind: "set-param", param: 1145, value: 1, channel: 3 });
+      expect(data.close).not.toHaveBeenCalled();
+      vi.useFakeTimers();
+      view.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(agent.close).toHaveBeenCalled();
+      expect(data.close).toHaveBeenCalledTimes(commanded ? 0 : 1);
+      vi.useRealTimers();
+      router.close();
+    }
+  });
+
+  it("opens the data channel again if it closes during a live view", async () => {
+    const { router, data, agent, priv1 } = layers();
+    const starting = router.mediaProviderFor(ROUTE).live();
+    await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+    showView(agent);
+    const view = await starting;
+    expect(priv1).toHaveBeenCalledOnce();
+    data.emit("close");
+    await vi.waitFor(() => expect(priv1).toHaveBeenCalledTimes(2));
+    view.stop();
+    router.close();
+  });
+
   it("lets the station's answer set the PM remote description but on a T8223 to 3319 and a T8224 below 3420", async () => {
     const own = [];
     for (const [stationSn, version] of [
@@ -527,8 +560,9 @@ describe("RtcCommandRouter on the native layers", () => {
     await vi.waitFor(() => expect(data.command).toHaveBeenLastCalledWith(1005, u32(3), 3, 0));
     const eld = Buffer.from("one eld unit");
     talk.write(eld);
-    await vi.waitFor(() => expect((agent.write.mock.calls.at(-1)![0] as Buffer)[1]).toBe(0x80 | 103));
-    const rtp = agent.write.mock.calls.at(-1)![0] as Buffer;
+    const spoken = () => agent.write.mock.calls.map(([p]) => p as Buffer).find((p) => p[1] === (0x80 | 103));
+    await vi.waitFor(() => expect(spoken()).toBeDefined());
+    const rtp = spoken()!;
     expect([rtp[0], rtp.readUInt32BE(8), rtp.subarray(12)]).toEqual([0x80, CALL.audio, eld]);
     await talk.stop();
     expect(data.command).toHaveBeenLastCalledWith(1006, u32(3), 3, 0);
@@ -560,9 +594,10 @@ describe("RtcCommandRouter on the native layers", () => {
 
   it("a failed start_intercom sends no stop_intercom until the talkback is stopped, as the app's player sits in Failed", async () => {
     const { router, agent, data, priv1 } = layers();
-    priv1.mockImplementationOnce(() => {
+    const refused = () => {
       throw new Error("no data channel");
-    });
+    };
+    priv1.mockImplementationOnce(refused).mockImplementationOnce(refused);
     const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;
     const talkStop = { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" } as const;
     const route = { ...ROUTE, version: 4000, live: { ...NVR_LIVE!, talkStart, talkStop } };

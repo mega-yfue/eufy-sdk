@@ -7,7 +7,7 @@ export const CMD_AUDIO_FRAME = 1301;
 export const AUDIO_HEADER_LEN = 0x10;
 /** Byte offset of the codec id between the frame-size and frame-number fields. */
 export const AUDIO_TYPE_OFFSET = 0x05;
-/** Source-reported audio timestamp (unsigned 32-bit little-endian). */
+/** Device clock in Unix ms (u64 LE), the video header's clock, as the app reads it. */
 export const AUDIO_TIMESTAMP_OFFSET = 0x08;
 
 /**
