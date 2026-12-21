@@ -250,7 +250,18 @@ describe("arming capability module", () => {
    * captured: Home 9 (notification + recording), Light Alarm 0x20, custom1 on mode_id 3.
    */
   describe("device notification (captured on a standalone T8170)", () => {
-    const t8170: CommandContext = { ...ctx, model: "T8170", channel: 0 };
+    /** A description listing the Device Control read, and the write where `write` is set. */
+    const described = (write: boolean) =>
+      parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: "T8170" },
+            properties: [{ identifier: "arming_modedetail_devices_rules", access_mode: "R" }],
+            actions: write ? [{ identifier: "arming_config" }] : [],
+          },
+        ],
+      })["T8170"];
+    const t8170: CommandContext = { ...ctx, model: "T8170", channel: 0, things: described(true) };
     const params: Record<string, string> = { homeAction: "41", awayAction: "9", custom1Action: "1" };
     const read = (name: string) => (name in params ? { value: params[name] } : undefined);
 
@@ -291,13 +302,16 @@ describe("arming capability module", () => {
       expect(sent).toEqual([]);
     });
 
-    it("is read only on a standalone model whose write is not confirmed", () => {
-      const { acts } = bind<ArmingActions>("arming", { ...t8170, model: "T8400" }, { read });
-      expect(acts.deviceNotification!("home", 0)).toBe(true);
-      expect(acts.setDeviceNotification).toBeUndefined();
+    it("reads where the description lists the rules, and writes only where it lists arming_config", () => {
+      const readOnly = bind<ArmingActions>("arming", { ...t8170, model: "T8400", things: described(false) }, { read });
+      expect(readOnly.acts.deviceNotification!("home", 0)).toBe(true);
+      expect(readOnly.acts.setDeviceNotification).toBeUndefined();
       expect(
-        bind<ArmingActions>("arming", { ...t8170, model: "T8171" }, { read }).acts.setDeviceNotification,
+        bind<ArmingActions>("arming", { ...t8170, model: "T0000" }, { read }).acts.setDeviceNotification,
       ).toBeDefined();
+      const bare = bind<ArmingActions>("arming", { ...t8170, things: undefined }, { read }).acts;
+      expect(bare.deviceNotification, "no description, no Device Control").toBeUndefined();
+      expect(bare.setDeviceNotification).toBeUndefined();
     });
   });
 
