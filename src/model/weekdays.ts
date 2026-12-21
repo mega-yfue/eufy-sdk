@@ -5,4 +5,6 @@
  * Written out rather than derived from a locale so the mapping is the wire's and not the reader's.
  */
 export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
-export type Weekday = (typeof WEEKDAYS)[number];
+
+/** A day of the week, in lower-case English. */
+export type Weekday = "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday";

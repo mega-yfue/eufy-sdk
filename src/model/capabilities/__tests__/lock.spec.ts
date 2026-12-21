@@ -1,4 +1,4 @@
-import { LOCK, type LockActions } from "../lock.js";
+import { LOCK, type KeypadValidity, type LockActions } from "../lock.js";
 import { isBluetoothLock, isClassicWifiLock } from "../../device-family.js";
 import { parseThingsList } from "../thing-description.js";
 import { resolveDevice } from "../../registry.js";
@@ -730,14 +730,7 @@ const _snapshot: Exact<
 // Present only where it is bound, so optional; it answers the cloud's ids for the new user and code.
 const _passcode: Exact<
   typeof lk.addPasscode,
-  | ((
-      name: string,
-      passcode: string,
-      when?:
-        | { starts: string; ends: string }
-        | { starts: string; ends: string; days: readonly import("../../weekdays.js").Weekday[] }
-        | { once: true },
-    ) => Promise<{ shortUserId: string; passwordId: string }>)
+  | ((name: string, passcode: string, when?: KeypadValidity) => Promise<{ shortUserId: string; passwordId: string }>)
   | undefined
 > = true;
 

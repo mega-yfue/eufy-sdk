@@ -31,7 +31,7 @@ export {
   type VacuumSchedule,
   type VacuumScheduleAction,
 } from "./vacuum-schedules.js";
-export { WEEKDAYS, type Weekday } from "./weekdays.js";
+export type { Weekday } from "./weekdays.js";
 export {
   decodeVacuumScenes,
   decodeVacuumSceneCount,
