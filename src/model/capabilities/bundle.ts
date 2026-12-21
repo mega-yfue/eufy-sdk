@@ -1191,7 +1191,7 @@ function setProto(b: Uint8Array, sets: ReadonlyMap<string, unknown>): number[] |
       [...sets].flatMap(([p, v]) => (p.startsWith(`${key}.`) ? [[p.slice(key.length + 1), v]] : [])),
     );
     const v = sets.get(key);
-    // ponytail: a negative int32 (ten bytes in google-protobuf) is not written; add it when a template takes one.
+    // A negative int32 (ten bytes in google-protobuf) is not written; add it when a template takes one.
     const x = Number(v);
     const w = new RawDpWriter();
     const list = sets.get(String(field));
@@ -1516,7 +1516,7 @@ const privacyRect = (v: unknown, input: Row, td: Td) => {
   }
 };
 /** `DeviceMotionDetectionParser` v4/v7 (T8217 `{5,4}`, T85M0 `{5,6}`): type → bit, the two bits it owns being 0x8003. */
-// ponytail: one table for both products; read the mapping off the description's associatedValues if a third differs.
+// One table for both products; read the mapping off the description's associatedValues if a third differs.
 const HB3_TYPES: Record<number, number> = { 4: 0x8000, 5: 3, 6: 0x8000 };
 /** `doMotionDetectionTypeToCMDValue_HB3_V3`: the selection's bits over cached param `id`'s others; `strict`, a non-string throws. */
 const hb3 =

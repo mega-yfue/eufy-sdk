@@ -156,7 +156,7 @@ const LOITERING_STATIONS = /^(T8030|T9000|t9000|T90H1|t90h1|T8N00|T7000|T8040|T8
  * behind a station on 3.2.0.8h.
  * Versions compare as Java strings but for the radar rain mode ({@link dottedAtLeast}).
  *
- * ponytail: the three remote-config thresholds are Firebase Remote Config keys the SDK cannot fetch, pinned at the
+ * The three remote-config thresholds are Firebase Remote Config keys the SDK cannot fetch, pinned at the
  * app's defaults (the service overrides none today); fetch them through a Firebase client if it ever does.
  */
 function lockScreenShows(identifier: string, f: ThingFacts): boolean {
