@@ -1,31 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { asBool, coerceEnumValue, enumLabels } from "../../core/util.js";
-import { DeviceType } from "../device-types.js";
 import { isUntriedDoorbell } from "../device-family.js";
 import { DoorbellPushEvent } from "../push-events.js";
 import { setPayload, setScalar } from "./access.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule } from "./types.js";
 import type { MediaProvider } from "../../core/contracts.js";
-
-/**
- * The app's doorbell device types (`TYPE_DEVICE_DOORBELL` 5, `TYPE_DEVICE_BATTERY_DOORBELL` 7,
- * `TYPE_DEVICE_BATTERY_DOORBELL_SMALL` 16, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8213` 91,
- * `TYPE_DEVICE_DOORBELL_DUAL_8203` 93, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8214` 94, and the C30/C31
- * `BATTERY_DOORBELL_C30` 95 / `BATTERY_DOORBELL_C31` 96, whose ring arrives as `PRESS_DOORBELL`), and the Video
- * Smart Lock S330 (`LOCK_8530`), whose button press arrives as `PRESS_DOORBELL`.
- */
-const DOORBELL_TYPES: number[] = [
-  DeviceType.DOORBELL,
-  DeviceType.BATTERY_DOORBELL,
-  DeviceType.BATTERY_DOORBELL_2,
-  DeviceType.BATTERY_DOORBELL_PLUS,
-  DeviceType.DOORBELL_SOLO,
-  DeviceType.BATTERY_DOORBELL_PLUS_E340,
-  DeviceType.BATTERY_DOORBELL_C30,
-  DeviceType.BATTERY_DOORBELL_C31,
-  DeviceType.LOCK_8530,
-];
 
 /** No doorbell write has been tried on a C30/C31 or a video lock, so only their ring event binds. */
 const writable = (ctx: AvailabilityContext): boolean => !isUntriedDoorbell(ctx);
@@ -364,12 +344,14 @@ export const DOORBELL: CapabilityModule = {
   properties: propertiesOf(DOORBELL_MEMBERS),
   /**
    * Doorbells self-report no param of their own (the 1702-1719 settings also arrive from eufyCams), so a
-   * doorbell is one of {@link DOORBELL_TYPES} or a product whose description lists the ring notification
-   * switch `notification_ring_onoff`. Never the device's name: that is what its owner typed.
+   * doorbell is a product whose description lists the ring notification switch `notification_ring_onoff`,
+   * or the quick-response list `quickresponse_show_config` a video lock rings through. Never the device's
+   * name: that is what its owner typed.
    */
   detection: {
-    deviceTypes: DOORBELL_TYPES,
-    detect: (rec) => rec.things !== undefined && "notification_ring_onoff" in rec.things.properties,
+    detect: (rec) =>
+      rec.things !== undefined &&
+      ("notification_ring_onoff" in rec.things.properties || "quickresponse_show_config" in rec.things.properties),
   },
   /**
    * Inbound FCM doorbell events (`DoorbellPushEvent`): ring press and the package trio.

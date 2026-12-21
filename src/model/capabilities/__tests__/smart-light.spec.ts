@@ -1,5 +1,6 @@
 import { SMART_LIGHT, type RgbColor, type SmartLightActions } from "../smart-light.js";
 import { bind } from "./bind.js";
+import { parseThingsList } from "../thing-description.js";
 import type { InboundSignal, CommandContext } from "../types.js";
 import type { Command, DpInboundFrame } from "../../../core/contracts.js";
 
@@ -238,10 +239,17 @@ describe("smart_light capability module", () => {
 describe("smart_light write path", () => {
   /** The bound object: a member's setter is derived in the barrel, not returned by `actions()`. */
   const spy = (over: Partial<CommandContext> = {}) => bind<SmartLightActions>("smart_light", { ...ctx, ...over });
-  const colorSpy = (model: string | undefined, lightLength?: unknown) =>
+  /** A light product's description listing only the given identifiers. */
+  const lists = (...identifiers: string[]) =>
+    parseThingsList({
+      things_list: [
+        { profile: { product_code: "T0000" }, properties: identifiers.map((identifier) => ({ identifier })) },
+      ],
+    }).T0000!;
+  const colorSpy = (things: ReturnType<typeof lists> | undefined, lightLength?: unknown) =>
     bind<SmartLightActions>(
       "smart_light",
-      { ...ctx, model },
+      { ...ctx, model: "T0000", things },
       {
         read: (name) => (name === "lightLength" && lightLength !== undefined ? { value: lightLength } : undefined),
       },
@@ -310,9 +318,12 @@ describe("smart_light write path", () => {
     });
   });
 
-  it("setEffect rejects (never sends) on a family member whose effect encoding isn't captured", async () => {
-    const { acts, sent } = spy({ model: "T8L20" });
-    await expect(acts.setEffect!(10474)).rejects.toThrow(/verified only on/i);
+  it("setEffect sends on any light whose description lists light_effect_id, and rejects on one that does not", async () => {
+    const listed = spy({ model: "T0000", things: lists("light_effect_id") });
+    await listed.acts.setEffect!(10474);
+    expect(listed.sent).toHaveLength(1);
+    const { acts, sent } = spy({ model: "T0000", things: lists("light_length") });
+    await expect(acts.setEffect!(10474)).rejects.toThrow(/lists no light_effect_id/i);
     expect(sent).toHaveLength(0); // nothing dispatched to the wire
   });
 
@@ -320,7 +331,7 @@ describe("smart_light write path", () => {
     const state = { value: 10 };
     const { acts, sent } = bind<SmartLightActions>(
       "smart_light",
-      { ...ctx, model: " t8l02 " },
+      { ...ctx, model: "T0000", things: lists("light_length") },
       {
         read: (name) => (name === "lightLength" ? state : undefined),
       },
@@ -343,19 +354,17 @@ describe("smart_light write path", () => {
     expect(acts).not.toHaveProperty("color");
   });
 
-  it.each(["T8L01", "T8L02X", "T8L20", undefined])(
-    "setColor is absent without dispatch on unsupported model %s",
-    (model) => {
-      const { acts, sent } = colorSpy(model, 10);
-      expect(acts.setColor).toBeUndefined();
-      expect(sent).toHaveLength(0);
-    },
-  );
+  it("setColor is present wherever the description lists light_length, absent where it does not", () => {
+    expect(colorSpy(lists("light_length"), 10).acts.setColor).toBeDefined();
+    const { acts, sent } = colorSpy(lists("light_effect_id"), 10);
+    expect(acts.setColor).toBeUndefined();
+    expect(sent).toHaveLength(0);
+  });
 
   it.each([undefined, 0, -1, 1.5, 255])(
     "setColor rejects without dispatch when segment evidence is %s",
     async (lightLength) => {
-      const { acts, sent } = colorSpy("T8L02", lightLength);
+      const { acts, sent } = colorSpy(lists("light_length"), lightLength);
       await expect(acts.setColor!({ red: 1, green: 2, blue: 3 })).rejects.toThrow(/segment count/i);
       expect(sent).toHaveLength(0);
     },
@@ -368,7 +377,7 @@ describe("smart_light write path", () => {
     { red: Number.NaN, green: 0, blue: 0 },
     { red: 0, green: Number.POSITIVE_INFINITY, blue: 0 },
   ])("setColor rejects malformed channels without dispatch: $red/$green/$blue", async (color) => {
-    const { acts, sent } = colorSpy("T8L02", 10);
+    const { acts, sent } = colorSpy(lists("light_length"), 10);
     await expect(acts.setColor!(color)).rejects.toThrow(/RGB channels/i);
     expect(sent).toHaveLength(0);
   });

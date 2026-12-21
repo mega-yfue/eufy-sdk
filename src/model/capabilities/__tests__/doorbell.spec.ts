@@ -40,14 +40,15 @@ describe("doorbell capability module", () => {
     expect(buildCommand("doorbellLedEnable", true, doorbellCtx)).toBeUndefined();
   });
 
-  it("detects from the device type or the product's description, never the owner's name", () => {
+  it("detects from the product's description, never the device type or the owner's name", () => {
     const things = (...ids: string[]) =>
       parseThingsList({
         things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
       }).T0000!;
     const caps = (rec: object) => resolveDevice({ category: "eufy_security", model: "T0000", ...rec }).capabilities;
-    expect(caps({ deviceType: 7 })).toContain("doorbell");
+    expect(caps({ deviceType: 7 })).not.toContain("doorbell");
     expect(caps({ things: things("notification_ring_onoff") })).toContain("doorbell");
+    expect(caps({ things: things("quickresponse_show_config") })).toContain("doorbell");
     expect(caps({ name: "Front Doorbell", things: things("nightvision_type") })).not.toContain("doorbell");
   });
 

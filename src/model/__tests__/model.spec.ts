@@ -190,16 +190,6 @@ describe("resolveDevice — 3-tier composition", () => {
     expect(detectCapabilities({ params: { 6040: "1" } }, "camera")).not.toContain("ptz");
   });
 
-  it("vendor table: an Indoor-PT DeviceType gets pan_tilt with no registry row", () => {
-    // 31 = INDOOR_PT_CAMERA (vendor enum). Indoor-PT reports no PT param and has no reliable
-    // active probe, so this static vendor map is the classifier's answer. See classify.ts.
-    const r = resolveDevice({ deviceType: 31, model: "T8410" });
-    expect(r.capabilities).toContain("ptz");
-    // Fixed-camera DeviceTypes (30 INDOOR, 46 INDOOR_OUTDOOR_1080P) must NOT.
-    expect(resolveDevice({ deviceType: 30 }).capabilities).not.toContain("ptz");
-    expect(resolveDevice({ deviceType: 46 }).capabilities).not.toContain("ptz");
-  });
-
   it("does not advertise a spotlight from the params reported by T8171", () => {
     // Three T8171 units on firmware 1.2.1.6 reported precisely these light-detection params.
     const params = { 1400: "0", 1401: "80", 1403: "1" };
@@ -230,13 +220,14 @@ describe("resolveDevice — 3-tier composition", () => {
     }
   });
 
-  it("recognizes PoE S4 pan-tilt without reported preset parameters, from its device type or its description", () => {
+  it("recognizes pan-tilt from its description alone, never from its device type", () => {
     const things = parseThingsList({
       things_list: [{ profile: { product_code: "T0000" }, actions: [{ identifier: "ptz_action_control" }] }],
     }).T0000!;
     const caps = (rec: object) =>
       resolveDevice({ model: "T0000", category: "eufy_security", params: {}, ...rec }).capabilities;
-    expect(caps({ deviceType: DeviceType.CAMERA_POE_S4 })).toContain("ptz");
+    expect(caps({ deviceType: DeviceType.CAMERA_POE_S4 })).not.toContain("ptz");
+    expect(caps({ deviceType: DeviceType.INDOOR_PT_CAMERA })).not.toContain("ptz");
     expect(caps({ things })).toContain("ptz");
   });
 
@@ -245,7 +236,6 @@ describe("resolveDevice — 3-tier composition", () => {
     // and isn't a PT deviceType. An unfounded `\bT8124R\b` model hint used to grant it ptz anyway;
     // confirmed on a real owned unit that it does not pan/tilt, so the hint was removed.
     expect(resolveDevice({ model: "T8124R", deviceType: 62 }).capabilities).not.toContain("ptz");
-    expect(resolveDevice({ deviceType: 48 }).capabilities).toContain("ptz"); // OUTDOOR_PT_CAMERA
   });
 
   it("guard-mode 'arming' on a camera is standalone-only — a HomeBase owns it, not an attached cam", () => {
@@ -349,7 +339,7 @@ describe("encoded params decode to structured values", () => {
 
 describe("doorbell — confirmed against real T8214", () => {
   it("uses the real 1702-1719 ids (mega), not the stale 2015/2022/1306 guesses", () => {
-    const r = resolveDevice({ model: "T8214", deviceType: 5 });
+    const r = resolveDevice({ model: "T8214", deviceType: 5, things: described("T8214", "notification_ring_onoff") });
     expect(r.capabilities).toContain("doorbell");
     const chime = r.properties.find((p) => p.name === "chimeSwitch");
     expect(chime?.paramType).toBe(1702);
@@ -360,7 +350,7 @@ describe("doorbell — confirmed against real T8214", () => {
   it("types the wired T8200 as a doorbell, not a plain camera, and claims no battery", () => {
     // Confirmed against a real owned unit. Without its registry row the model fell through to the
     // camera codec, so `doorbell` never appeared and consumers built no ring event or trigger.
-    const r = resolveDevice({ model: "T8200", deviceType: 5 });
+    const r = resolveDevice({ model: "T8200", deviceType: 5, things: described("T8200", "notification_ring_onoff") });
     expect(r.capabilities).toContain("doorbell");
     // Mains-powered: the row must not hand it a battery it does not have.
     expect(r.capabilities).not.toContain("battery");
@@ -378,7 +368,7 @@ describe("doorbell — confirmed against real T8214", () => {
   it("types the battery T8213 as a doorbell", () => {
     // Without its registry row the raw T-code missed the doorbell model hint, so a T8213's presses
     // arrived but the host built no doorbell event or ring trigger.
-    const r = resolveDevice({ model: "T8213", deviceType: 91 });
+    const r = resolveDevice({ model: "T8213", deviceType: 91, things: described("T8213", "notification_ring_onoff") });
     expect(r.capabilities).toContain("doorbell");
     expect(r.capabilities).toContain("battery");
     expect(r.name).toBe("Video Doorbell Dual");
@@ -388,7 +378,9 @@ describe("doorbell — confirmed against real T8214", () => {
     ["T8224", 95],
     ["T8223", 96],
   ])("types the Video Doorbell C30/C31 (%s) as a doorbell", (model, deviceType) => {
-    expect(resolveDevice({ model, deviceType }).capabilities).toContain("doorbell");
+    expect(
+      resolveDevice({ model, deviceType, things: described(model, "notification_ring_onoff") }).capabilities,
+    ).toContain("doorbell");
   });
 
   it("marks each manifest property with whether the device has reported it", () => {
@@ -417,12 +409,12 @@ describe("doorbell — confirmed against real T8214", () => {
     expect("power" in (dev.smartLight?.() ?? {})).toBe(true);
   });
 
-  it.each([5, 7, 16, 91, 93, 94])("types any record of the app's doorbell deviceType %i as a doorbell", (t) => {
-    expect(resolveDevice({ model: "T8299", deviceType: t }).capabilities).toContain("doorbell");
+  it.each([5, 7, 16, 91, 93, 94])("never types a record as a doorbell from its deviceType %i alone", (t) => {
+    expect(resolveDevice({ model: "T8299", deviceType: t }).capabilities).not.toContain("doorbell");
   });
 
   it("types the T8210C variant as a doorbell, like the T8210", () => {
-    const r = resolveDevice({ model: "T8210C", deviceType: 7 });
+    const r = resolveDevice({ model: "T8210C", deviceType: 7, things: described("T8210C", "notification_ring_onoff") });
     expect(r.capabilities).toContain("doorbell");
     expect(r.name).toBe("Video Doorbell");
   });
@@ -438,6 +430,7 @@ describe("doorbell — confirmed against real T8214", () => {
       model: "T8214",
       deviceType: 5,
       params: { 1702: "1", 1708: "80", 1710: '{"notification_ring_onoff":1}' },
+      things: described("T8214", "notification_ring_onoff"),
     });
     expect(dev.getProperty("chimeSwitch")?.value).toBe(true);
     expect(dev.getProperty("ringtoneVolume")?.value).toBe(80);
@@ -456,7 +449,8 @@ describe("video lock — confirmed against real T8530", () => {
   });
 
   it("types the T8530 as a doorbell, whose button press arrives as PRESS_DOORBELL", () => {
-    const r = resolveDevice({ model: "T8530", deviceType: DeviceType.LOCK_8530, parentSn: "T8030P0000000000" });
+    const things = described("T8530", "quickresponse_show_config");
+    const r = resolveDevice({ model: "T8530", deviceType: DeviceType.LOCK_8530, parentSn: "T8030P0000000000", things });
     expect(r.capabilities).toContain("doorbell");
   });
 });
@@ -541,7 +535,12 @@ describe("param dictionary — full real-device coverage", () => {
 
 describe("inspectParams — enrichment export", () => {
   const rep = inspectParams(
-    { model: "T8214", deviceType: 5, params: { 1702: "1", 1101: "77", 987654: "raw" } },
+    {
+      model: "T8214",
+      deviceType: 5,
+      params: { 1702: "1", 1101: "77", 987654: "raw" },
+      things: described("T8214", "notification_ring_onoff"),
+    },
     "T8214SN",
   );
 
