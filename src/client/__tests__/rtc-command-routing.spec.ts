@@ -251,12 +251,13 @@ describe("native RTC routing off is_connect_webrtc", () => {
 });
 
 describe("params read on a device-list fetch", () => {
-  it("does not dial a station on an RTC route over P2P, on the first fetch too", async () => {
+  it("reads a station on an RTC route over RTC on channel 255, never P2P, on the first fetch too", async () => {
     const client = new EufyMega({ email: "test@example.com", password: "synthetic", autoRealtime: false, pollMs: 0 });
     const internals = client as unknown as {
       mega: object;
       registry: { thingsOf: (sn: string) => unknown };
       p2p: { getParams: (sn: string) => Promise<void> };
+      rtc: { getParams: (route: { stationSn: string }, channel: number) => Promise<void> };
     };
     const sn = "T9000P0000000000";
     const station = { ...RECORD, device_sn: sn, device_model: "T9000", station_sn: sn, category: "eufy_security" };
@@ -273,9 +274,11 @@ describe("params read on a device-list fetch", () => {
       properties: { is_connect_webrtc: prop("is_connect_webrtc", "2") },
     });
     const getParams = vi.spyOn(internals.p2p, "getParams").mockResolvedValue(undefined);
+    const rtcRead = vi.spyOn(internals.rtc, "getParams").mockResolvedValue(undefined);
 
     await client.getDevices();
 
     expect(getParams).not.toHaveBeenCalled();
+    expect(rtcRead).toHaveBeenCalledWith(expect.objectContaining({ stationSn: sn }), 255);
   });
 });

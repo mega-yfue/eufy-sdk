@@ -73,7 +73,7 @@ import { MemoryFcmStore } from "../transport/push/store.js";
 import { StoredImageCache } from "../transport/stored-image-cache.js";
 import type { PushEvent, RawPushMessage } from "../transport/push/types.js";
 import { type AvailabilityObservation, type EufyDevice, type RealtimeTransport } from "../core/types.js";
-import { Timer } from "../core/util.js";
+import { Timer, isStationSerial } from "../core/util.js";
 import { adminUserIdOf, memberAccountId } from "../core/member.js";
 import {
   Device,
@@ -1214,7 +1214,9 @@ export class EufyMega extends EventEmitter {
   /**
    * The app's read on a host device-list fetch, never the poll (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
    * params read over P2P of each root device — a station, or a device on no station — of the security, care and pet
-   * categories that has P2P connection data and no RTC route ({@link rtcRouteFor}), which the app does not connect over P2P.
+   * categories that has P2P connection data, over RTC for a station on an RTC route ({@link rtcRouteFor}), as the app's
+   * `WebrtcInterceptor` routes it. The read's channel: 0 where the device's 6271 is "1", else 255 for a station and
+   * its own channel for any other device.
    */
   private getParamsOnRefresh(devices: EufyDevice[]): void {
     for (const dev of devices) {
@@ -1222,8 +1224,15 @@ export class EufyMega extends EventEmitter {
       const root = (dev.stationSn ?? dev.sn) === dev.sn;
       const p2p = !!(dev.p2pDid || raw.app_conn || raw.license || raw.signaling_servers);
       if (!root || !p2p || !["eufy_security", "eufy_care", "eufy_pet"].includes(dev.category ?? "")) continue;
-      if (this.rtcRouteFor(dev.sn)) continue;
-      void this.p2p.getParams(dev.sn);
+      const route = this.rtcRouteFor(dev.sn);
+      if (!route) void this.p2p.getParams(dev.sn);
+      else
+        this.rtc
+          .getParams(
+            route,
+            dev.params?.[6271] === "1" ? 0 : isStationSerial(dev.sn) ? 255 : Number(raw.device_channel ?? 0),
+          )
+          .catch((e: unknown) => (this.opts.logger ?? noopLogger).debug(`[rtc] ${dev.sn} params read not sent`, e));
     }
   }
 

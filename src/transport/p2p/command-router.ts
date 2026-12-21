@@ -83,7 +83,7 @@ import { stationChannels, stationOf } from "./station-channels.js";
  * (`msgType` 14, two little-endian ints). A HomeBase answers on channel 255 with its whole parameter table, every
  * attached device's entries under its own channel.
  */
-const GET_PARAMS_BODY = Buffer.from("ff00000087030000", "hex");
+export const GET_PARAMS_BODY = Buffer.from("ff00000087030000", "hex");
 
 /**
  * The app's esiotkit pinger (`P2PPingManagerImpl`, `PingTask`): one 1139 every `PING_INTERVAL_MS` per parent serial
