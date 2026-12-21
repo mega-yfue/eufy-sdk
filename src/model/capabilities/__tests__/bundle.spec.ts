@@ -1336,6 +1336,7 @@ describe("legacy floodlight writes the app sends in Java", () => {
     const cmd = index.buildCommand("timer_for_lights", 2, ctx("T8423", { things: td }))!;
     expect(cmd).toEqual({ kind: "set-param", param: 1409, value: 180, channel: 3, stationAccount: true });
     expect(commandReflection(cmd)).toEqual({ param: 1409, raw: "180" });
+    expect(index.buildCommand("timer_for_lights", 2, ctx("T8422", { things: td })), "T8422 own PR").toBeUndefined();
     expect(index.buildCommand("timer_for_lights", 2, ctx("T8110", { things: td })), "RN-routed").toBeUndefined();
     const read = (raw: string) => index.thingValue("timer_for_lights", ctx("T8420", { things: td }), () => raw);
     expect(read("900")).toBe("4");
