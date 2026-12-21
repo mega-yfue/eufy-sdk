@@ -61,9 +61,18 @@ export function rtpPayload(packet: Buffer): Buffer | undefined {
 }
 
 /**
+ * How many packets may wait for an earlier one before it counts as lost.
+ * The app's WebRTC packet buffer holds 512 packets growing to 2048 before it clears; raise this if a stream reorders deeper.
+ */
+const REORDER_WINDOW = 32;
+
+/**
  * RTP depacketizer for H.264 (single NAL, STAP-A 24, FU-A 28) or H.265 (single NAL, AP 48, FU 49). Feed whole RTP
- * packets; it calls `onUnit` with each complete Annex-B access unit when the marker bit closes it. A unit with a
- * sequence gap or an unterminated fragment is dropped, never delivered short. RTCP multiplexed on the same
+ * packets; it calls `onUnit` with each complete Annex-B access unit when the marker bit closes it. Packets are put
+ * back in sequence order first, as the app's WebRTC receiver does: one that arrives early waits until the gap before
+ * it fills, or until {@link REORDER_WINDOW} packets wait, when the gap counts as lost. A unit with a lost packet or
+ * an unterminated fragment is dropped, never delivered short; a packet just older than the next one expected is a late
+ * repeat and skipped, one further back is a restarted sequence and resumes from it. RTCP multiplexed on the same
  * transport (PT 200-207, which reads as 72-79 in the RTP payload-type bits) is skipped.
  */
 export class RtpDepacketizer {
@@ -71,6 +80,8 @@ export class RtpDepacketizer {
   private fu: Buffer[] | undefined;
   private lastSeq = -1;
   private broken = false;
+  private next?: number;
+  private readonly early = new Map<number, Buffer>();
   /** Units dropped for a sequence gap or an unterminated fragment. */
   dropped = 0;
 
@@ -85,6 +96,28 @@ export class RtpDepacketizer {
     if (packet.length < 12 || packet[0]! >> 6 !== 2) return;
     const pt = packet[1]! & 0x7f;
     if (pt >= 72 && pt <= 79) return;
+    const seq = packet.readUInt16BE(2);
+    this.next ??= seq;
+    let ahead = (seq - this.next) & 0xffff;
+    if (ahead >= 0x8000) {
+      if (((this.next - seq) & 0xffff) <= REORDER_WINDOW) return;
+      this.early.clear();
+      this.next = seq;
+      ahead = 0;
+    }
+    this.early.set(seq, packet);
+    if (ahead > 0) {
+      if (this.early.size <= REORDER_WINDOW) return;
+      this.next = (this.next + Math.min(...[...this.early.keys()].map((s) => (s - this.next!) & 0xffff))) & 0xffff;
+    }
+    for (let p = this.early.get(this.next); p; p = this.early.get(this.next)) {
+      this.early.delete(this.next);
+      this.next = (this.next + 1) & 0xffff;
+      this.depacketize(p);
+    }
+  }
+
+  private depacketize(packet: Buffer): void {
     const marker = (packet[1]! & 0x80) !== 0;
     const seq = packet.readUInt16BE(2);
     const timestamp = packet.readUInt32BE(4);
