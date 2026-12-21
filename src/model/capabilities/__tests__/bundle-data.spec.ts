@@ -766,7 +766,7 @@ describe("a templated protobuf data point", () => {
     for (const f of plain) {
       // A table's key (`values`) is the one its own value is listed under.
       const table = f.values && Object.entries(f.values.map).find(([, v]) => v === f.value)?.[0];
-      const input: Record<string, unknown> = table === undefined ? {} : { [f.values!.key]: Number(table) };
+      const input: Record<string, unknown> = table === undefined ? {} : { [f.values!.key]: JSON.parse(table) };
       for (const [path, token] of Object.entries(f.template as Record<string, string>)) {
         const v = leaf(f, path);
         if (token === "$seq") vi.spyOn(Math, "random").mockReturnValue(((v as number) - 1000) / 9000);
@@ -779,6 +779,22 @@ describe("a templated protobuf data point", () => {
         value,
       });
     }
+  });
+  it("pauses or continues a Tuya robot on DP 122 by the bundle's truth value", () => {
+    const sent = (model: string, enable: boolean) =>
+      frameCommand(
+        frameOf(data.wires.ecl_continue_or_pause![model]!.write!.standalone!["*"]!),
+        JSON.stringify({ enable }),
+        ctx,
+      );
+    expect([sent("T2276", false), sent("T2276", true)]).toEqual([
+      { kind: "aiot-dp", dp: 122, value: "Pause" },
+      { kind: "aiot-dp", dp: 122, value: "Continue" },
+    ]);
+    expect([sent("T2210", false), sent("T2210", true)]).toEqual([
+      { kind: "aiot-dp", dp: 122, value: 1 },
+      { kind: "aiot-dp", dp: 122, value: 2 },
+    ]);
   });
   it("sets a T2801 bool in its wrapper as the bundle does, false an empty message", () => {
     const f = frameOf(data.wires.ecl_mow_defogger_control!["T2801"]!.write!.standalone!["*"]!);

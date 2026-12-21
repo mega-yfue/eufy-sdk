@@ -216,6 +216,9 @@ const NO_RECONNECT_PREFIXES = (
  */
 export const TALKBACK_CODEC_WAIT_MS = 3000;
 
+/** Models whose speaker plays `aac-lc` talkback in stereo; every other `aac-lc` speaker plays mono. */
+const STEREO_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8200", "T8201"]);
+
 /** Models whose speaker plays `aac-eld` talkback; every other model talks `aac-lc`. */
 const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C", "T8215"]);
 
@@ -810,6 +813,9 @@ export class P2PCommandRouter {
     switch (cmd.kind) {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
+        if (cmd.param === CommandType.CMD_DEVS_SWITCH) {
+          return this.sendUnansweredScalar(sn, cmd.param, cmd.value, cmd.form === "int-pair", cmd.stationAccount);
+        }
         return (
           (await this.resolveScalarParam(
             sn,
@@ -1195,13 +1201,14 @@ export class P2PCommandRouter {
       consumer.on("stop", () => {
         void talk.stop().catch((e: unknown) => logger.warn?.(`talkback: stop for ${sn} failed: ${String(e)}`));
       });
-      const codec = ELD_TALKBACK_MODELS.has(this.recordFor(sn)?.model ?? "")
+      const model = this.recordFor(sn)?.model ?? "";
+      const codec = ELD_TALKBACK_MODELS.has(model)
         ? await speakerCodec(consumer, talk, TALKBACK_CODEC_WAIT_MS)
         : "aac-lc";
       if (this.talkbacks.get(key) !== talk) {
         throw new Error(`talkback: ${sn} was closed while its speaker codec was being read`);
       }
-      return talk.start(codec);
+      return talk.start(codec, undefined, STEREO_TALKBACK_MODELS.has(model) ? 2 : 1);
     } catch (e) {
       if (this.talkbacks.get(key) === talk) this.talkbacks.delete(key);
       consumer?.stop();
@@ -1723,16 +1730,38 @@ export class P2PCommandRouter {
     pair = false,
     station = false,
   ): Promise<boolean | void> {
-    return this.sendAnswered(
-      sn,
-      outerCmd,
-      ({ session, channel, accountId, zmediaAccountId }) => {
-        const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
-        return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
-      },
-      undefined,
-      !answered,
-    );
+    return this.sendAnswered(sn, outerCmd, this.directBinarySend(outerCmd, value, pair, station), undefined, !answered);
+  }
+
+  /** The send of a group-A scalar body, as {@link sendDirectBinary} and {@link sendUnansweredScalar} make it. */
+  private directBinarySend(
+    outerCmd: number,
+    value: number,
+    pair: boolean,
+    station: boolean,
+  ): (r: ResolvedSession) => boolean | void {
+    return ({ session, channel, accountId, zmediaAccountId }) => {
+      const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
+      return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
+    };
+  }
+
+  /**
+   * Camera power (`CMD_DEVS_SWITCH`, 1035): the device sends no result for it, so it is sent once, outside the
+   * station's request queue, and resolves when sent. A write that could not be sent rejects.
+   */
+  private async sendUnansweredScalar(
+    sn: string,
+    outerCmd: number,
+    value: number,
+    pair = false,
+    station = false,
+  ): Promise<boolean> {
+    const r = await this.resolveSession(sn);
+    if (this.directBinarySend(outerCmd, value, pair, station)(r) === false) {
+      throw new Error(`command ${outerCmd} for ${sn} was never sent (session not connected)`);
+    }
+    return true;
   }
 
   /**

@@ -31,6 +31,7 @@ import {
   AAC_FRAME_MS,
   AdtsFrameReader,
   describeAdts,
+  type AdtsChannels,
   isSupportedAdts,
   MAX_AUDIO_FRAME_BYTES,
   parseAdtsHeader,
@@ -153,6 +154,9 @@ export class Talkback extends EventEmitter implements TalkbackHandle {
   /** The codec this talkback sends, set by {@link start}. */
   codec: TalkbackCodec = "aac-lc";
 
+  /** The `aac-lc` channel count this talkback sends, set by {@link start}. */
+  channels: AdtsChannels = 1;
+
   /** Frames still queued for the wire. */
   get pending(): number {
     return this.queue.length;
@@ -162,14 +166,15 @@ export class Talkback extends EventEmitter implements TalkbackHandle {
    * Open the device's talkback path and begin the pacing tick. Throws when the start frame could not be sent.
    *
    * `codec` is the codec the camera's speaker plays; it fixes the input this talkback accepts and, unless `frameMs`
-   * gives the route's own unit duration, the pacing step.
+   * gives the route's own unit duration, the pacing step. `channels` is the `aac-lc` channel count the speaker plays.
    */
-  start(codec: TalkbackCodec, frameMs = FRAME_MS[codec]): this {
+  start(codec: TalkbackCodec, frameMs = FRAME_MS[codec], channels: AdtsChannels = 1): this {
     if (this.started) return this;
     if (codec !== "aac-lc" && this.opts.encoder) {
       throw new Error(`talkback: this camera plays ${codec}; an AacEncoder produces aac-lc`);
     }
     this.codec = codec;
+    this.channels = channels;
     this.frameMs = frameMs;
     this.sink.sendFrame(this.opts.start, this.opts.channel);
     this.started = true;
@@ -248,8 +253,9 @@ export class Talkback extends EventEmitter implements TalkbackHandle {
     for (const frame of frames) {
       const h = parseAdtsHeader(frame);
       if (!h) continue;
-      if (!isSupportedAdts(h)) {
-        this.fail(new Error(`talkback: audio must be AAC-LC 16000 Hz mono, got ${describeAdts(h)}`));
+      if (!isSupportedAdts(h, this.channels)) {
+        const layout = this.channels === 2 ? "stereo" : "mono";
+        this.fail(new Error(`talkback: audio must be AAC-LC 16000 Hz ${layout}, got ${describeAdts(h)}`));
         continue;
       }
       if (frame.length > MAX_AUDIO_FRAME_BYTES) {
@@ -328,7 +334,7 @@ export class Talkback extends EventEmitter implements TalkbackHandle {
    * Report a failure without being able to kill the host. `error` on an `EventEmitter` THROWS when
    * nothing is listening, and every call site here is either inside the pacing interval or on a
    * detached encode — where that throw aborts the process rather than reaching a caller. The common
-   * case is audio that simply isn't 16 kHz mono, which must not take the process down.
+   * case is audio that simply isn't in the speaker's format, which must not take the process down.
    */
   private fail(e: unknown): void {
     const err = e instanceof Error ? e : new Error(String(e));

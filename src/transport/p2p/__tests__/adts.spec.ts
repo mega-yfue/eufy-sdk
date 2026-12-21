@@ -62,6 +62,14 @@ describe("ADTS header parsing", () => {
     expect(describeAdts(wrongRate)).toBe("AAC-LC, 44100 Hz, 1 channel(s)");
     expect(describeAdts(stereo)).toBe("AAC-LC, 16000 Hz, 2 channel(s)");
   });
+
+  it("takes stereo, and only stereo, for a speaker that plays stereo", () => {
+    const mono = parseAdtsHeader(adtsFrame(100))!;
+    const stereo = parseAdtsHeader(adtsFrame(100, 0xaa, { channels: 2 }))!;
+    expect(isSupportedAdts(stereo, 2)).toBe(true);
+    expect(isSupportedAdts(mono, 2)).toBe(false);
+    expect(isSupportedAdts(parseAdtsHeader(adtsFrame(100, 0xaa, { channels: 6 }))!, 2)).toBe(false);
+  });
 });
 
 describe("AdtsFrameReader", () => {
