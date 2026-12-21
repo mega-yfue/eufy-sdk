@@ -572,8 +572,6 @@ export interface CapabilityModule {
    * whose object is a projection rather than device params (`info`).
    */
   members?: Members;
-  /** When the target capability is also bound, share a read-only getter and describe it only there. */
-  publishReadAs?: { from: string; capability: Capability; accessor: string };
 }
 
 /**

@@ -183,14 +183,10 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
 
   it("agrees with the member tables on which reads a device installed", () => {
     const params = allParams();
-    const expected = MODULES.flatMap((m) =>
-      tableReads(m, params).map((name) => {
-        const alias = m.publishReadAs;
-        return alias?.from === name ? [alias.capability, alias.accessor] : [m.capability, name];
-      }),
-    );
-    const actual = describeAll(params).flatMap((d) => d.reads.map((r) => [d.capability, r.accessor]));
-    expect(actual.sort()).toEqual(expected.sort());
+    for (const d of describeAll(params)) {
+      const module = CAPABILITY_MODULES[d.capability];
+      expect(d.reads.map((r) => r.accessor).sort()).toEqual(tableReads(module, params).sort());
+    }
   });
 
   it("describes only the reads the device reported, not the theoretical set", () => {
@@ -213,13 +209,18 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     });
   });
 
-  it("publishes the lock charge once under battery.level when both capabilities are bound", () => {
+  it("describes both accessors for a single flat charge on a lock", () => {
     const paramIds = allParams();
     const lockAndBattery = describeAll(paramIds, ["lock", "battery"]);
     const owners = lockAndBattery.flatMap((cap) =>
       cap.reads.filter((r) => r.property === "battery").map((r) => `${cap.accessor}.${r.accessor}`),
     );
-    expect(owners).toEqual(["battery.level"]);
+    expect(owners.sort()).toEqual(["battery.level", "lock.battery"]);
+    for (const cap of lockAndBattery) {
+      for (const read of cap.reads.filter((r) => r.property === "battery")) {
+        expect(read).toMatchObject({ type: "number", kind: "percent", unit: "%", writable: false });
+      }
+    }
     const battery = lockAndBattery.find((d) => d.capability === "battery")!;
     expect(battery.reads.some((r) => r.accessor === "temperature")).toBe(true);
   });
@@ -244,6 +245,10 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     expect(dev.has("battery")).toBe(false);
     const lock = describeAll(new Set([6001]), ["lock"]);
     expect(lock.flatMap((d) => d.reads.map((r) => r.accessor))).toEqual(["battery"]);
+  });
+
+  it("does not use 6001 as a level on non-locks", () => {
+    expect(describeAll(new Set([6001]), ["battery"])[0]?.reads).toEqual([]);
   });
 
   it("describes a reported camera Wi-Fi signal as a read-only scalar without inferred units", () => {

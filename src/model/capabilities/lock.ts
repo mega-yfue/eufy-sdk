@@ -438,8 +438,9 @@ export const LOCK_MEMBERS = {
     description: "Lock state, true=locked (param 6000, 4=locked, 3=unlocked).",
   },
   /**
-   * The lock owns both charge wires. Keep `dev.lock().battery` for callers even when the
-   * same getter is published under the standard `dev.battery().level` read.
+   * Cell charge as a percentage, on param 1101 or smart-lock param 6001. Named `battery`
+   * within this capability rather than deferring to the `battery` capability: a lock resolves as a lock,
+   * so the accessor is `dev.lock().battery`.
    */
   battery: {
     param: 1101,
@@ -643,7 +644,6 @@ export const LOCK: CapabilityModule = {
   capability: "lock",
   description: "Smart-lock locked/unlocked state and battery.",
   members: LOCK_MEMBERS,
-  publishReadAs: { from: "battery", capability: "battery", accessor: "level" },
   properties: propertiesOf(LOCK_MEMBERS),
   decodeState(signal) {
     const pushed = decodeLockTransition(signal).locked;

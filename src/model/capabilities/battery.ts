@@ -229,7 +229,7 @@ const notSensor = (ctx: AvailabilityContext): boolean => ctx.codec !== "sensor";
 
 /**
  * Withhold every battery member but `sensorOnly` on the `sensor` codec, composing with any gate a member
- * already carries (the cell gate's {@link hasCell}, `level`'s lock check). A sensor
+ * already carries (e.g. {@link hasCell}). A sensor
  * then exposes its low-battery flag and nothing else — rather than a bogus percentage plus a dozen
  * `unknown` camera-power reads for params it never speaks.
  */
@@ -262,11 +262,7 @@ export function isChargingState(v: string | number | boolean): boolean {
  */
 const CAMERA_BATTERY_MEMBERS = cellGated({
   /**
-   * The headline percentage, and this capability's detection evidence: reporting 1101 is what proves a
-   * device is battery-powered, which is also the fact `MediaProvider` reads to decide a stream needs a
-   * power budget. Published flat as `battery` — `level` alone is claimed by `suction` too.
-   *
-   * On a lock the lock owns the wire aliases and supplies this getter when both capabilities bind.
+   * Locks can also report charge on 6001. Both accessors read the same flat `battery` property.
    */
   level: {
     param: BATTERY_PARAM.BATTERY,
@@ -274,8 +270,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
-    available: (ctx: AvailabilityContext) => !hasCapability(ctx, "lock"),
-    description: "Battery level 0-100.",
+    readAliases: [{ paramType: 6001, available: (ctx: AvailabilityContext) => hasCapability(ctx, "lock") }],
+    description: "Battery level 0-100 (param 1101, alias 6001 on locks).",
   },
   /**
    * Derived from `BATTERY_STATUS` (2111), NOT `powerCharge` (1293): the app decodes it as
