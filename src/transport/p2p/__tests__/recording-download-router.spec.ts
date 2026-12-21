@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { getImageKey } from "../../http/decodeImageV1.js";
 import { describe, expect, it, vi } from "vitest";
 import type { P2PRouterDeps } from "../command-router.js";
 import {
@@ -7,6 +8,7 @@ import {
   camera,
   clearAudioFrame,
   clearVideoFrame,
+  headSealedVideoFrame,
   keyframe,
   plainFrame,
   slice,
@@ -100,6 +102,76 @@ function homeBase3(opts: { missing?: string } = {}) {
   return { media: router.mediaProviderFor(DEVICE_SN), sent, getCiphers };
 }
 
+/** A synthetic standalone Wall Light Cam S100: its serial and `p2p_did`, of the shapes the key derivation reads. */
+const S100_SN = "T84A1P0000000000";
+const S100_DID = "XXXXXXX-000000-XXXXX";
+const S100_CODE = "0112345678";
+
+/**
+ * A router over a fake standalone Wall Light Cam S100, its own station on its own session, that answers a download
+ * request with result code 0 and {@link S100_CODE} at 1 ms unless `opts.reply` is false, then a keyframe split in
+ * two and an audio frame at 5 ms, a plain frame at 25 ms and the finish frame on channel 0.
+ */
+function standaloneS100(opts: { reply?: boolean } = {}) {
+  const session = connectedSession();
+  const sent: unknown[][] = [];
+  const key = Buffer.from(getImageKey(S100_SN, S100_DID, S100_CODE), "utf-8").subarray(0, 16);
+  const head = Buffer.concat([IDR, Buffer.alloc(64_000 - IDR.length, 0x11)]);
+  const tail = Buffer.alloc(300, 0x22);
+  const media = (frame: { commandId: number; signCode: number; raw: Buffer }, channel: number) =>
+    session.emit("data", { ...frame, dataType: 3, channel });
+  Object.assign(session, {
+    sendStringPairCommand: vi.fn((...args: unknown[]) => {
+      sent.push(args);
+      const channel = args[3] as number;
+      const reply = Buffer.alloc(36);
+      reply.write(S100_CODE, 4, "latin1");
+      if (opts.reply !== false) {
+        setTimeout(
+          () =>
+            session.emit("data", {
+              commandId: 1024,
+              dataType: 0,
+              signCode: 1,
+              raw: reply,
+              data: randomBytes(36),
+              channel,
+            }),
+          1,
+        );
+      }
+      setTimeout(() => {
+        media(headSealedVideoFrame(head, true, 0, key), channel);
+        media(headSealedVideoFrame(tail, true, 0, key), channel);
+        media(clearAudioFrame(adts(180, 1)), channel);
+      }, 5);
+      setTimeout(() => {
+        media(headSealedVideoFrame(slice(1), false, 67, key), channel);
+        session.emit("data", { commandId: 1304, dataType: 2, signCode: 0, raw: Buffer.alloc(0), channel: 0 });
+      }, 25);
+    }),
+  });
+  const getCiphers = vi.fn(async () => []);
+  const router = routerWithSession(session, {
+    register: false,
+    deps: {
+      mega: { auth: { userId: ACCOUNT_ID }, getCiphers } as never,
+      listDevices: () =>
+        [
+          {
+            sn: S100_SN,
+            stationSn: S100_SN,
+            model: "T84A1",
+            p2pDid: S100_DID,
+            raw: { device_channel: 0, member: { admin_user_id: ACCOUNT_ID } },
+          },
+        ] as never,
+    },
+  });
+  (router as unknown as { manager: { register(sn: string, value: unknown): void } }).manager.register(S100_SN, session);
+  return { media: router.mediaProviderFor(S100_SN), sent, getCiphers, video: Buffer.concat([head, tail, slice(1)]) };
+}
+
 /** The fixture's camera, attached to a station of `model`. */
 function attachedTo(model: string): Partial<P2PRouterDeps> {
   return {
@@ -173,7 +245,7 @@ describe("recording download through the router", () => {
     expect(transfers.peak).toBe(1);
   });
 
-  it("offers a download on a camera attached to a HomeBase 2 or 3, and on no other", () => {
+  it("offers a download on a camera attached to a HomeBase 2 or 3 and on a standalone S100, and on no other", () => {
     expect(homeBase2().media.downloadRecording).toBeTypeOf("function");
     expect(homeBase2(attachedTo("T8030")).media.downloadRecording).toBeTypeOf("function");
     expect(homeBase2(attachedTo("T8002")).media.downloadRecording).toBeUndefined();
@@ -182,6 +254,40 @@ describe("recording download through the router", () => {
         listDevices: () => [{ sn: DEVICE_SN, stationSn: DEVICE_SN, model: "T8114", raw: {} }] as never,
       }).media.downloadRecording,
     ).toBeUndefined();
+    expect(standaloneS100().media.downloadRecording).toBeTypeOf("function");
+  });
+
+  it("requests a standalone Wall Light Cam S100's recording on its own channel and opens its keyframes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media, sent, getCiphers, video } = standaloneS100();
+
+      const download = media.downloadRecording!({ recording: RECORDING, cipherId: 0 });
+      await vi.advanceTimersByTimeAsync(100);
+      const out = await download;
+
+      expect(sent).toEqual([[1024, `/user_data/Camera00/${RECORDING}.dat`, ACCOUNT_ID, 0]]);
+      expect(getCiphers).not.toHaveBeenCalled();
+      expect(out.video).toEqual(video);
+      expect(out.audio).toEqual(adts(180, 1));
+      expect(out).toMatchObject({ codec: "h264", frames: 2, missingFrames: 0, durationMs: 67 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects key-unavailable when a standalone Wall Light Cam S100 names no key for the recording", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media } = standaloneS100({ reply: false });
+
+      const download = media.downloadRecording!({ recording: RECORDING, cipherId: 0 });
+      const settled = expect(download).rejects.toMatchObject({ reason: "key-unavailable" });
+      await vi.advanceTimersByTimeAsync(100);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects an aborted download while it waits its turn, and the next one still waits for the first", async () => {

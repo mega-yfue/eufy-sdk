@@ -5,9 +5,10 @@
  * message kind, 6 u16 body length, 8 u32 `time(NULL)`, 12 u8 protocol version 7, 13 u8 client byte, 14 u8
  * direction (0 request, 1 response), 15 u8, 16 u16 status, 18 u8, 19 u8 flag bits (0x01 = re-discover), 20 the
  * hub serial in 16 zero-padded ASCII bytes, 40 u8 extended-header length 20, 41 u8 body kind, 42 u8 seq, 43 u8
- * route id, 44 u8, 46..56 proxy info, 57/58 sdk version 0, 3, 59 u8 2 when wrapped.
+ * route id, 44 u8, 46..56 proxy info, 57/58 sdk version 0, 3, 59 u8 2 when wrapped. Stations on protocol version 6
+ * leave out byte 59, so their extended header is 19 bytes and the body starts at byte 59.
  *
- * The CRC is CRC-16/XMODEM (poly 0x1021, init 0, unreflected) over header bytes 4..60 then the body.
+ * The CRC is CRC-16/XMODEM (poly 0x1021, init 0, unreflected) over the header from byte 4, then the body.
  *
  * Every UDP datagram travels in a type-8 wrapper: u16 8, u16 inner + pad length, a 16-byte random XOR mask in
  * clear, u8 pad length (low byte), u8 random, the inner packet XORed with the mask, random padding.
@@ -94,7 +95,7 @@ export function wrapRtcPacket(packet: Buffer): Buffer {
   return out;
 }
 
-/** A received packet: the 60-byte header and the body its length field names. */
+/** A received packet: its header (60 bytes, or 59 in version 6) and the body its length field names. */
 export interface RtcPacket {
   header: Buffer;
   body: Buffer;
@@ -102,7 +103,7 @@ export interface RtcPacket {
 
 /**
  * A received datagram, unwrapped when type 8 (≥ 23 bytes), answered only for a type-3 packet of version > 2 with
- * a 20-byte extended header and a matching CRC; `undefined` otherwise.
+ * a 19- or 20-byte extended header and a matching CRC; `undefined` otherwise.
  */
 export function parseRtcDatagram(datagram: Buffer): RtcPacket | undefined {
   let d = datagram;
@@ -111,10 +112,12 @@ export function parseRtcDatagram(datagram: Buffer): RtcPacket | undefined {
     d = Buffer.alloc(Math.max(0, n));
     for (let i = 0; i < d.length; i++) d[i] = datagram[22 + i]! ^ datagram[4 + (i & 15)]!;
   }
-  if (d.length < RTC_HEADER_LENGTH || d.readUInt16LE(0) !== 3 || d[12]! <= 2 || d[40] !== 20) return undefined;
-  const end = RTC_HEADER_LENGTH + d.readUInt16LE(6);
+  if (d.length < RTC_HEADER_LENGTH - 1 || d.readUInt16LE(0) !== 3 || d[12]! <= 2) return undefined;
+  if (d[40] !== 19 && d[40] !== 20) return undefined;
+  const start = 40 + d[40];
+  const end = start + d.readUInt16LE(6);
   if (end > d.length || crc16(d.subarray(4, end)) !== d.readUInt16LE(2)) return undefined;
-  return { header: d.subarray(0, RTC_HEADER_LENGTH), body: d.subarray(RTC_HEADER_LENGTH, end) };
+  return { header: d.subarray(0, start), body: d.subarray(start, end) };
 }
 
 /**

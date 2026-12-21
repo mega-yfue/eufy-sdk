@@ -11,11 +11,12 @@
  * the question of every candidate geometry costs tens of megabytes per thumbnail — permanently, and
  * more than an embedded host gives an app in total.
  *
- * This module asks the same question by walking the Huffman-coded coefficients and throwing them away:
- * no IDCT, no component planes, no output image. What it keeps is one number per MCU — the DC
- * coefficient of its luma block(s), i.e. that block's average brightness — which is all the geometry
- * search needs to tell a sheared row apart from a continuous one. Allocation is a single `Int32Array`
- * of MCU count, and the walk is linear in the scan's length.
+ * This module asks the same question by walking the Huffman-coded coefficients: no IDCT, no component
+ * planes, no output image. What it keeps is one number per MCU — the DC coefficient of its luma
+ * block(s), i.e. that block's average brightness — which is all the geometry search needs to tell a
+ * sheared row apart from a continuous one. Allocation is a single `Int32Array` of MCU count, and the
+ * walk is linear in the scan's length. A caller that wants the coefficients is handed them one MCU at
+ * a time, in an array the size of one MCU.
  *
  * Baseline sequential only (SOF0), which is what the v2 tail is: no progressive refinement, no
  * arithmetic coding. Restart markers are tolerated — the scan resynchronises and resets its DC
@@ -192,15 +193,20 @@ function extend(value: number, length: number): number {
 }
 
 /**
- * Decode one 8×8 block, keeping only its DC coefficient.
+ * Decode one 8×8 block and answer its DC coefficient.
  *
- * The 63 AC coefficients are read and dropped: their bits have to be walked to reach the next block,
- * but nothing downstream wants them — this scanner never inverse-transforms anything.
+ * The 63 AC coefficients have to be walked to reach the next block. With `into` they are written, in
+ * zig-zag order and still quantized, to the 64 entries from `at`, the DC first; without it they are
+ * read and dropped.
  */
-function decodeBlock(reader: BitReader, component: ScanComponent): number {
+function decodeBlock(reader: BitReader, component: ScanComponent, into?: Int32Array, at = 0): number {
   const dcLength = decodeHuffman(reader, component.dc);
   if (dcLength > 16) throw new ScanEnd("dc magnitude out of range");
   component.pred += dcLength === 0 ? 0 : extend(reader.readBits(dcLength), dcLength);
+  if (into) {
+    into.fill(0, at, at + 64);
+    into[at] = component.pred;
+  }
 
   let k = 1;
   while (k < 64) {
@@ -213,7 +219,8 @@ function decodeBlock(reader: BitReader, component: ScanComponent): number {
     } else {
       k += run;
       if (k > 63) throw new ScanEnd("ac coefficient index out of range");
-      reader.readBits(size);
+      const value = reader.readBits(size);
+      if (into) into[at + k] = extend(value, size);
       k++;
     }
   }
@@ -232,11 +239,15 @@ function decodeBlock(reader: BitReader, component: ScanComponent): number {
  * grows as the scan turns out to be long rather than being sized from the scan's byte length: a wrong
  * hypothesis dies after a handful of MCUs, and provisioning three whole-scan arrays to discover that is
  * the kind of allocation this module exists to avoid.
+ *
+ * `onMcu` is handed every complete MCU's quantized coefficients: 64 per block in zig-zag order, the
+ * luma blocks in scan order, then Cb, then Cr. The array is reused from one MCU to the next.
  */
 export function scanEntropy(
   tail: Uint8Array,
   subsampling: number,
   extraTables: readonly Uint8Array[],
+  onMcu?: (coefficients: Int32Array) => void,
 ): EntropyScan | null {
   const tables = new Map<number, HuffmanTable>();
   for (const segment of extraTables) readHuffmanTables(segment, tables);
@@ -280,6 +291,7 @@ export function scanEntropy(
   const reader = new BitReader(tail, scanStart);
   let luma = new Int32Array(1024);
   const lumaBlocks = lumaH * lumaV;
+  const coefficients = onMcu ? new Int32Array((lumaBlocks + 2) * 64) : undefined;
   let mcus = 0;
   let consumed = reader.consumed;
   let complete = false;
@@ -294,12 +306,15 @@ export function scanEntropy(
         for (const component of components) component.pred = 0;
       }
       let lumaSum = 0;
+      let blockAt = 0;
       for (const component of components) {
         for (let block = 0; block < component.h * component.v; block++) {
-          const dc = decodeBlock(reader, component);
+          const dc = decodeBlock(reader, component, coefficients, blockAt);
+          blockAt += 64;
           if (component === components[0]) lumaSum += dc;
         }
       }
+      if (coefficients) onMcu!(coefficients);
       if (mcus === luma.length) {
         const grown = new Int32Array(luma.length * 2);
         grown.set(luma);

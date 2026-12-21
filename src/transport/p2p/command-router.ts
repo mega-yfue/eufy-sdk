@@ -61,8 +61,10 @@ import { freshestLanIp } from "./lan-ip.js";
 import { captureSnapshotFromShared, recordClip } from "./media.js";
 import {
   RECORDING_STATIONS,
+  STANDALONE_RECORDING_CAMERAS,
   decodeRecording,
   receiveRecording,
+  recordingKeyframeKey,
   type RecordingStation,
   type RecordingTransfer,
 } from "./recording-download.js";
@@ -81,7 +83,7 @@ import { stationChannels, stationOf } from "./station-channels.js";
  * (`msgType` 14, two little-endian ints). A HomeBase answers on channel 255 with its whole parameter table, every
  * attached device's entries under its own channel.
  */
-const GET_PARAMS_BODY = Buffer.from("ff00000087030000", "hex");
+export const GET_PARAMS_BODY = Buffer.from("ff00000087030000", "hex");
 
 /**
  * The app's esiotkit pinger (`P2PPingManagerImpl`, `PingTask`): one 1139 every `PING_INTERVAL_MS` per parent serial
@@ -213,6 +215,9 @@ const NO_RECONNECT_PREFIXES = (
  * nothing ends with its source's warm-up deadline.
  */
 export const TALKBACK_CODEC_WAIT_MS = 3000;
+
+/** Models whose speaker plays `aac-lc` talkback in stereo; every other `aac-lc` speaker plays mono. */
+const STEREO_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8200", "T8201"]);
 
 /** Models whose speaker plays `aac-eld` talkback; every other model talks `aac-lc`. */
 const ELD_TALKBACK_MODELS: ReadonlySet<string> = new Set(["T8410C", "T8215"]);
@@ -808,6 +813,9 @@ export class P2PCommandRouter {
     switch (cmd.kind) {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
+        if (cmd.param === CommandType.CMD_DEVS_SWITCH) {
+          return this.sendUnansweredScalar(sn, cmd.param, cmd.value, cmd.form === "int-pair", cmd.stationAccount);
+        }
         return (
           (await this.resolveScalarParam(
             sn,
@@ -965,15 +973,15 @@ export class P2PCommandRouter {
   }
 
   /**
-   * The {@link RecordingStation} of the station `sn` is attached to, when `sn` is a camera attached to a
-   * station with an entry in {@link RECORDING_STATIONS}. A standalone device, or a camera on any other
-   * station, answers `undefined`.
+   * The {@link RecordingStation} that holds the recordings of `sn`: the entry in {@link RECORDING_STATIONS} of the
+   * station `sn` is attached to, or for a standalone device its own entry in {@link STANDALONE_RECORDING_CAMERAS}.
+   * A device with neither answers `undefined`.
    */
   private recordingStationFor(sn: string): RecordingStation | undefined {
     const dev = this.recordFor(sn);
     if (!dev) return undefined;
     const parentSn = stationOf(dev);
-    if (parentSn === sn) return undefined;
+    if (parentSn === sn) return STANDALONE_RECORDING_CAMERAS.get(dev.model ?? "");
     return RECORDING_STATIONS.get(this.recordFor(parentSn)?.model ?? "");
   }
 
@@ -1017,7 +1025,9 @@ export class P2PCommandRouter {
    * and when the station is done sending it. The path is `station.path(channel, opts.recording, opts.storagePath)`,
    * and a name or storage path it refuses rejects `invalid-recording` before anything is sent. On a sealed station the cipher's ECC key
    * is looked up, and its absence rejects `key-unavailable` before anything is sent. A station in the clear
-   * reads no cipher, and `opts.cipherId` is not read.
+   * reads no cipher, and `opts.cipherId` is not read. On a station with {@link RecordingStation.keyframeHead} the
+   * keyframe key comes from the station's reply ({@link recordingKeyframeKey}) under the station's serial and
+   * `p2p_did`, and a reply that names none rejects `key-unavailable`.
    */
   private async startRecordingDownload(
     sn: string,
@@ -1058,8 +1068,18 @@ export class P2PCommandRouter {
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
     });
+    const stationRecord = this.recordFor(parentSn);
+    const stationDid = stationRecord?.p2pDid ?? (stationRecord?.raw as { p2p_did?: string } | undefined)?.p2p_did ?? "";
     return {
-      recording: transfer.frames.then((frames) => decodeRecording(frames, station, eccKey)),
+      recording: transfer.frames.then(async (frames) => {
+        const keyframeKey = station.keyframeHead
+          ? recordingKeyframeKey(await transfer.reply, parentSn, stationDid)
+          : undefined;
+        if (station.keyframeHead && !keyframeKey) {
+          throw new RecordingDownloadError("key-unavailable", "the station named no key for the recording");
+        }
+        return decodeRecording(frames, station, eccKey, keyframeKey);
+      }),
       drained: transfer.drained,
     };
   }
@@ -1181,13 +1201,14 @@ export class P2PCommandRouter {
       consumer.on("stop", () => {
         void talk.stop().catch((e: unknown) => logger.warn?.(`talkback: stop for ${sn} failed: ${String(e)}`));
       });
-      const codec = ELD_TALKBACK_MODELS.has(this.recordFor(sn)?.model ?? "")
+      const model = this.recordFor(sn)?.model ?? "";
+      const codec = ELD_TALKBACK_MODELS.has(model)
         ? await speakerCodec(consumer, talk, TALKBACK_CODEC_WAIT_MS)
         : "aac-lc";
       if (this.talkbacks.get(key) !== talk) {
         throw new Error(`talkback: ${sn} was closed while its speaker codec was being read`);
       }
-      return talk.start(codec);
+      return talk.start(codec, undefined, STEREO_TALKBACK_MODELS.has(model) ? 2 : 1);
     } catch (e) {
       if (this.talkbacks.get(key) === talk) this.talkbacks.delete(key);
       consumer?.stop();
@@ -1709,16 +1730,38 @@ export class P2PCommandRouter {
     pair = false,
     station = false,
   ): Promise<boolean | void> {
-    return this.sendAnswered(
-      sn,
-      outerCmd,
-      ({ session, channel, accountId, zmediaAccountId }) => {
-        const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
-        return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
-      },
-      undefined,
-      !answered,
-    );
+    return this.sendAnswered(sn, outerCmd, this.directBinarySend(outerCmd, value, pair, station), undefined, !answered);
+  }
+
+  /** The send of a group-A scalar body, as {@link sendDirectBinary} and {@link sendUnansweredScalar} make it. */
+  private directBinarySend(
+    outerCmd: number,
+    value: number,
+    pair: boolean,
+    station: boolean,
+  ): (r: ResolvedSession) => boolean | void {
+    return ({ session, channel, accountId, zmediaAccountId }) => {
+      const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
+      return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
+    };
+  }
+
+  /**
+   * Camera power (`CMD_DEVS_SWITCH`, 1035): the device sends no result for it, so it is sent once, outside the
+   * station's request queue, and resolves when sent. A write that could not be sent rejects.
+   */
+  private async sendUnansweredScalar(
+    sn: string,
+    outerCmd: number,
+    value: number,
+    pair = false,
+    station = false,
+  ): Promise<boolean> {
+    const r = await this.resolveSession(sn);
+    if (this.directBinarySend(outerCmd, value, pair, station)(r) === false) {
+      throw new Error(`command ${outerCmd} for ${sn} was never sent (session not connected)`);
+    }
+    return true;
   }
 
   /**

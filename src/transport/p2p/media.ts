@@ -323,8 +323,8 @@ const JPEG_NOT_FRAME_HEADERS = new Set([0xc4, 0xc8, 0xcc]);
  * precede a marker, and the standalone markers carry no length to skip by — both are what a naive walk
  * gets wrong, and either would make a perfectly good image read as having no geometry.
  *
- * Decoding the image (the `jpeg-js` path the v2 thumbnail decoder needs) would answer the same question,
- * but it is synchronous pure JS over every pixel: this needs a dozen bytes of header, so it reads them.
+ * Decoding the image would answer the same question, but that is work over every pixel: this needs a
+ * dozen bytes of header, so it reads them.
  */
 export function jpegGeometry(jpeg: Buffer): { width: number; height: number } | undefined {
   let at = 2;

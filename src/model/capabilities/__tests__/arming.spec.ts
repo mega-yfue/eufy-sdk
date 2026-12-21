@@ -123,6 +123,8 @@ describe("arming capability module", () => {
       ["T8030P0000000000", 3, 255],
       ["T8410P0000000000", 0, 255],
       ["T8442P0000000000", 0, 255],
+      // #400
+      ["T8400P0000000000", 0, 255],
       ["T8113P0000000000", 2, 255],
     ])("%s on channel %i → p2p-station-scalar cmd 1224 on channel %i, no identity needed", (serial, channel, wire) => {
       const direct: CommandContext = { ...noIdentityCtx, serial, channel };

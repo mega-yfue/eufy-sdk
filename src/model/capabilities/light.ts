@@ -1,7 +1,7 @@
 import { asBool, clamp } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
-import { WALL_LIGHT_TYPES } from "../device-family.js";
-import { setScalar, setJson, setPayload } from "./access.js";
+import { setScalar, setPayload } from "./access.js";
+import { bundleEntry, thingWrite } from "./bundle.js";
 import type { CapabilityModule, CapabilityActions, CommandContext, AvailabilityContext } from "./types.js";
 import { memberWrite, propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import type { Command } from "../../core/contracts.js";
@@ -59,9 +59,9 @@ export type AutoSpotlightOptions = {
  * is written out below.
  */
 export type LightActions = Surface<typeof LIGHT_MEMBERS> & {
-  /** Turn the light on. Absent on a model whose switch wire is unverified. */
+  /** Turn the light on. Absent where the bundle sends no switch frame. */
   on?(): Promise<void>;
-  /** Turn the light off. Absent on a model whose switch wire is unverified. */
+  /** Turn the light off. Absent where the bundle sends no switch frame. */
   off?(): Promise<void>;
   /**
    * Enable/disable the **motion-activated light** (auto-spotlight): the spotlight lights up when the
@@ -109,86 +109,27 @@ function autoSpotlightCommand(on: boolean, ctx: CommandContext, opts: AutoSpotli
 }
 
 /**
- * `light` — floodlight / spotlight / status LED. Switch is param 1400, brightness 1401.
+ * `light` — floodlight / spotlight / status LED. Brightness is param 1401.
  *
- * ## Command variance (absorbed here, not by the consumer)
- * The consumer calls `device.light.on()` / `.setBrightness(50)` and never learns the wire. This
- * module emits transport-neutral intents (`setJson` / `setScalar`); the transport resolver picks the
- * encryption level. The one thing it DOES decide is the switch's *frame shape* — a firmware trait
- * that is not session-derivable: JSON control-payload vs int+string, from {@link lightSwitchWire}
- * (in `../device-family`, shared with other capabilities).
+ * The switch frame is the one the product's settings bundle sends for `spotlight_switch` on the device's
+ * topology, installed wherever it builds and reads back ({@link switchWritable}).
  */
+
+/** Whether this device's bundle reads `spotlight_switch` off `param`; 1400 where it reads it nowhere. */
+const switchReadsOn = (param: number) => (ctx: AvailabilityContext) =>
+  (bundleEntry("spotlight_switch", ctx)?.read?.order ?? "1400").split(/[>+]/).map(Number).includes(param);
+
+/** A param a bundle reads `spotlight_switch` off as is, in place of 1400. */
+const SWITCH_6083 = 6083;
 
 /**
- * The floodlight/spotlight **switch** (1400) frame SHAPE for a device family, or `undefined` when the
- * model's wire form is unknown — the switch write is then unverified for that device, never guessed. This is a SEMANTIC per-family fact
- * of the light switch, so it lives here in the `light` capability (composed off `DeviceType`), not in
- * the shared family classifier. Provisional split, to be confirmed against the decompiled V6 app /
- * a confirmed exchange:
- *  - `"json"`: JSON control-payload (`{commandType:1400,data:{time,type,value}}` under 1700) —
- *    FLOODLIGHT_8425, wall-light cams (incl. the Wall Light Cam S4, T86C1, deviceType 298), indoor pan/tilt (31/35) and CAMERA_4G_S330.
- *  - `"int-string"`: level-1 int+string — indoor/outdoor 1080p/2K siblings, outdoor-PT/solo-E30,
- *    E330 Pro (T8600, deviceType 24), and the Cam2C/Cam2/Cam3 families.
- *  - {@link ATTACHED_INT_STRING_MODELS} switch by topology: `"int-string"` only on a HomeBase.
- * NOTE: this is FRAME SHAPE only, not encryption LEVEL. The level (L1 vs L2) is a runtime topology
- * trait resolved at send time — never fixed by family here. The switch shape happens to be L1 for
- * both branches; brightness/colorTemp (below) are a separate, pinned case.
- * The switch WIRE is a vendor-family trait no reported param distinguishes (a T8425 and a T8442
- * both report 1400 yet send it differently).
+ * Whether this device's bundle sends a `spotlight_switch` frame the SDK builds for both values, read back on
+ * 1400 or {@link SWITCH_6083}. A bundle reading it off the 1398 `light_manual_switch_list`, which no read here
+ * decodes, gives no setter.
  */
-function lightSwitchWire(ctx: AvailabilityContext): "json" | "int-string" | undefined {
-  if (ATTACHED_INT_STRING_MODELS.has(ctx.model ?? "") && ctx.homeBaseAttached === true) return "int-string";
-  const t = ctx.deviceType;
-  if (t === undefined) return undefined;
-  if (LIGHT_SWITCH_JSON_TYPES.has(t)) return "json";
-  if (LIGHT_SWITCH_INT_STRING_TYPES.has(t)) return "int-string";
-  return undefined;
-}
-
-/**
- * DeviceTypes whose floodlight switch (1400) uses the JSON control-payload wire. The wall-light cams
- * are the whole {@link WALL_LIGHT_TYPES} family (reused from the classifier so a new wall-light model
- * is picked up in one place); the rest are individual members, not whole families.
- */
-const LIGHT_SWITCH_JSON_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.FLOODLIGHT_CAMERA_8425,
-  ...WALL_LIGHT_TYPES,
-  DeviceType.INDOOR_PT_CAMERA,
-  DeviceType.INDOOR_PT_CAMERA_1080,
-  DeviceType.CAMERA_4G_S330,
-]);
-
-/** Models whose switch frame follows topology: bare 1400 `"int-string"` on a HomeBase, 1700-wrapped standalone. */
-const ATTACHED_INT_STRING_MODELS: ReadonlySet<string> = new Set(["T8214", "T8217"]);
-
-/** DeviceTypes whose floodlight switch (1400) uses the level-1 int+string wire. */
-const LIGHT_SWITCH_INT_STRING_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.FLOODLIGHT,
-  DeviceType.FLOODLIGHT_CAMERA_8422,
-  DeviceType.FLOODLIGHT_CAMERA_8423,
-  DeviceType.FLOODLIGHT_CAMERA_8424,
-  DeviceType.INDOOR_OUTDOOR_CAMERA_1080P_NO_LIGHT,
-  DeviceType.INDOOR_OUTDOOR_CAMERA_2K,
-  DeviceType.INDOOR_OUTDOOR_CAMERA_1080P,
-  DeviceType.OUTDOOR_PT_CAMERA,
-  DeviceType.CAMERA2C,
-  DeviceType.CAMERA2,
-  DeviceType.CAMERA2_PRO,
-  DeviceType.CAMERA2C_PRO,
-  DeviceType.CAMERA3,
-  DeviceType.CAMERA3C,
-  DeviceType.PROFESSIONAL_247,
-]);
-
-/**
- * The on/off switch command in the frame shape {@link lightSwitchWire} resolved for the device: a JSON
- * control-payload, or the level-1 int+string scalar these families' firmware pins 1400 to.
- */
-function switchCommand(on: boolean, wire: "json" | "int-string", ctx: CommandContext): Command {
-  return wire === "json"
-    ? setJson(LIGHT_CMD.FLOODLIGHT_SWITCH, { time: 0, type: 2, value: on ? 1 : 0 }, ctx)
-    : setScalar(LIGHT_CMD.FLOODLIGHT_SWITCH, on ? 1 : 0, ctx);
-}
+const switchWritable = (ctx: AvailabilityContext) =>
+  (switchReadsOn(LIGHT_CMD.FLOODLIGHT_SWITCH)(ctx) || switchReadsOn(SWITCH_6083)(ctx)) &&
+  ["0", "1"].every((v) => thingWrite("spotlight_switch", v, ctx as CommandContext) !== undefined);
 
 /** A brightness/color-temp/master-enable intent: the group-A scalar body. */
 function directBinary(param: number, value: number, ctx: CommandContext): Command {
@@ -218,20 +159,19 @@ export const LIGHT_MEMBERS = {
    * So it reads on whenever any client is watching. The setting a user changes and expects to persist
    * is {@link spotlightEnabled}.
    *
-   * The switch frame SHAPE is per family ({@link lightSwitchWire}), and the write is `unverifiedFor` the
-   * families it has no shape for.
+   * The write is the bundle's `spotlight_switch` frame, `unverifiedFor` a device without one
+   * ({@link switchWritable}). The read is 1400, or 6083 where the bundle reads it there.
    */
   isOn: {
     param: LIGHT_CMD.FLOODLIGHT_SWITCH,
     property: "light",
     type: "bool",
     kind: "boolean",
-    description: "Light on/off (1400) — lit right now, not a setting: it follows whichever client is streaming.",
-    write: (v, ctx) => {
-      const wire = lightSwitchWire(ctx);
-      return wire && switchCommand(asBool(v), wire, ctx);
-    },
-    unverifiedFor: (ctx) => lightSwitchWire(ctx) === undefined,
+    description: "Light on/off — lit right now, not a setting: it follows whichever client is streaming.",
+    readAvailable: switchReadsOn(LIGHT_CMD.FLOODLIGHT_SWITCH),
+    readAliases: [{ paramType: SWITCH_6083, available: switchReadsOn(SWITCH_6083) }],
+    write: (v, ctx) => thingWrite("spotlight_switch", asBool(v) ? "1" : "0", ctx),
+    unverifiedFor: (ctx) => !switchWritable(ctx),
     writeAs: "set",
     aliases: { on: true, off: false },
   },
@@ -323,12 +263,11 @@ export const LIGHT: CapabilityModule = {
    * Only what the member table cannot express: `on`/`off` as no-argument verbs over the same wire as the
    * derived `set`, and the write-only auto-spotlight composite. The verbs stay UNDESCRIBED on purpose —
    * `set` is the method that takes the value, and describing all three would offer one state as three
-   * controls. Like `set`, the verbs are absent on a model whose switch shape is unverified.
+   * controls. Like `set`, the verbs are absent on a device whose bundle sends no switch frame.
    */
   actions({ ctx, sink }: MemberDeps): CapabilityActions {
-    const wire = lightSwitchWire(ctx);
     return {
-      ...(wire && {
+      ...(switchWritable(ctx) && {
         on: () => sink.dispatch(memberWrite("isOn", LIGHT_MEMBERS.isOn, true, ctx)),
         off: () => sink.dispatch(memberWrite("isOn", LIGHT_MEMBERS.isOn, false, ctx)),
       }),

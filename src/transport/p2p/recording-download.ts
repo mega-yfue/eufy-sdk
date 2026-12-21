@@ -1,6 +1,7 @@
 /**
- * Download of a recording held on a HomeBase, over the station's P2P session. {@link RECORDING_STATIONS}
- * holds every way the station models differ; the rest is shared.
+ * Download of a recording held on a HomeBase, or on a standalone camera's own storage, over the P2P session of
+ * the device that holds it. {@link RECORDING_STATIONS} and {@link STANDALONE_RECORDING_CAMERAS} hold every way
+ * those models differ; the rest is shared. A standalone camera is its own station here.
  *
  * The request is `CMD_DOWNLOAD_VIDEO` (1024) in the string-pair shape
  * ({@link stringPairCommandBody}) on the camera's channel. The station answers on
@@ -26,9 +27,20 @@
  * audio: the same 16B header, then len bytes of ADTS AAC
  * ```
  *
+ * Frame layouts on a station that encrypts its keyframes' heads (Wall Light Cam S100):
+ *
+ * ```
+ * video, keyframe, each frame of a split one included: the same 22B header, then len bytes whose first 128 are
+ *   AES-128-ECB under the recording's key ({@link recordingKeyframeKey}) and the rest in the clear
+ * video, other frames: as on a station in the clear
+ * audio: as on a station in the clear
+ * ```
+ *
  * @module p2p/recording-download
  */
+import { createDecipheriv } from "node:crypto";
 import { RecordingDownloadError, type RecordingDownload, type VideoCodec } from "../../core/contracts.js";
+import { getImageKey } from "../http/decodeImageV1.js";
 import { sniffAnnexbCodec } from "./annexb.js";
 import { CommandType } from "./commands.js";
 import { STATION_CHANNEL, type P2PFrame, type P2PSession } from "./p2p-session.js";
@@ -36,6 +48,7 @@ import {
   AccessUnitAssembler,
   STATION_CHUNK_BYTES,
   VideoFrameDecoder,
+  continuesAccessUnit,
   parseVideoFrameHeader,
   type VideoFrameHeader,
 } from "./video.js";
@@ -45,6 +58,8 @@ import { AUDIO_HEADER_LEN, openSealedAudio } from "./audio-frame.js";
 export const RECORDING_DATA_TYPE = 3;
 /** Bytes of video frame header; a plaintext frame's payload starts here. */
 const VIDEO_HEADER_LEN = 0x16;
+/** Bytes at the head of a keyframe that a station with {@link RecordingStation.keyframeHead} encrypts. */
+const KEYFRAME_HEAD_BYTES = 128;
 /** Audio codec id for AAC-LC in the audio frame header. */
 const AUDIO_CODEC_AAC_LC = 0;
 /** How long the station may take to send the first frame of a recording. */
@@ -104,6 +119,17 @@ export interface RecordingStation {
    * recording at the path, after which it sends nothing. Absent on a station whose reply is unconfirmed.
    */
   readonly missingCode?: number;
+  /**
+   * Whether the station encrypts the first {@link KEYFRAME_HEAD_BYTES} bytes of each keyframe frame, every frame
+   * of a split keyframe included, under the key its `CMD_DOWNLOAD_VIDEO` reply names ({@link recordingKeyframeKey}),
+   * every other byte in the clear. Read only on a station that does not seal its recordings.
+   */
+  readonly keyframeHead?: boolean;
+  /**
+   * Whether the station leaves the frame number of every video frame at 0. Its pictures are then numbered in
+   * arrival order, so a gap in the recording is not seen and only a picture that yields nothing counts as missing.
+   */
+  readonly unnumbered?: boolean;
 }
 
 /**
@@ -160,6 +186,20 @@ export function homeBase3RecordingPath(channel: number, recording: string, stora
 }
 
 /**
+ * The path a standalone Wall Light Cam S100 stores its recording under: `/user_data/<cameraFolder>/<name>.dat`,
+ * where the name is the recording's `yyyyMMddHHmmss` stamp. With `storagePath`, the path the camera's own record
+ * names, answers it only when it is exactly that path. Answers `undefined` for any other name, for a channel
+ * {@link cameraFolder} refuses, and for any other `storagePath`, so no `..` or character outside that shape
+ * reaches the camera.
+ */
+export function userDataRecordingPath(channel: number, recording: string, storagePath?: string): string | undefined {
+  const folder = cameraFolder(channel);
+  if (!folder || !/^\d{14}$/.test(recording)) return undefined;
+  const path = `/user_data/${folder}/${recording}.dat`;
+  return storagePath === undefined || storagePath === path ? path : undefined;
+}
+
+/**
  * The stations whose recording download is confirmed, by station model.
  *
  * `T8010`, HomeBase 2: `/media/mmcblk0p1/CameraNN/<name>.dat`, sealed under the event's cipher, finish tagged
@@ -183,12 +223,53 @@ export const RECORDING_STATIONS: ReadonlyMap<string, RecordingStation> = new Map
   ],
 ]);
 
+/**
+ * The standalone cameras whose download of their own recordings is confirmed, by camera model. Each is its own
+ * station: the recording is requested on the camera's own session and channel.
+ *
+ * `T84A1`, Wall Light Cam S100: `/user_data/CameraNN/<name>.dat`, H.264, each keyframe's head under the reply's
+ * key, finish tagged with channel 0, split pictures filled to {@link STATION_CHUNK_BYTES}, no frame numbers, a
+ * missing recording answered with -111.
+ */
+export const STANDALONE_RECORDING_CAMERAS: ReadonlyMap<string, RecordingStation> = new Map<string, RecordingStation>([
+  [
+    "T84A1",
+    {
+      path: userDataRecordingPath,
+      sealed: false,
+      keyframeHead: true,
+      unnumbered: true,
+      finishChannel: 0,
+      chunkBytes: STATION_CHUNK_BYTES,
+      missingCode: -111,
+    },
+  ],
+]);
+
+/**
+ * The AES-128 key a recording's keyframe heads are encrypted under ({@link RecordingStation.keyframeHead}), from
+ * the raw body of the `CMD_DOWNLOAD_VIDEO` reply: result code 0 as int32 LE, then the recording's code as ten
+ * ASCII digits, NUL-terminated. The key is the first 16 bytes of {@link getImageKey} over the camera's serial,
+ * its `p2p_did` and that code. Answers `undefined` for a reply that carries no such code.
+ */
+export function recordingKeyframeKey(reply: Buffer | undefined, serial: string, p2pDid: string): Buffer | undefined {
+  if (!reply || reply.length < 14 || reply.readInt32LE(0) !== 0) return undefined;
+  const code = reply.subarray(4, 14).toString("latin1");
+  if (!/^\d{10}$/.test(code) || (reply.length > 14 && reply[14] !== 0)) return undefined;
+  return Buffer.from(getImageKey(serial, p2pDid, code), "utf-8").subarray(0, 16);
+}
+
 /** One recording transfer on a station session. */
 export interface RecordingTransfer {
   /** The recording's frames, in arrival order. Rejects as {@link receiveRecording} describes. */
   frames: Promise<RecordingFrame[]>;
   /** Resolves once the station has stopped sending this recording, which can be after `frames` rejected. */
   drained: Promise<void>;
+  /**
+   * The raw body of the station's first `CMD_DOWNLOAD_VIDEO` reply on the camera's channel long enough to open with
+   * a result code, read once `frames` settles; `undefined` when none came ahead of the recording's frames.
+   */
+  reply: Promise<Buffer | undefined>;
 }
 
 /**
@@ -196,6 +277,8 @@ export interface RecordingTransfer {
  * {@link RECORDING_DATA_TYPE} tagged with the camera's channel belong to it, so a live stream open on the same
  * station is never mixed in. The finish frame is taken on the camera's channel or on `finishChannel`
  * ({@link RecordingStation.finishChannel}).
+ *
+ * The reply is read from the frame's raw body: a station sends it in the clear whatever its sign code.
  *
  * `frames` rejects with {@link RecordingDownloadError}: `no-data` when the station's reply on the camera's
  * channel carries `missingCode` ({@link RecordingStation.missingCode}) before any of the recording's frames, which
@@ -225,6 +308,11 @@ export function receiveRecording(
   });
   let resolveDrained!: () => void;
   const drained = new Promise<void>((resolve) => (resolveDrained = resolve));
+  let replyBody: Buffer | undefined;
+  const reply = frames.then(
+    () => replyBody,
+    () => replyBody,
+  );
   const limitMs = request.timeoutMs ?? DEFAULT_TRANSFER_MS;
   let collected: RecordingFrame[] = [];
   const started = Date.now();
@@ -257,7 +345,9 @@ export function receiveRecording(
   const onData = (frame: P2PFrame) => {
     if (frame.commandId === CommandType.CMD_DOWNLOAD_VIDEO) {
       if (frame.channel !== request.channel || frame.dataType !== 0 || received || draining) return;
-      if (frame.data.length < 4 || frame.data.readInt32LE(0) !== request.missingCode) return;
+      if (frame.raw.length < 4) return;
+      replyBody ??= Buffer.from(frame.raw);
+      if (frame.raw.readInt32LE(0) !== request.missingCode) return;
       deliver(new RecordingDownloadError("no-data", `the station holds no recording at ${request.path}`));
       return stop();
     }
@@ -299,7 +389,7 @@ export function receiveRecording(
   if (request.signal?.aborted) {
     onAbort();
     stop();
-    return { frames, drained };
+    return { frames, drained, reply };
   }
   request.signal?.addEventListener("abort", onAbort, { once: true });
   session.on("data", onData);
@@ -309,7 +399,7 @@ export function receiveRecording(
     deliver(error instanceof Error ? error : new Error(String(error)));
     stop();
   }
-  return { frames, drained };
+  return { frames, drained, reply };
 }
 
 /**
@@ -322,17 +412,34 @@ function clearVideoPayload(raw: Buffer, header: VideoFrameHeader): Buffer | unde
 }
 
 /**
+ * A keyframe's payload with its first {@link KEYFRAME_HEAD_BYTES} bytes opened under `key`, AES-128-ECB, or
+ * `undefined` for a frame shorter than its header declares or than that head.
+ */
+function openKeyframeHead(raw: Buffer, header: VideoFrameHeader, key: Buffer): Buffer | undefined {
+  const clear = clearVideoPayload(raw, header);
+  if (!clear || clear.length < KEYFRAME_HEAD_BYTES) return undefined;
+  const decipher = createDecipheriv("aes-128-ecb", key, null);
+  decipher.setAutoPadding(false);
+  const head = Buffer.concat([decipher.update(clear.subarray(0, KEYFRAME_HEAD_BYTES)), decipher.final()]);
+  return Buffer.concat([head, clear.subarray(KEYFRAME_HEAD_BYTES)]);
+}
+
+/**
  * Decode a recording's frames, in arrival order, into elementary streams. `station` sets where a split
  * picture continues ({@link RecordingStation.chunkBytes}) and whether the frames are sealed
  * ({@link RecordingStation.sealed}). On a sealed station a keyframe goes through one {@link VideoFrameDecoder}
  * under `eccPrivateKeyHex`, and audio opens under that decoder's current media key; a keyframe that does not
  * open, and audio before the first media key, are dropped. On a station in the clear every video payload is read
  * as it is, and audio is everything after its 16-byte header; a keyframe that is in fact sealed begins with an
- * ECIES point rather than a start code, so the assembler drops it. Split pictures are assembled before they
+ * ECIES point rather than a start code, so the assembler drops it. On a station with
+ * {@link RecordingStation.keyframeHead}, each keyframe frame has its head opened under `keyframeKey`, and
+ * without that key every keyframe is dropped. Split pictures are assembled before they
  * enter the output, and an orphan continuation cannot become its own picture. Audio frames whose codec byte is
  * not AAC-LC are dropped.
  *
- * Frame numbers are compared only within one frame size: a keyframe whose width or height differs from the last
+ * On a station with {@link RecordingStation.unnumbered}, each frame that does not continue the previous frame's
+ * access unit is the next picture, in arrival order. Elsewhere frame numbers are compared only within one frame
+ * size: a keyframe whose width or height differs from the last
  * frame that states a size is counted as the frame after the one before it, and the frames after it follow on
  * from there. A frame whose header states no size is passed over.
  *
@@ -341,8 +448,9 @@ function clearVideoPayload(raw: Buffer, header: VideoFrameHeader): Buffer | unde
  */
 export function decodeRecording(
   frames: readonly RecordingFrame[],
-  station: Pick<RecordingStation, "sealed" | "chunkBytes">,
+  station: Pick<RecordingStation, "sealed" | "chunkBytes" | "keyframeHead" | "unnumbered">,
   eccPrivateKeyHex?: string,
+  keyframeKey?: Buffer,
 ): RecordingDownload {
   const eccPrivateKey = station.sealed ? Buffer.from(eccPrivateKeyHex ?? "", "hex") : undefined;
   if (eccPrivateKey && eccPrivateKey.length !== 32) {
@@ -360,20 +468,30 @@ export function decodeRecording(
   let frameSize: string | undefined;
   let shift = 0;
   let sequence = 0;
+  let previous: VideoFrameHeader | undefined;
+  let pictures = 0;
   for (const { commandId, raw } of frames) {
     if (commandId === CommandType.CMD_VIDEO_FRAME) {
       const header = parseVideoFrameHeader(raw);
       if (!header) continue;
-      const size = header.width && header.height ? `${header.width}x${header.height}` : undefined;
-      if (header.keyframe && size && frameSize !== undefined && size !== frameSize) {
-        shift = (sequence + 1 - header.sequence) & 0xffff;
+      if (station.unnumbered) {
+        if (!previous || !continuesAccessUnit(previous, header, station.chunkBytes)) sequence = pictures++ & 0xffff;
+        previous = header;
+      } else {
+        const size = header.width && header.height ? `${header.width}x${header.height}` : undefined;
+        if (header.keyframe && size && frameSize !== undefined && size !== frameSize) {
+          shift = (sequence + 1 - header.sequence) & 0xffff;
+        }
+        if (size) frameSize = size;
+        sequence = (header.sequence + shift) & 0xffff;
       }
-      if (size) frameSize = size;
-      sequence = (header.sequence + shift) & 0xffff;
       receivedNumbers.add(sequence);
-      const units = assembler.push(raw, (payload) =>
-        decoder && header.keyframe ? decoder.decodeFrame(payload)?.h264 : clearVideoPayload(payload, header),
-      );
+      const units = assembler.push(raw, (payload) => {
+        if (decoder && header.keyframe) return decoder.decodeFrame(payload)?.h264;
+        if (station.keyframeHead && header.keyframe)
+          return keyframeKey && openKeyframeHead(payload, header, keyframeKey);
+        return clearVideoPayload(payload, header);
+      });
       for (const unit of units) {
         video.push(unit.data);
         if (unit.keyframe) codec ??= sniffAnnexbCodec(unit.data);

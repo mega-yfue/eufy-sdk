@@ -182,16 +182,6 @@ const WATERMARK = bundled(["watermark_set"], CAMERA_CMD.SET_DEVS_OSD, true);
 const ANTI_THEFT = bundled(["anti_theft_detection_switch"], CAMERA_CMD.EAS_SWITCH);
 
 /**
- * How this camera is powered, as every media egress needs to be told: a battery device is streamed
- * under a budget, a wired one unbounded. Read off the resolved capabilities, except that a
- * mains-only model (see `cameraPowerTier` in battery.ts) is wired even with `battery` resolved. Given
- * to EVERY egress, since any of them may be the call that creates the shared source.
- */
-function poweredOf(ctx: CommandContext): "wired" | "battery" {
-  return cameraPowerTier(ctx.model, ctx.capabilities ?? new Set());
-}
-
-/**
  * The lens ids of a camera's param 9240 sensor list (`getSensorListBy`: `[{type, id}]`, in order), `undefined` when it
  * lists none or is unreadable.
  */
@@ -432,13 +422,14 @@ export const CAMERA_MEMBERS = {
     "Latest validated push thumbnail retained in memory.",
     ["snapshot"],
   ),
+  /** Outside the camera codec, offered where the product's description lists the live screenshot. */
   snapshotLive: provided(
     "media",
     (m, { ctx, read }) =>
-      isCameraCodec(ctx) &&
+      (isCameraCodec(ctx) || !!ctx.things?.properties.live_support_screenshot) &&
       (async (opts?: Parameters<MediaProvider["snapshotLive"]>[0]) => {
         refuseWhenDisabled(ctx, read);
-        return m.snapshotLive({ powered: poweredOf(ctx), ...opts });
+        return m.snapshotLive({ powered: cameraPowerTier(ctx), ...opts });
       }),
     "Fresh still decoded from a short live burst.",
   ),
@@ -447,7 +438,7 @@ export const CAMERA_MEMBERS = {
     (m, { ctx, read }) =>
       async (opts?: Parameters<MediaProvider["live"]>[0]) => {
         refuseWhenDisabled(ctx, read);
-        return m.live({ powered: poweredOf(ctx), ...opts });
+        return m.live({ powered: cameraPowerTier(ctx), ...opts });
       },
     "Open a managed live stream.",
   ),
@@ -483,7 +474,7 @@ export const CAMERA_MEMBERS = {
       m.openReadable &&
       (async (opts?: Parameters<NonNullable<MediaProvider["openReadable"]>>[0]) => {
         refuseWhenDisabled(ctx, read);
-        return m.openReadable!({ powered: poweredOf(ctx), ...opts });
+        return m.openReadable!({ powered: cameraPowerTier(ctx), ...opts });
       }),
     "Open a node:stream Readable of the live feed.",
   ),
@@ -494,7 +485,7 @@ export const CAMERA_MEMBERS = {
       m.recordFragments &&
       ((opts?: Parameters<NonNullable<MediaProvider["recordFragments"]>>[0]) => {
         refuseWhenDisabled(ctx, read);
-        return m.recordFragments!({ powered: poweredOf(ctx), ...opts });
+        return m.recordFragments!({ powered: cameraPowerTier(ctx), ...opts });
       }),
     "Continuous fragmented-MP4 (CMAF) recording.",
   ),
@@ -508,20 +499,23 @@ export const CAMERA_MEMBERS = {
     "Download a recording the station holds → H.264 or H.265 and AAC elementary streams.",
   ),
   /**
-   * Push audio from the host to this camera's speaker. Gated on the **speaker** param specifically —
-   * not the `audio` capability, which resolves on a microphone alone and would advertise a speaker the
-   * device never reported. Talkback holds a media session open for its duration, so it carries the same
-   * power hint `live` does; without it a battery camera talked to with no stream running would stream
-   * unbounded.
+   * Push audio from the host to this camera's speaker. Gated on the **speaker** param, or the live toolbar the
+   * description lists offering the speaker — not the `audio` capability, which resolves on a microphone alone and
+   * would advertise a speaker the device never reported. Talkback holds a media session open for its duration, so
+   * it carries the same power hint `live` does; without it a battery camera talked to with no stream running would
+   * stream unbounded.
    */
   talkback: provided(
     "media",
     (m, { ctx }) =>
       isCameraCodec(ctx) &&
       m.talkback &&
-      ctx.paramIds.has(AUDIO_CMD.AUDIO_SPEAKER) &&
+      (ctx.paramIds.has(AUDIO_CMD.AUDIO_SPEAKER) ||
+        !!ctx.things?.properties.live_bottom_toolbar_list?.members.some(
+          (member) => member.desc === "BCTabBarFunctionSpeaker",
+        )) &&
       ((opts?: Parameters<NonNullable<MediaProvider["talkback"]>>[0]) =>
-        m.talkback!({ powered: poweredOf(ctx), ...opts })),
+        m.talkback!({ powered: cameraPowerTier(ctx), ...opts })),
     "Push audio from the host to the camera's speaker.",
   ),
 } as const satisfies Members;

@@ -650,6 +650,19 @@ describe("camera capability module", () => {
       expect(videoLockOffered.sort()).toEqual(["live", "openReadable"]);
     });
 
+    it("a lock-codec device is offered a live still where its description lists the live screenshot", () => {
+      const media: MediaProvider = {
+        snapshotLive: async () => ({ jpeg: Buffer.alloc(0), width: 1, height: 1 }),
+        live: async () => ({}) as never,
+        record: async () => Buffer.alloc(0),
+      };
+      const videoLock = (description: ThingDescription) =>
+        camera(ctx(0, { codec: "lock", deviceType: DeviceType.LOCK_8530, model: "T8530", things: description }), media)
+          .acts;
+      expect(videoLock(things({ live_support_screenshot: "bool" })).snapshotLive).toBeTypeOf("function");
+      expect("snapshotLive" in videoLock(things({ camera_on_off: "bool" }))).toBe(false);
+    });
+
     it("the T8530 is offered a recording download behind a HomeBase 3 alone", () => {
       const media: MediaProvider = {
         snapshotLive: async () => ({ jpeg: Buffer.alloc(0), width: 1, height: 1 }),
@@ -710,6 +723,29 @@ describe("camera capability module", () => {
 
     it("is withheld when the device reported neither", () => {
       expect(camera(ctx(), mediaWithTalkback()).acts.talkback).toBeUndefined();
+    });
+
+    it("is offered when live_bottom_toolbar_list offers BCTabBarFunctionSpeaker even without AUDIO_SPEAKER", () => {
+      const { acts } = camera(
+        ctx(0, {
+          paramIds: new Set([AUDIO_MICROPHONE]),
+          things: things({ live_bottom_toolbar_list: ["1=BCTabBarFunctionSpeaker"] }),
+        }),
+        mediaWithTalkback(),
+      );
+      expect(acts.talkback).toBeTypeOf("function");
+    });
+
+    it("is withheld when the model has bundle talk frames but no AUDIO_SPEAKER or speaker toolbar button", () => {
+      const { acts } = camera(
+        ctx(0, {
+          model: "T8200",
+          paramIds: new Set([AUDIO_MICROPHONE]),
+          things: things({ live_bottom_toolbar_list: ["1=BCTabBarFunctionScreenshot"] }),
+        }),
+        mediaWithTalkback(),
+      );
+      expect(acts.talkback).toBeUndefined();
     });
 
     it("carries the power hint, so a battery camera talked to is still bounded", async () => {

@@ -1,7 +1,7 @@
 import { DeviceType } from "../device-types.js";
 import { setJson, setPayload } from "./access.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
-import { bundled } from "./bundle.js";
+import { bundled, bundleEntry, thingWrite } from "./bundle.js";
 import type { CapabilityModule, InboundSignal, CapabilityEvent, CommandContext } from "./types.js";
 import type { Command } from "../../core/contracts.js";
 
@@ -337,8 +337,11 @@ function isDirection(v: unknown): v is PtzDirection {
   return v === "left" || v === "right" || v === "up" || v === "down";
 }
 
-/** `motion_track_status` as each product's settings bundle writes and reads it. */
-const MOTION_TRACK = bundled(["motion_track_status"], PTZ_CMD.MOTION_TRACK);
+/**
+ * Motion tracking as each product's settings bundle writes and reads it: `motion_track_status` on the
+ * indoor pan-tilt line, `ai_tracking_status` (the app's "AI tracking") on the rest, both on 6016.
+ */
+const MOTION_TRACK = bundled(["motion_track_status", "ai_tracking_status"], PTZ_CMD.MOTION_TRACK);
 
 /**
  * Every `ptz` feature, declared once.
@@ -381,7 +384,7 @@ export const PTZ_MEMBERS = {
     },
   },
 
-  /** Offered where the product's bundle writes `motion_track_status`. */
+  /** Offered where the product's bundle writes `motion_track_status` or `ai_tracking_status`. */
   motionTracking: {
     type: "bool",
     kind: "boolean",
@@ -432,6 +435,15 @@ export const PTZ_MEMBERS = {
         sink.dispatch(rotateCommand("sweep", ctx)),
     "Pan a full 360° (room scan).",
     (ctx) => ROTATE360_MODELS.has(ctx.model ?? ""),
+  ),
+
+  /** Calibrate the pan and tilt motors with the frame the product's bundle builds for `ptz_calibrate`. */
+  calibrate: method(
+    ({ ctx, sink }) =>
+      (): Promise<void> =>
+        sink.dispatch(thingWrite("ptz_calibrate", "{}", ctx)!),
+    "Calibrate the pan and tilt motors.",
+    (ctx) => !!bundleEntry("ptz_calibrate", ctx)?.write,
   ),
 
   /**

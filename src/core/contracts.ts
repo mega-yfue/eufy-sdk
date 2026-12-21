@@ -217,8 +217,9 @@ export class RecordingDownloadError extends Error {
  * `video` is Annex-B H.264 or H.265 in decode order, `audio` AAC-LC 16 kHz mono in ADTS framing (absent
  * when the recording carried none that could be decoded). `codec` is the codec of `video`, read off the parameter
  * sets of its first keyframe that carries them, and is absent when no keyframe does. `frames` counts the pictures
- * emitted, numbered by the camera's frame numbers counted on across a change of frame size. `missingFrames` counts
- * gaps in that numbering and numbered frames that yielded no usable picture, including at either end. `durationMs`
+ * emitted, numbered by the camera's frame numbers counted on across a change of frame size, or in arrival order on a
+ * camera that numbers none. `missingFrames` counts gaps in that numbering and numbered frames that yielded no usable
+ * picture, including at either end; arrival order has no gaps to count. `durationMs`
  * spans the first to the last emitted picture by the camera's own timestamps; `fps` is derived from those stamps.
  */
 export interface RecordingDownload {
@@ -1032,8 +1033,8 @@ export interface MediaProvider {
    */
   talkback?(opts?: { encoder?: AacEncoder } & SharedSourceHints): Promise<TalkbackHandle>;
   /**
-   * Download one recording the camera's station stored. `recording` names it: the file name the station stores
-   * it under, without the folder or the extension. `cipherId` is the cipher the station names for it, and
+   * Download one recording the camera's station stored, a standalone camera being its own station. `recording`
+   * names it: the file name the station stores it under, without the folder or the extension. `cipherId` is the cipher the station names for it, and
    * `cipherUserId` the account its archive row states for it (`account`), without which the camera's own account
    * is asked; neither is read on a station that stores its recordings in the clear. `storagePath` is the full
    * path the station's `history_record_info` row names for it (`storage_path`): a HomeBase 3 with a drive
@@ -1082,7 +1083,8 @@ export interface MediaProvider {
  * It is unnecessary where the audio is already AAC — see {@link TalkbackHandle}. A camera whose speaker
  * plays `aac-eld` refuses an encoder: a talkback opened with one is rejected before the speaker path opens.
  *
- * `encode` receives 16-bit little-endian mono PCM at 16 kHz and returns whole ADTS frames, zero or
+ * `encode` receives 16-bit little-endian mono PCM at 16 kHz and returns whole ADTS frames at the talkback's
+ * {@link TalkbackHandle.channels}, zero or
  * more per call (an encoder buffers until it has a full 1024-sample block). `flush` drains a partial
  * trailing block; `close` releases whatever the encoder holds.
  */
@@ -1098,7 +1100,7 @@ export interface AacEncoder {
  *
  * Audio must be in the codec the camera's speaker plays, {@link TalkbackHandle.codec}:
  *
- *  - **`aac-lc`:** AAC-LC, 16 kHz, mono, in ADTS frames, through `write` / `writable()`. Chunk boundaries are
+ *  - **`aac-lc`:** AAC-LC, 16 kHz, in ADTS frames of {@link TalkbackHandle.channels}, through `write` / `writable()`. Chunk boundaries are
  *    irrelevant; frames are recovered from the stream. With an {@link AacEncoder}, `write` takes 16-bit
  *    little-endian mono PCM at 16 kHz instead.
  *  - **`aac-eld`:** one raw AAC-ELD access unit with LD-SBR (16 kHz, mono, 512 samples) per `write`, or per
@@ -1126,6 +1128,8 @@ export interface TalkbackHandle {
    * when that stream carries no audio. It decides what {@link write} and {@link writable} take.
    */
   readonly codec: TalkbackCodec;
+  /** The channel count `aac-lc` audio must carry: 2 on a speaker that plays stereo, else 1. */
+  readonly channels: 1 | 2;
   /**
    * Queue audio: ADTS frames or PCM for `aac-lc`, one access unit per call for `aac-eld`. Partial ADTS frames are
    * held.

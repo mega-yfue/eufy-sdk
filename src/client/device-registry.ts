@@ -32,16 +32,15 @@ export function recordString(raw: Record<string, unknown>, key: string): string 
 }
 
 /**
- * The product code the app keys a device's thing description by (`MegaDevice.devicePn`): the record's
- * `device_new_pn`, else its `device_model`.
+ * The product code the app keys a device's thing description and settings bundle by (`MegaDevice.devicePn`):
+ * the record's `device_new_pn`, else its `device_model`.
  */
-const thingCode = (dev: EufyDevice): string =>
+export const thingCode = (dev: EufyDevice): string =>
   recordString((dev.raw ?? {}) as Record<string, unknown>, "device_new_pn") ?? dev.model ?? "";
 
-/** The house a listed device is in: its record's `house_id`, else the house the list was asked for. */
-function houseOf(raw: { house_id?: unknown }, body: { house_id?: string }): { houseId?: string } {
-  const houseId = typeof raw.house_id === "string" && raw.house_id ? raw.house_id : body.house_id;
-  return houseId ? { houseId } : {};
+/** The house a listed device is in: its record's own `house_id`, absent where that is empty. */
+function houseOf(raw: { house_id?: unknown }): { houseId?: string } {
+  return typeof raw.house_id === "string" && raw.house_id ? { houseId: raw.house_id } : {};
 }
 
 /** The device-record shape {@link EufyMega.getDevice}/`commandContext` resolve a serial to. */
@@ -226,12 +225,6 @@ export interface DeviceRegistryDeps {
  */
 const LIST_REUSE_MS = 5_000;
 
-/**
- * The robot models whose `getDeviceRelationList` `dps` are keyed by the DP numbers their realtime reports
- * use: the T2351 answers points 150–180, DP 180 in the same `SceneResponse` its MQTT reports send.
- */
-const CLOUD_DPS_MODELS: ReadonlySet<string> = new Set(["T2351"]);
-
 export class DeviceRegistry {
   private readonly mega: MegaHttpClient;
   private readonly onError: (e: unknown) => void;
@@ -369,7 +362,7 @@ export class DeviceRegistry {
           ...(raw.member
             ? { memberType: typeof raw.member.member_type === "number" ? raw.member.member_type : 0 }
             : {}),
-          ...houseOf(raw, body),
+          ...houseOf(raw),
           params,
           paramUpdatedAt,
           lastSeenMs: newest(lastSeenMsOf(paramUpdatedAt), prior.get(raw.device_sn)),
@@ -383,13 +376,14 @@ export class DeviceRegistry {
     await this.loadThings(seen);
     this.lastRefreshPartial = partial;
     this.listFetchedAtMs = Date.now();
-    if (readParams) this.onListFetched?.([...seen.values()]);
+    const fetched = [...seen.values()];
     if (partial) for (const prev of this.devices) if (!seen.has(prev.sn)) seen.set(prev.sn, prev);
     this.devices = [...seen.values()];
     // Device list changed → drop stale (station,channel)→caps and serial→caps entries. Params feed
     // capability resolution, so a refresh can legitimately change a device's capability set.
     this.frameCapsCache.clear();
     this.deviceCapsCache.clear();
+    if (readParams) this.onListFetched?.(fetched);
     return this.devices;
   }
 
@@ -491,13 +485,8 @@ export class DeviceRegistry {
    * Kept apart from the device list's params rather than merged into them: those are what a poll diffs,
    * and a diff retires the realtime report for that id, so a cloud value lagging the robot's last report
    * would replace it. {@link record} joins this beneath both halves. A failure keeps what was held.
-   *
-   * Limited to {@link CLOUD_DPS_MODELS}, the models whose relation-list `dps` are checked to carry the
-   * DP numbers their realtime reports use.
    */
   private async loadCloudDps(seen: Map<string, EufyDevice>): Promise<void> {
-    const robots = [...seen.values()].filter((d) => CLOUD_DPS_MODELS.has(d.model ?? ""));
-    if (!robots.length) return;
     let res: { devices?: Array<{ device?: { device_sn?: string; dps?: unknown } }> };
     try {
       res = await this.mega.getDeviceRelationList();
@@ -506,11 +495,10 @@ export class DeviceRegistry {
       this.logger.debug(`[registry] device relation list unavailable: ${(e as Error)?.message ?? e}`);
       return;
     }
-    const wanted = new Set(robots.map((d) => d.sn));
     for (const entry of res.devices ?? []) {
       const sn = entry?.device?.device_sn;
       const dps = parseAiotDpReport({ payload: entry?.device?.dps });
-      if (sn && wanted.has(sn) && dps) this.cloudDps.set(sn, dps);
+      if (sn && seen.has(sn) && dps) this.cloudDps.set(sn, dps);
     }
   }
 

@@ -43,6 +43,7 @@ import {
   type VoicePackState,
   type ConsumablePart,
 } from "../vacuum-clean.js";
+import { Device } from "../../device.js";
 import { bind } from "./bind.js";
 import { byteCodec, frame, int, str, sub, varint } from "./proto-bytes.js";
 
@@ -110,7 +111,6 @@ describe("vacuum_clean capability module", () => {
       "voicePack",
       "cleanType",
       "errorCode",
-      "workStatus",
       "workMode",
       "cleaningStrength",
       "mopWater",
@@ -542,6 +542,13 @@ describe("decodeConsumableHours (ConsumableRuntime parts)", () => {
   it("is undefined when the runtime wrapper is missing altogether", () => {
     expect(decodeConsumableHours(frame(sub(SIDE_BRUSH, int(1, 5))), byteCodec, SIDE_BRUSH)).toBeUndefined();
   });
+
+  it("reads a Duration carrying durMins (field 22) as hours", () => {
+    const minutes = report([...sub(SIDE_BRUSH, int(22, 5400)), ...sub(MOP, int(22, 90)), ...sub(7, [])]);
+    expect(decodeConsumableHours(minutes, byteCodec, SIDE_BRUSH)).toBe(90);
+    expect(decodeConsumableHours(minutes, byteCodec, MOP)).toBe(1.5);
+    expect(decodeConsumableHours(minutes, byteCodec, 7)).toBe(0);
+  });
 });
 
 describe("decodeDoNotDisturb (Undisturbed.sw → doNotDisturb)", () => {
@@ -746,7 +753,15 @@ describe("CleanParam settings on the bound surface", () => {
 describe("one payload, many reads — DP 176 settings and DP 168 consumables", () => {
   const settings = frame([...sub(1, int(1, 1)), ...sub(3, []), ...sub(13, int(1, 1))]);
   // runtime(1) wraps the parts — the shape a live T2351 actually sends.
-  const consumables = frame(sub(1, [...sub(1, int(1, 120)), ...sub(6, []), ...sub(10, int(1, 30))]));
+  const consumables = frame(
+    sub(1, [
+      ...sub(1, int(1, 120)),
+      ...sub(6, []),
+      ...sub(10, int(1, 30)),
+      ...sub(41, int(1, 2)),
+      ...sub(43, int(1, 1)),
+    ]),
+  );
   const dps = new Set([VACUUM_DP.SETTINGS, VACUUM_DP.CONSUMABLES]);
 
   const bound = () =>
@@ -771,6 +786,20 @@ describe("one payload, many reads — DP 176 settings and DP 168 consumables", (
     expect(acts.mopHours).toBe(0);
     expect(acts.dirtyWaterTankHours).toBe(30);
     expect(acts.dustBagHours).toBeUndefined();
+    expect(acts.robDirtyWaterBasinHours).toBe(2);
+    expect(acts.staFilterTrayHours).toBe(1);
+  });
+
+  it("reads the basin and filter tray when the Duration counts durMins", () => {
+    // The shape the parts arrive in on a device that reports minutes (field 22), not hours.
+    const minutes = frame(sub(1, [...sub(1, int(22, 600)), ...sub(41, int(22, 90)), ...sub(43, int(22, 30))]));
+    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(undefined, undefined, dps), {
+      rawDp: byteCodec,
+      read: (name) => (name === "sideBrushHours" ? { value: minutes } : undefined),
+    });
+    expect(acts.sideBrushHours).toBe(10);
+    expect(acts.robDirtyWaterBasinHours).toBe(1.5);
+    expect(acts.staFilterTrayHours).toBe(0.5);
   });
 
   it("publishes exactly one property per DP, however many members read it", () => {
@@ -973,14 +1002,27 @@ describe("vacuum_clean — DP-based action routing", () => {
     expect(acts.pauseCleaning).toBeUndefined();
   });
 
-  it("write actions are absent on a Tuya device, even when it reported DP 2 and DP 101", () => {
-    // No Tuya clean-line write has been confirmed on a device, and dispatching one would route
-    // through the Tuya command router, which refuses unverified writes by default. An advertised
-    // verb that throws on the happy path is worse than an absent one.
-    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx("T2266", "eufy_home_tuya", tuyaDps));
-    expect(acts.startCleaning).toBeUndefined();
-    expect(acts.returnToDock).toBeUndefined();
-    expect(acts.pauseCleaning).toBeUndefined();
+  it("sends the four verbs on a Tuya device as its product's bundle does", async () => {
+    const send = async (model: string) => {
+      const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(model, "eufy_home_tuya"));
+      await acts.startCleaning!();
+      await acts.pauseCleaning!();
+      await acts.resumeCleaning!();
+      await acts.returnToDock!();
+      return sent.map((c) => [(c as { dp: number }).dp, (c as { value: unknown }).value]);
+    };
+    expect(await send("T2276")).toEqual([
+      [5, "auto"],
+      [122, "Pause"],
+      [122, "Continue"],
+      [101, true],
+    ]);
+    expect(await send("T2210")).toEqual([
+      [5, 1],
+      [122, 1],
+      [122, 2],
+      [5, 3],
+    ]);
   });
 
   it("dispatches the AIoT ModeCtrl frame, never a legacy bool DP", async () => {
@@ -1746,5 +1788,43 @@ describe("mop_mode — two scalars in one wrapper", () => {
   it("still publishes one property for DP 154, now with six readings of it", () => {
     const named = VACUUM_CLEAN.properties.filter((p) => p.paramType === VACUUM_DP.CLEAN_PARAM).map((p) => p.name);
     expect(named).toEqual(["cleanType"]);
+  });
+});
+
+describe("Tuya clean-line activity, as the product's getStatus table builds it", () => {
+  const activity = (model: string, dps: Record<number, string>) =>
+    bind<VacuumCleanActions>("vacuum_clean", {
+      ...fakeCtx(model, "eufy_home_tuya", new Set([15])),
+      paramValue: (p: number) => dps[p],
+    }).acts.activity;
+
+  it("T2276: the last condition that holds, a pause on DP 122 reading paused while running", () => {
+    expect(activity("T2276", { 15: "Running", 5: "auto" })).toBe("cleaning");
+    expect(activity("T2276", { 15: "Running", 5: "auto", 122: "Pause" })).toBe("paused");
+    expect(activity("T2276", { 15: "standby", 122: "Pause" })).toBe("idle");
+    expect(activity("T2276", { 15: "standby", 106: "3" })).toBe("error");
+    expect(activity("T2276", { 15: "Charging", 106: "3" })).toBe("docked");
+    expect(activity("T2276", { 15: "CC_Recharge" })).toBe("returning");
+  });
+
+  it("T2210: its numeric DP 15", () => {
+    expect(activity("T2210", { 15: "4" })).toBe("returning");
+    expect(activity("T2210", { 15: "2", 5: "1" })).toBe("cleaning");
+    expect(activity("T2210", { 15: "7", 5: "1" })).toBe("paused");
+  });
+
+  it("reads a DP the device reports after the bind", () => {
+    const params = { 15: "Running", 5: "auto" };
+    const dev = Device.fromRecord("T2276000", { model: "T2276", params });
+    const ctx = { ...fakeCtx("T2276", "eufy_home_tuya", new Set([15])), paramValue: (p: number) => params[p as 15] };
+    dev.bindActions(ctx, { dispatch: async () => undefined });
+    const clean = dev.vacuumClean?.();
+    expect(clean?.activity).toBe("cleaning");
+    dev.applyParams({ 122: "Pause" });
+    expect(clean?.activity).toBe("paused");
+  });
+
+  it("absent on a product whose bundle states no table", () => {
+    expect(activity("T0000", { 15: "Running" })).toBeUndefined();
   });
 });

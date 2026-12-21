@@ -35,7 +35,7 @@ import {
   type AbortableCall,
 } from "../../core/contracts.js";
 import type { Logger } from "../../core/logger.js";
-import { speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
+import { GET_PARAMS_BODY, speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
 import { P2PDataType, parseDataFrameHeader } from "../p2p/codec.js";
 import { CommandType } from "../p2p/commands.js";
@@ -60,7 +60,7 @@ import { RtcPmLiveStream, mediaGcm, type RtcLiveCommand } from "./pm-live.js";
 import { RtcSignalClient, type RtcSignalOptions, type RtcToken } from "./signal-client.js";
 
 const STATION_CHANNEL = 255;
-/** ponytail: one bound for login, data channel and media ICE; the app's per-request `time_out` is not pinned. */
+/** One bound for login, data channel and media ICE; the app's per-request `time_out` is not pinned. */
 const CONNECT_TIMEOUT_MS = 20_000;
 
 /** Where a command goes: the station's RTC inputs, and whether it addresses the station or a device on it. */
@@ -176,7 +176,7 @@ const u32s = (...v: number[]) => Buffer.from(new Uint32Array(v.map((x) => x >>> 
 
 /**
  * The app's `rtc_crypto_get_ecc_crypto`: a fresh P-256 key pair per command (`GenerateKeyForECC`, micro-ecc), its
- * 64-byte public key (X ‖ Y) as 128 upper-case hex characters. ponytail: the private half, which the app keeps on the
+ * 64-byte public key (X ‖ Y) as 128 upper-case hex characters. The private half, which the app keeps on the
  * device context, is dropped: nothing the SDK sends reads it back.
  */
 const eccPublicHex = () =>
@@ -317,6 +317,16 @@ export class RtcCommandRouter {
       const url = body.toString("latin1").split("\0")[0]!;
       return head[12] === channel && url.startsWith("rtsp://") ? url : undefined;
     });
+  }
+
+  /**
+   * The app's params read (`getParams`) over RTC: 1103 with {@link GET_PARAMS_BODY} `[u32 mValue][u32 mValueSub]` on
+   * `channel`, as the app's RTC sender frames 1103 in a case of its own. The station's camera-info notify answers it
+   * ({@link RtcCommandRouterDeps.onFrame}); the reply only carries a code.
+   */
+  async getParams(route: RtcRoute, channel: number): Promise<void> {
+    const data = await this.dataChannel(route);
+    await data.command(CommandType.CMD_CAMERA_INFO, GET_PARAMS_BODY, channel);
   }
 
   /**
@@ -744,7 +754,7 @@ export class RtcCommandRouter {
     const bump = cmd === 1700 && frame.subCmd === 1000;
     if (bump) st.flag = ((st.flag + 5) & 0xff) < 15 ? 10 : st.flag + 1;
     const flag = bump ? st.flag : 0;
-    // ponytail: the native's 900-byte RTCP ceiling is not checked; every live frame is far below it.
+    // The native's 900-byte RTCP ceiling is not checked; every live frame is far below it.
     const type = frame.rtcSendRoute === 1;
     const floor = /^T(8223|8224|8030)/.test(sn) && cmdGcm(sn, route.version);
     const solo = /^T(8180|8172|8215|8170|86C1|8174|8L60|8217|8404)/.test(sn) || (floor && !sn.startsWith("T8030"));

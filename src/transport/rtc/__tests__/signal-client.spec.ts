@@ -58,6 +58,23 @@ describe("rtc packet", () => {
     expect(parseRtcDatagram(bad)).toBeUndefined();
   });
 
+  it("parses a version 6 packet, which has a 59-byte header", () => {
+    const body = Buffer.from("body");
+    const p = Buffer.concat([rtcHeader({ kind: 4, sn: SN, seq: 2, route: 0, ts: TS }).subarray(0, 59), body]);
+    p.writeUInt16LE(3, 0);
+    p.writeUInt16LE(body.length, 6);
+    p[12] = 6;
+    p[40] = 19;
+    p[41] = 7;
+    p.writeUInt16LE(crc16(p.subarray(4)), 2);
+    const rx = parseRtcDatagram(p)!;
+    expect(rx.header).toHaveLength(59);
+    expect(rx.header.readUInt16LE(4)).toBe(4);
+    expect(rx.body.toString()).toBe("body");
+    p[58] ^= 1;
+    expect(parseRtcDatagram(p)).toBeUndefined();
+  });
+
   it("pads the wrapper by one byte at most, so u16 2 minus u8 20 is the inner length", () => {
     const p = rtcPacket(rtcHeader({ kind: 9, sn: SN, seq: 1, route: 0, ts: TS }));
     for (let i = 0; i < 64; i++) {

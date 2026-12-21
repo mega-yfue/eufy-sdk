@@ -84,15 +84,16 @@ describe("ptz capability module", () => {
   });
 
   describe("motionTracking (6016)", () => {
-    const listing = (...identifiers: string[]) =>
+    const listingFor = (product: string, ...identifiers: string[]) =>
       parseThingsList({
         things_list: [
           {
-            profile: { product_code: "T8410" },
+            profile: { product_code: product },
             properties: identifiers.map((identifier) => ({ identifier, data_type: { type: "bool" } })),
           },
         ],
-      }).T8410!;
+      })[product]!;
+    const listing = (...identifiers: string[]) => listingFor("T8410", ...identifiers);
     const available = PTZ_MEMBERS.motionTracking.available!;
 
     const t8410 = () => ({ ...ctx(), model: "T8410", things: listing("motion_track_status") }) as CommandContext;
@@ -100,6 +101,16 @@ describe("ptz capability module", () => {
     it("is offered where the description lists motion_track_status", () => {
       expect(available(t8410())).toBe(true);
       expect(available({ ...ctx(0, [6016]), model: "T8410", things: listing("ptz_action_control") })).toBe(false);
+    });
+
+    it("is offered where the description lists ai_tracking_status, on the same 6016 write", () => {
+      const t8171 = { ...ctx(), model: "T8171", things: listingFor("T8171", "ai_tracking_status") } as CommandContext;
+      expect(available(t8171)).toBe(true);
+      expect(PTZ_MEMBERS.motionTracking.write!(true, t8171)).toMatchObject({
+        kind: "set-json",
+        param: 6016,
+        data: { value: 1 },
+      });
     });
 
     it("without a description, is absent whatever the camera reported", () => {
@@ -323,6 +334,42 @@ describe("ptz capability module", () => {
       }
       expect(bind<PtzActions>("ptz", { ...ctx(3), model: "T8425" }).acts.rotate360).toBeUndefined();
       expect(bind<PtzActions>("ptz", ctx(3)).acts.rotate360).toBeUndefined();
+    });
+
+    it.each([
+      ["T8419", { kind: "set-json", param: 6017, data: { transaction: expect.any(String) }, channel: 3 }],
+      [
+        "T8423",
+        {
+          kind: "set-payload",
+          cmd: 6017,
+          payload: { rotate_type: 0, cmd_type: 0, transaction: expect.any(String) },
+          channel: 3,
+          mValue3: 0,
+        },
+      ],
+      [
+        "T8170",
+        {
+          kind: "set-payload",
+          cmd: 6251,
+          payload: { res: 0, transaction: expect.any(String) },
+          channel: 3,
+          mValue3: 0,
+          notify: { cmd: 1351, subCmd: 6251 },
+        },
+      ],
+    ])("calibrate on a %s sends the frame its bundle builds for ptz_calibrate", async (model, frame) => {
+      const { acts, sent } = bind<PtzActions>("ptz", { ...ctx(3), model });
+      await acts.calibrate!();
+      expect(sent).toEqual([frame]);
+    });
+
+    it("calibrate is present only where the bundle builds ptz_calibrate", () => {
+      for (const model of ["T8410", "T6310", "T8423", "T8170", "T8L60"]) {
+        expect(typeof bind<PtzActions>("ptz", { ...ctx(3), model }).acts.calibrate, model).toBe("function");
+      }
+      expect(bind<PtzActions>("ptz", ctx(3)).acts.calibrate).toBeUndefined();
     });
 
     it("zoom action is present only on a dual-lens (zoom-evidence) device", () => {

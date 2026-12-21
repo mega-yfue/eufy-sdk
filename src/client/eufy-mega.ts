@@ -29,7 +29,8 @@ import { P2PCommandRouter } from "../transport/p2p/command-router.js";
 import { RtcCommandRouter, type RtcRoute } from "../transport/rtc/command-router.js";
 import { jpegGeometry } from "../transport/p2p/media.js";
 import type { PowerTier } from "../transport/p2p/session-manager.js";
-import { MqttCommandRouter } from "../transport/mqtt/command-router.js";
+import { MqttCommandRouter, parseFf09Notify } from "../transport/mqtt/command-router.js";
+import { decodeFf09Notify } from "../transport/ff09.js";
 import { TuyaCommandRouter } from "../transport/tuya/command-router.js";
 import { TuyaDpRouter } from "../transport/tuya/dp-codec.js";
 import { rawDpCodec } from "../transport/raw-dp.js";
@@ -73,7 +74,7 @@ import { MemoryFcmStore } from "../transport/push/store.js";
 import { StoredImageCache } from "../transport/stored-image-cache.js";
 import type { PushEvent, RawPushMessage } from "../transport/push/types.js";
 import { type AvailabilityObservation, type EufyDevice, type RealtimeTransport } from "../core/types.js";
-import { Timer } from "../core/util.js";
+import { Timer, isStationSerial } from "../core/util.js";
 import { adminUserIdOf, memberAccountId } from "../core/member.js";
 import {
   Device,
@@ -94,7 +95,7 @@ import {
   houseArmingState,
   type ArmingMode,
 } from "../model/capabilities/arming.js";
-import { DeviceRegistry, recordString, type DeviceRecord, type ParamChange } from "./device-registry.js";
+import { DeviceRegistry, recordString, thingCode, type DeviceRecord, type ParamChange } from "./device-registry.js";
 import { PushRepeats } from "./push-repeats.js";
 import type {
   EufyMegaOptions,
@@ -393,7 +394,7 @@ export class EufyMega extends EventEmitter {
         return (
           device &&
           liveFrames(
-            device.model,
+            thingCode(device),
             parentSn,
             [parent?.params, device.params],
             typeof firmware === "string" ? firmware : undefined,
@@ -461,7 +462,7 @@ export class EufyMega extends EventEmitter {
         return transport as SecureMqtt;
       },
     });
-    this.tuya = new TuyaCommandRouter({ allowUnverified: this.opts.tuyaAllowUnverified });
+    this.tuya = new TuyaCommandRouter();
     this.mega.tuya = this.tuya;
     this.tuyaDpRouter = new TuyaDpRouter();
     this.tuyaDpRouter.setListener(this.makeTuyaDpInbound());
@@ -839,12 +840,12 @@ export class EufyMega extends EventEmitter {
     this.emit("p2p", f);
     const caps = this.registry.capabilitiesForFrame(stationSn, f.channel);
     const deviceSn = this.registry.serialForFrame(stationSn, f.channel);
+    const dev = deviceSn ? this.registry.require(deviceSn) : undefined;
     const signal = {
       source: "p2p-frame" as const,
       ...f,
-      deviceType: deviceSn
-        ? (this.registry.require(deviceSn).raw as { device_type?: number } | undefined)?.device_type
-        : undefined,
+      deviceType: (dev?.raw as { device_type?: number } | undefined)?.device_type,
+      frame: dev && decodeFf09Notify(f.json, f.commandId, dev),
     };
     if (f.params) this.applyRealtimeState(deviceSn, f.params);
     for (const [channel, params] of Object.entries(f.channelParams ?? {}))
@@ -1205,8 +1206,8 @@ export class EufyMega extends EventEmitter {
       const v = (this.registry.list().find((d) => d.sn === serial)?.raw as Record<string, unknown>)?.main_sw_version;
       return typeof v === "string" ? v : "";
     };
-    const live = device?.model
-      ? rtcLiveFrames(device.model, route.stationSn, { own: firmware(sn), parent: firmware(route.stationSn) })
+    const live = device
+      ? rtcLiveFrames(thingCode(device), route.stationSn, { own: firmware(sn), parent: firmware(route.stationSn) })
       : undefined;
     return this.rtc.mediaProviderFor({ ...route, cameraSn: sn, channel, live, ...(sensors && { sensors }) });
   }
@@ -1214,7 +1215,9 @@ export class EufyMega extends EventEmitter {
   /**
    * The app's read on a host device-list fetch, never the poll (`securityDeviceListModifier`, `getParamsOnRefresh` on): a
    * params read over P2P of each root device — a station, or a device on no station — of the security, care and pet
-   * categories that has P2P connection data.
+   * categories that has P2P connection data, over RTC for a station on an RTC route ({@link rtcRouteFor}), as the app's
+   * `WebrtcInterceptor` routes it. The read's channel: 0 where the device's 6271 is "1", else 255 for a station and
+   * its own channel for any other device.
    */
   private getParamsOnRefresh(devices: EufyDevice[]): void {
     for (const dev of devices) {
@@ -1222,7 +1225,15 @@ export class EufyMega extends EventEmitter {
       const root = (dev.stationSn ?? dev.sn) === dev.sn;
       const p2p = !!(dev.p2pDid || raw.app_conn || raw.license || raw.signaling_servers);
       if (!root || !p2p || !["eufy_security", "eufy_care", "eufy_pet"].includes(dev.category ?? "")) continue;
-      void this.p2p.getParams(dev.sn);
+      const route = this.rtcRouteFor(dev.sn);
+      if (!route) void this.p2p.getParams(dev.sn);
+      else
+        this.rtc
+          .getParams(
+            route,
+            dev.params?.[6271] === "1" ? 0 : isStationSerial(dev.sn) ? 255 : Number(raw.device_channel ?? 0),
+          )
+          .catch((e: unknown) => (this.opts.logger ?? noopLogger).debug(`[rtc] ${dev.sn} params read not sent`, e));
     }
   }
 
@@ -1822,8 +1833,8 @@ export class EufyMega extends EventEmitter {
 
   /**
    * A station's power tier for the P2P lifecycle: a HomeBase/station is `"wired"` (persistent); a
-   * standalone device is `"battery"` iff its resolved capabilities include `battery` and it is not a
-   * confirmed mains-only camera model, else `"wired"`.
+   * standalone device is `"battery"` iff its resolved capabilities include `battery` and its thing
+   * description does not mark it a mains camera, else `"wired"`.
    * Keyed on the STATION's own power, never a child's (a battery cam attached to a wired HomeBase draws
    * from the base's persistent session). Reads capabilities on the client side — no model type leaks to
    * transport (the router only ever sees the `"wired"|"battery"` string).
@@ -1832,14 +1843,39 @@ export class EufyMega extends EventEmitter {
     const d = this.registry.list().find((x) => x.sn === parentSn);
     if (!d) return "wired";
     if (d.deviceClass === "homebase") return "wired";
+    return this.powerOf(d);
+  }
+
+  /**
+   * How a listed device is powered, as its own live media is budgeted: `"battery"` or `"wired"`, read off its
+   * capabilities, its description and the values it last reported, as the SDK's own media egress reads it. A camera
+   * on a HomeBase answers for itself, not for its station. `undefined` for a serial the device list does not hold.
+   *
+   * @example
+   * ```ts
+   * if (eufy.powerTierOf(sn) === "battery") {
+   *   // wake it only on demand
+   * }
+   * ```
+   */
+  powerTierOf(sn: string): PowerTier | undefined {
+    const d = this.registry.list().find((x) => x.sn === sn);
+    return d && this.powerOf(d);
+  }
+
+  /** {@link cameraPowerTier} for a listed device, on the context its resolved capabilities and description give. */
+  private powerOf(d: EufyDevice): PowerTier {
     const raw = (d.raw ?? {}) as Record<string, any>;
-    const caps = resolveDevice({
+    const things = this.registry.thingsOf(d.sn);
+    const params = d.params ?? {};
+    const { codec, capabilities } = resolveDevice({
       deviceType: typeof raw.device_type === "number" ? (raw.device_type as number) : undefined,
       model: d.model,
       category: d.category,
-      params: d.params ?? {},
-    }).capabilities;
-    return cameraPowerTier(d.model, new Set(caps));
+      params,
+      things,
+    });
+    return cameraPowerTier({ codec, capabilities: new Set(capabilities), things, paramValue: (p) => params[p] });
   }
 
   /**
@@ -1945,12 +1981,13 @@ export class EufyMega extends EventEmitter {
         }
       }
       if (m.topic) this.processAvailabilityMessage(m.topic, m.raw);
+      const dev = m.deviceSn ? this.registry.list().find((d) => d.sn === m.deviceSn) : undefined;
       const signal = {
         source: "mqtt" as const,
         deviceSn: m.deviceSn,
         topic: m.topic,
         raw: m.raw,
-        frame: parseDpMessage(m.raw),
+        frame: parseDpMessage(m.raw) ?? (dev && parseFf09Notify(m.raw, dev)),
         dpParams: parseAiotDpReport(m.raw),
       };
       const caps = m.deviceSn ? this.capsForEvent(m.deviceSn) : undefined;
@@ -2255,16 +2292,15 @@ export class EufyMega extends EventEmitter {
   /**
    * Arm a house, as the app's security page does. The house's cloud config takes the mode first
    * (`update_home_config`, `arm_status` 1 home, 2 away, 3 disarmed); a refusal rejects and nothing is sent. The
-   * stations are then the ones its `get_home_config` names that the device list carries, else the house's own:
-   * a station or a device that is its own, `eufy_security`, not held as a guest, and not a SmartDrop, lock
-   * (bar the T8531 and T85V0), T8021, safe, tracker or chime. House `""` takes every listed device,
-   * `"shared.devices"` the ones in no house. Each one online whose 1224 (unreported: home) is not already the
-   * mode is written at once and awaited 6 s: the `1350` envelope `{mode_type, user_name}` on a platform-V2
+   * stations are then the ones its `get_home_config` names that the device list carries, else the house's own: a
+   * station or a device that is its own, `eufy_security`, not held as a guest, and not a SmartDrop, lock (bar the
+   * T8531 and T85V0), T8021, safe, tracker or chime. Each one online whose 1224 (unreported: home) is not already
+   * the mode is written at once and awaited 6 s: the `1350` envelope `{mode_type, user_name}` on a platform-V2
    * device, else the direct 1224 frame. Online is the app's `device_is_online`, which {@link Device.thingValue}
-   * reads. A station failing before its write (no `user_name` for the envelope) rejects the call before anything
-   * is sent, as the app's use case then answers no station. Resolves once all have answered, with a
-   * {@link HouseModeResult} for each station except one that refused with code 1, -3 or -133 or whose session did
-   * not connect, which the app does not report either.
+   * reads. A station failing before its write (no `user_name` for the envelope) rejects the call before anything is
+   * sent, as the app's use case then answers no station. Resolves once all have answered, with a {@link
+   * HouseModeResult} for each station except one that refused with code 1, -3 or -133 or whose session did not
+   * connect, which the app does not report either.
    *
    * @param houseId a house id, a device's {@link EufyDevice.houseId}.
    */
@@ -2278,9 +2314,7 @@ export class EufyMega extends EventEmitter {
     });
     const devices = this.registry.list().length ? this.registry.list() : await this.getDevices();
     const named = devices.filter((d) => config?.station_sns?.includes(d.sn));
-    const house = houseId === "shared.devices" ? "" : houseId;
-    const inHouse = (d: EufyDevice) => houseId === "" || (d.houseId ?? "") === house;
-    const stations = named.length ? named : devices.filter((d) => inHouse(d) && armedWithHouse(d));
+    const stations = named.length ? named : devices.filter((d) => d.houseId === houseId && armedWithHouse(d));
     const writes = await Promise.all(
       stations.map(async (d) => {
         const { sn, name } = d;

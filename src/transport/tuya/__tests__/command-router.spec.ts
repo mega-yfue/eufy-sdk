@@ -35,7 +35,7 @@ describe("TuyaCommandRouter", () => {
       return { success: true, result: { sid: "good-sid", uid: "good-uid" } };
     };
 
-    const router = new TuyaCommandRouter({ allowUnverified: true, http });
+    const router = new TuyaCommandRouter({ http });
     router.bind("uid-1");
     router.registerDevice("sn-1", "dev-1");
 

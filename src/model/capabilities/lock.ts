@@ -3,7 +3,7 @@ import { DeviceType } from "../device-types.js";
 import { u16le } from "../../core/util.js";
 import { LockPushEvent } from "../push-events.js";
 import { describeDevice } from "./access.js";
-import { thingWrite } from "./bundle.js";
+import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { CapabilityModule, CommandContext, InboundSignal } from "./types.js";
 import type {
@@ -37,6 +37,9 @@ export type LockActions = Surface<typeof LOCK_MEMBERS>;
 
 /** Native video-lock command vocabulary, sent to its station under the station's member account. */
 const VIDEO_LOCK_CMD = { ACTUATE: 1961, STATUS: 1955, NOTIFY: 1351 } as const;
+
+/** The `ff09` opcode of the status notify a lock on secure MQTT sends after its state changes. */
+const FF09_STATUS_NOTIFY = 74;
 
 /**
  * Opens a SmartDrop lid with `SET_PAYLOAD` 2100 at level 2, the only direction its wire has; the lid does not
@@ -214,49 +217,152 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 }
 
 /**
- * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33 and a C30: add a code,
+ * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
  * read one back by its password id (QUERY_PW, the code in `a1`), and delete a user with every code stored under it.
  */
 const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
 
-/** The cloud schedule the app records for a permanent code. */
-const PERMANENT_SCHEDULE = JSON.stringify({
-  startDate: 0,
-  endDate: -1,
-  timePeriodNum: 1,
-  timePeriods: [{ periodic: 127, startTime: "0:0", endTime: "-1:-1" }],
-});
+/** The locks that take keypad codes over `ff09`: the Smart Lock C33 and C30 and the FamiLock S3. */
+const KEYPAD_LOCKS: readonly (number | undefined)[] = [
+  DeviceType.LOCK_85L0,
+  DeviceType.LOCK_85D0,
+  DeviceType.LOCK_85V0,
+];
 
 /**
- * Add a permanent keypad code as the app does: the cloud creates the user and assigns its short id, the lock
- * stores the code under it and answers the code's password id in `a1`, and the cloud records that id in
- * upper-case hex. The frame's fields are the code in ASCII, user type `4`, start date `00000000`, end date
- * `ffffffff`, every weekday `7f`, `00:00` to no end time `ffff`, `0`, the name, the short id and validity `0`.
- * An add the lock does not answer in time is read back under the short id, the password id the lock answers an
- * add with: the code there completes the add. A failure after the user is created names it, and what the lock may
- * hold; a lock refusal leaves it holding no code, as the app does.
+ * A code's window: its frame fields `A5`–`A9` and validity `AD`, and the cloud schedule the app records for it on a
+ * C33 or C30, whose instants fall on the lock's clock `tz`.
+ */
+interface KeypadWindow {
+  fields: Buffer[];
+  validity: number;
+  schedule(tz: string | undefined): string;
+}
+
+/**
+ * A permanent code's window: in the frame, start date `00000000`, end date `ffffffff`, every weekday `7f` and
+ * `00:00` to no end time `ffff` (`A5`–`A9`), validity `0` (`AD`); in the cloud, the unbounded schedule.
+ */
+const PERMANENT: KeypadWindow = {
+  fields: [
+    Buffer.from([0, 0, 0, 0]),
+    Buffer.from([0xff, 0xff, 0xff, 0xff]),
+    Buffer.from([0x7f]),
+    Buffer.from([0, 0]),
+    Buffer.from([0xff, 0xff]),
+  ],
+  validity: 0,
+  schedule: () =>
+    JSON.stringify({
+      startDate: 0,
+      endDate: -1,
+      timePeriodNum: 1,
+      timePeriods: [{ periodic: 127, startTime: "0:0", endTime: "-1:-1" }],
+    }),
+};
+
+/**
+ * The instant, in seconds, that `wall` (a wall time read as UTC, in seconds) names in the zone the app maps the lock's
+ * reported `tz` to ({@link timezoneRead}). Throws on a zone it maps to none.
+ */
+function onLockClock(tz: string | undefined, wall: number): number {
+  let clock: Intl.DateTimeFormat;
+  try {
+    clock = new Intl.DateTimeFormat("en-US", { timeZone: timezoneRead(tz ?? ""), timeZoneName: "longOffset" });
+  } catch {
+    throw new Error(`lock.addPasscode: the lock's zone ${JSON.stringify(tz)} is not one the app maps`);
+  }
+  const offset = (at: number) => {
+    const [, sign = "+", h = "0", m = "0"] = /GMT([+-])(\d{2}):(\d{2})/.exec(clock.format(at * 1000)) ?? [];
+    return (sign === "-" ? -1 : 1) * (Number(h) * 3600 + Number(m) * 60);
+  };
+  return wall - offset(wall - offset(wall));
+}
+
+/** A `YYYY-MM-DDTHH:MM` wall time, it and its day's midnight read as UTC in seconds; `undefined` for no real minute. */
+function wallTime(text: string) {
+  const d = new Date(`${text}Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 16) !== text) return undefined;
+  const [year, month, day] = [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
+  const [hour, minute, at] = [d.getUTCHours(), d.getUTCMinutes(), d.getTime() / 1000];
+  return { year, month, day, hour, minute, at, midnight: at - hour * 3600 - minute * 60 };
+}
+
+/**
+ * A Time Span's window as the app adds one: in the frame, each date as `u16 LE year ‖ month ‖ day`, every weekday
+ * `ff`, each time as `[hour, minute]`, validity `2`; in the cloud, the first day's midnight and the last day's
+ * 23:59:59 as instants on the lock's clock `tz`, `periodic` 255 and the times as `HH:MM`. Throws on a bound that is
+ * not a whole minute of a real date or an end not after its start; its schedule throws on a zone
+ * {@link onLockClock} maps to none.
+ */
+function timeSpan(span: { starts: string; ends: string }): KeypadWindow {
+  const [s, e] = [wallTime(span.starts), wallTime(span.ends)];
+  if (!s || !e || e.at <= s.at) throw new Error(`lock.addPasscode: ${JSON.stringify(span)} is not a time span`);
+  return {
+    fields: [
+      Buffer.from([s.year & 0xff, s.year >> 8, s.month, s.day]),
+      Buffer.from([e.year & 0xff, e.year >> 8, e.month, e.day]),
+      Buffer.from([0xff]),
+      Buffer.from([s.hour, s.minute]),
+      Buffer.from([e.hour, e.minute]),
+    ],
+    validity: 2,
+    schedule: (tz) =>
+      JSON.stringify({
+        startDate: onLockClock(tz, s.midnight),
+        endDate: onLockClock(tz, e.midnight + 86399),
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: 255, startTime: span.starts.slice(11), endTime: span.ends.slice(11) }],
+      }),
+  };
+}
+
+/**
+ * A window's cloud schedule as the app records it on a FamiLock S3: the frame's `A5`–`A9` as upper-case hex, the
+ * weekday byte with its top bit set, so `FF` for a permanent code, whose frame sends `7f`.
+ */
+function famiLockSchedule({ fields: [startDay, endDay, week, startTime, endTime] }: KeypadWindow): string {
+  const hex = (b: Buffer) => b.toString("hex").toUpperCase();
+  return JSON.stringify({
+    startDay: hex(startDay!),
+    endDay: hex(endDay!),
+    week: hex(Buffer.from([week![0]! | 0x80])),
+    startTime: hex(startTime!),
+    endTime: hex(endTime!),
+  });
+}
+
+/**
+ * Add a keypad code as the app does: the cloud creates the user and assigns its short id, the lock stores the code
+ * under it and answers the code's password id in `a1`, and the cloud records that id in upper-case hex with the
+ * window's schedule as `spell` writes it. The frame's fields are the code in ASCII, user type `4`, the window's
+ * `A5`–`A9`, `0`, the name, the short id and the window's validity. The window is {@link PERMANENT}, or the
+ * {@link timeSpan} `span` gives. A code, span or schedule that cannot be sent rejects before anything is sent. An
+ * add the lock does not answer in time is read back under the short id, the password id the lock answers an add
+ * with: the code there completes the add. A failure after the user is created names it, and what the lock may hold;
+ * a lock refusal leaves it holding no code, as the app does.
  */
 async function addPasscode(
   users: DeviceUserDirectory,
   exchange: NonNullable<Ff09SettingsReader["exchange"]>,
   name: string,
   passcode: string,
+  span: { starts: string; ends: string } | undefined,
+  spell: (window: KeypadWindow) => string,
 ): Promise<{ shortUserId: string; passwordId: string }> {
   if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
+  const window = span ? timeSpan(span) : PERMANENT;
+  const schedule = spell(window);
   const shortUserId = await users.addUser(name);
   const remains = `cloud user ${shortUserId} remains`;
   const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
     Buffer.from(passcode, "ascii"),
     Buffer.from([4]),
-    Buffer.from([0, 0, 0, 0]),
-    Buffer.from([0xff, 0xff, 0xff, 0xff]),
-    Buffer.from([0x7f]),
-    Buffer.from([0, 0]),
-    Buffer.from([0xff, 0xff]),
+    ...window.fields,
     Buffer.from([0]),
     Buffer.from(name, "utf8"),
     Buffer.from(shortUserId, "hex"),
-    Buffer.from([0]),
+    Buffer.from([window.validity]),
   ]).then(
     (reply) => {
       if (reply.status !== 0) throw new Error(`lock.addPasscode: device result ${reply.status} (${remains})`);
@@ -275,7 +381,7 @@ async function addPasscode(
       throw new Error(`lock.addPasscode: ${e.message}; the lock ${lock} (${remains})`, { cause: e });
     },
   );
-  await users.savePassword(shortUserId, passwordId, PERMANENT_SCHEDULE).catch((e: Error) => {
+  await users.savePassword(shortUserId, passwordId, schedule).catch((e: Error) => {
     throw new Error(
       `lock.addPasscode: code ${passwordId} of user ${shortUserId} is on the lock, not in the cloud: ${e.message}`,
       { cause: e },
@@ -434,25 +540,37 @@ export const LOCK_MEMBERS = {
     speaksFf09Settings,
   ),
 
-  /** Add a permanent keypad code for a new user on a Smart Lock C33 or C30; answers its short id and password id. */
+  /**
+   * Add a keypad code for a new user on a Smart Lock C33 or C30 or a FamiLock S3: permanent, or within `span`, wall
+   * times `YYYY-MM-DDTHH:MM` on the lock's own clock. Answers the user's short id and the code's password id.
+   */
   addPasscode: provided(
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
-      return (ctx.deviceType === DeviceType.LOCK_85L0 || ctx.deviceType === DeviceType.LOCK_85D0) && exchange
-        ? (name: string, passcode: string) => addPasscode(users, exchange, name, passcode)
+      const spell = !KEYPAD_LOCKS.includes(ctx.deviceType)
+        ? undefined
+        : ctx.deviceType === DeviceType.LOCK_85V0
+          ? famiLockSchedule
+          : (window: KeypadWindow) => window.schedule(ctx.deviceTimezone);
+      return spell && exchange
+        ? (name: string, passcode: string, span?: { starts: string; ends: string }) =>
+            addPasscode(users, exchange, name, passcode, span, spell)
         : undefined;
     },
-    "Add a permanent keypad passcode for a new user.",
+    "Add a keypad passcode for a new user: permanent, or within a time span.",
   ),
 
-  /** Delete a keypad user and every code under it from a Smart Lock C33 and the cloud; refuses the account's own. */
+  /**
+   * Delete a keypad user and every code under it from a Smart Lock C33 or C30 or a FamiLock S3 and the cloud; refuses
+   * the account's own.
+   */
   deleteUser: provided(
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
       const own = ctx.shortUserId;
-      return ctx.deviceType === DeviceType.LOCK_85L0 && exchange && own
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange && own
         ? (shortUserId: string) => deleteUser(users, exchange, own, shortUserId)
         : undefined;
     },
@@ -514,6 +632,18 @@ function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
 }
 
 /**
+ * The lock status notify (`ff09` opcode 74) a lock sends after its state changes, on secure MQTT or over its own P2P
+ * session, read as the app's `ESLCmNotify`: on status 0, tag 0xA1 is the battery and 0xA2 the raw lock state, written
+ * as-is into 6000 as the app writes its param cache.
+ */
+function notifyReport(signal: InboundSignal): Record<string, unknown> | undefined {
+  const frame = signal.source === "mqtt" || signal.source === "p2p-frame" ? signal.frame : undefined;
+  if (frame?.cmd !== FF09_STATUS_NOTIFY || frame.status !== 0) return undefined;
+  const tag = (t: number) => frame.fields.find((f) => f.tag === t)?.value[0]?.toString();
+  return { slBattery: tag(0xa1), slState: tag(0xa2) };
+}
+
+/**
  * `lock` — smart lock. `locked` reports lock state via param 6000 (4=locked, 3=unlocked);
  * a device that reports no stable state param carries its transitions on the `lockState` event instead,
  * whose payload names the decoded `locked`. A lock or unlock push also lands as 6000, as the app writes the
@@ -527,7 +657,7 @@ export const LOCK: CapabilityModule = {
   decodeState(signal) {
     const pushed = decodeLockTransition(signal).locked;
     if (pushed !== undefined) return { params: { 6000: pushed ? "4" : "3" } };
-    const report = nativeReport(signal);
+    const report = nativeReport(signal) ?? notifyReport(signal);
     if (!report) return null;
     const params: Record<number, string> = {};
     if (nativeState(report.slState) !== undefined) params[6000] = String(report.slState);

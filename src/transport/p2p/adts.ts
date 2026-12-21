@@ -19,7 +19,8 @@
  * ```
  *
  * The device's parameters are fixed and verified against the app's own encoder configuration
- * (`AacEncode.java:23-41`, `player/audio/BDBAudioConfig.java:6-66`): AAC-LC, 16 kHz, mono. One AAC-LC
+ * (`AacEncode.java:23-41`, `player/audio/BDBAudioConfig.java:6-66`): AAC-LC, 16 kHz, mono, or the channel count a
+ * product's speaker takes where that is stereo. One AAC-LC
  * frame is 1024 samples, so at 16 kHz each frame carries exactly 64 ms of audio — the cadence the
  * send side paces on.
  *
@@ -32,8 +33,8 @@ const PROFILE_AAC_LC = 1;
 /** Sampling-frequency index for 16000 Hz in the ADTS table. */
 const FREQ_INDEX_16K = 8;
 
-/** Channel configuration for mono. */
-const CHANNELS_MONO = 1;
+/** A channel configuration a speaker plays: mono, or stereo. */
+export type AdtsChannels = 1 | 2;
 
 /** Samples per AAC-LC frame — fixed by the codec, not by these parameters. */
 export const AAC_SAMPLES_PER_FRAME = 1024;
@@ -92,12 +93,13 @@ export function parseAdtsHeader(buf: Buffer, offset = 0): AdtsHeader | undefined
 }
 
 /**
- * Whether a header describes the audio parameters the device's path is fixed at — AAC-LC, 16 kHz,
- * mono. A stream at any other rate or channel count is rejected rather than resampled: the device has
- * no way to be told otherwise, so passing it through would produce audio at the wrong pitch and speed.
+ * Whether a header describes the audio parameters the device's path is fixed at — AAC-LC, 16 kHz, and `channels`
+ * (mono unless the speaker takes stereo). A stream at any other rate or channel count is rejected rather than
+ * resampled: the device has no way to be told otherwise, so passing it through would produce audio at the wrong
+ * pitch and speed, or noise.
  */
-export function isSupportedAdts(h: AdtsHeader): boolean {
-  return h.profile === PROFILE_AAC_LC && h.frequencyIndex === FREQ_INDEX_16K && h.channels === CHANNELS_MONO;
+export function isSupportedAdts(h: AdtsHeader, channels: AdtsChannels = 1): boolean {
+  return h.profile === PROFILE_AAC_LC && h.frequencyIndex === FREQ_INDEX_16K && h.channels === channels;
 }
 
 /**
