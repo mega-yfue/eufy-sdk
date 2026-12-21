@@ -1858,7 +1858,7 @@ export class EufyMega extends EventEmitter {
    * }
    * ```
    */
-  powerTierOf(sn: string): "wired" | "battery" | undefined {
+  powerTierOf(sn: string): PowerTier | undefined {
     const d = this.registry.list().find((x) => x.sn === sn);
     return d && this.powerOf(d);
   }
