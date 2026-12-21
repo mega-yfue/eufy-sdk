@@ -337,8 +337,11 @@ function isDirection(v: unknown): v is PtzDirection {
   return v === "left" || v === "right" || v === "up" || v === "down";
 }
 
-/** `motion_track_status` as each product's settings bundle writes and reads it. */
-const MOTION_TRACK = bundled(["motion_track_status"], PTZ_CMD.MOTION_TRACK);
+/**
+ * Motion tracking as each product's settings bundle writes and reads it: `motion_track_status` on the
+ * indoor pan-tilt line, `ai_tracking_status` (the app's "AI tracking") on the rest, both on 6016.
+ */
+const MOTION_TRACK = bundled(["motion_track_status", "ai_tracking_status"], PTZ_CMD.MOTION_TRACK);
 
 /**
  * Every `ptz` feature, declared once.
@@ -381,7 +384,7 @@ export const PTZ_MEMBERS = {
     },
   },
 
-  /** Offered where the product's bundle writes `motion_track_status`. */
+  /** Offered where the product's bundle writes `motion_track_status` or `ai_tracking_status`. */
   motionTracking: {
     type: "bool",
     kind: "boolean",
