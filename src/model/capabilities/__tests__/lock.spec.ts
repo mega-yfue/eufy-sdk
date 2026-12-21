@@ -449,6 +449,84 @@ describe("lock capability — keypad passcodes", () => {
     );
   });
 
+  it("adds a Repeated Entry on its weekdays all day, and records its weekday byte and days on the lock's clock", async () => {
+    const { acts, deviceUsers, ff09Settings } = keypad(answer(0, "000c"), NEW_YORK);
+
+    const days = ["monday", "wednesday", "friday"] as const;
+    await acts.addPasscode!("Guest", "13572468", { starts: "2026-12-01", ends: "2026-12-31", days });
+    const fields = vi.mocked(ff09Settings.exchange!).mock.calls[0]![2].map((f) => f.toString("hex"));
+    expect([fields[1], ...fields.slice(2, 8), fields[10]]).toEqual([
+      "04",
+      "ea070c01",
+      "ea070c1f",
+      "aa",
+      "0000",
+      "ffff",
+      "00",
+      "01",
+    ]);
+    expect(deviceUsers.savePassword).toHaveBeenCalledWith(
+      "0007",
+      "000C",
+      JSON.stringify({
+        startDate: 1796101200,
+        endDate: 1798779599,
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: 170, startTime: "0:0", endTime: "-1:-1" }],
+      }),
+    );
+  });
+
+  it("adds a One-Time code as user type 5, single use, and records it unbounded; an S3's starts today on its clock", async () => {
+    const c33 = keypad(answer(0, "000c"));
+    await c33.acts.addPasscode!("Guest", "13572468", { once: true });
+    const fields = vi.mocked(c33.ff09Settings.exchange!).mock.calls[0]![2].map((f) => f.toString("hex"));
+    expect([fields[1], ...fields.slice(2, 8), fields[10]]).toEqual([
+      "05",
+      "00000000",
+      "ffffffff",
+      "ff",
+      "0000",
+      "ffff",
+      "01",
+      "00",
+    ]);
+    expect(JSON.parse(vi.mocked(c33.deviceUsers.savePassword).mock.calls[0]![2])).toMatchObject({
+      startDate: 0,
+      endDate: -1,
+    });
+
+    vi.useFakeTimers({ now: Date.parse("2026-12-21T03:00:00Z"), toFake: ["Date"] });
+    try {
+      const s3 = keypad(answer(0, "000c"), NEW_YORK, s3Ctx);
+      await s3.acts.addPasscode!("Guest", "13572468", { once: true });
+      expect(vi.mocked(s3.ff09Settings.exchange!).mock.calls[0]![2][2]!.toString("hex")).toBe("ea070c14");
+      expect(vi.mocked(s3.deviceUsers.savePassword).mock.calls[0]![2]).toBe(
+        JSON.stringify({ startDay: "EA070C14", endDay: "FFFFFFFF", week: "FF", startTime: "0000", endTime: "FFFF" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends nothing for a repeated entry it cannot send, or an S3 One-Time code with no zone", async () => {
+    const { acts, order } = keypad(answer(0, "000c"), NEW_YORK);
+    for (const entry of [
+      { starts: "2026-12-31", ends: "2026-12-01", days: ["monday"] },
+      { starts: "2026-02-30", ends: "2026-03-01", days: ["monday"] },
+      { starts: "2026-12-01T00:00", ends: "2026-12-31", days: ["monday"] },
+      { starts: "2026-12-01", ends: "2026-12-31", days: [] },
+      { starts: "2026-12-01", ends: "2026-12-31", days: ["Monday"] },
+    ]) {
+      await expect(acts.addPasscode!("Guest", "1357", entry as never)).rejects.toThrow(/not a repeated entry/);
+    }
+    expect(order).toEqual([]);
+
+    const noZone = keypad(answer(0, "000c"), undefined, s3Ctx);
+    await expect(noZone.acts.addPasscode!("Guest", "1357", { once: true })).rejects.toThrow(/zone/);
+    expect(noZone.order).toEqual([]);
+  });
+
   it("names the cloud user a refusal leaves, and sends nothing for a code or span it cannot send", async () => {
     const refused = keypad(answer(17));
     await expect(refused.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
@@ -655,7 +733,10 @@ const _passcode: Exact<
   | ((
       name: string,
       passcode: string,
-      span?: { starts: string; ends: string },
+      when?:
+        | { starts: string; ends: string }
+        | { starts: string; ends: string; days: readonly import("../../weekdays.js").Weekday[] }
+        | { once: true },
     ) => Promise<{ shortUserId: string; passwordId: string }>)
   | undefined
 > = true;

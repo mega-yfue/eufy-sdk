@@ -1,5 +1,6 @@
 import { isBluetoothLock, isClassicWifiLock, isSmartDrop, isVideoSmartLock, lockMqttWire } from "../device-family.js";
 import { DeviceType } from "../device-types.js";
+import { WEEKDAYS, type Weekday } from "../weekdays.js";
 import { u16le } from "../../core/util.js";
 import { LockPushEvent } from "../push-events.js";
 import { describeDevice } from "./access.js";
@@ -230,20 +231,24 @@ const KEYPAD_LOCKS: readonly (number | undefined)[] = [
 ];
 
 /**
- * A code's window: its frame fields `A5`–`A9` and validity `AD`, and the cloud schedule the app records for it on a
- * C33 or C30, whose instants fall on the lock's clock `tz`.
+ * A code's window: its frame's user type `A4`, fields `A5`–`A9`, single-use `AA` and validity `AD`, and the cloud
+ * schedule the app records for it on a C33 or C30, whose instants fall on the lock's clock `tz`.
  */
 interface KeypadWindow {
+  userType: number;
   fields: Buffer[];
+  singleUse: number;
   validity: number;
   schedule(tz: string | undefined): string;
 }
 
 /**
- * A permanent code's window: in the frame, start date `00000000`, end date `ffffffff`, every weekday `7f` and
- * `00:00` to no end time `ffff` (`A5`–`A9`), validity `0` (`AD`); in the cloud, the unbounded schedule.
+ * A permanent code's window: in the frame, user type `4`, start date `00000000`, end date `ffffffff`, every weekday
+ * `7f` and `00:00` to no end time `ffff` (`A5`–`A9`), single-use `0`, validity `0`; in the cloud, the unbounded
+ * schedule.
  */
 const PERMANENT: KeypadWindow = {
+  userType: 4,
   fields: [
     Buffer.from([0, 0, 0, 0]),
     Buffer.from([0xff, 0xff, 0xff, 0xff]),
@@ -251,6 +256,7 @@ const PERMANENT: KeypadWindow = {
     Buffer.from([0, 0]),
     Buffer.from([0xff, 0xff]),
   ],
+  singleUse: 0,
   validity: 0,
   schedule: () =>
     JSON.stringify({
@@ -288,9 +294,13 @@ function wallTime(text: string) {
   return { year, month, day, hour, minute, at, midnight: at - hour * 3600 - minute * 60 };
 }
 
+/** A day as the frame spells it: `u16 LE year ‖ month ‖ day`. */
+const frameDate = (t: { year: number; month: number; day: number }) =>
+  Buffer.from([t.year & 0xff, t.year >> 8, t.month, t.day]);
+
 /**
- * A Time Span's window as the app adds one: in the frame, each date as `u16 LE year ‖ month ‖ day`, every weekday
- * `ff`, each time as `[hour, minute]`, validity `2`; in the cloud, the first day's midnight and the last day's
+ * A Time Span's window as the app adds one: in the frame, each date as {@link frameDate}, every weekday `ff`, each
+ * time as `[hour, minute]`, validity `2`; in the cloud, the first day's midnight and the last day's
  * 23:59:59 as instants on the lock's clock `tz`, `periodic` 255 and the times as `HH:MM`. Throws on a bound that is
  * not a whole minute of a real date or an end not after its start; its schedule throws on a zone
  * {@link onLockClock} maps to none.
@@ -299,9 +309,10 @@ function timeSpan(span: { starts: string; ends: string }): KeypadWindow {
   const [s, e] = [wallTime(span.starts), wallTime(span.ends)];
   if (!s || !e || e.at <= s.at) throw new Error(`lock.addPasscode: ${JSON.stringify(span)} is not a time span`);
   return {
+    ...PERMANENT,
     fields: [
-      Buffer.from([s.year & 0xff, s.year >> 8, s.month, s.day]),
-      Buffer.from([e.year & 0xff, e.year >> 8, e.month, e.day]),
+      frameDate(s),
+      frameDate(e),
       Buffer.from([0xff]),
       Buffer.from([s.hour, s.minute]),
       Buffer.from([e.hour, e.minute]),
@@ -315,6 +326,63 @@ function timeSpan(span: { starts: string; ends: string }): KeypadWindow {
         timePeriods: [{ periodic: 255, startTime: span.starts.slice(11), endTime: span.ends.slice(11) }],
       }),
   };
+}
+
+/**
+ * A Repeated Entry's window as the app adds one: in the frame, each `YYYY-MM-DD` day as {@link frameDate}, the
+ * `days` as a mask in {@link WEEKDAYS} order with the top bit set (Monday, Wednesday and Friday are `aa`), all day
+ * (`0000` to `ffff`), validity `1`; in the cloud, the first day's midnight and the last day's 23:59:59 as instants on
+ * the lock's clock `tz`, `periodic` the frame's weekday byte and `0:0` to `-1:-1`. Throws on a bound that is not a
+ * real day, an end before its start, no weekday or one not in {@link WEEKDAYS}; its schedule throws on a zone
+ * {@link onLockClock} maps to none.
+ */
+function repeatedEntry(entry: { starts: string; ends: string; days: readonly Weekday[] }): KeypadWindow {
+  const [s, e] = [wallTime(`${entry.starts}T00:00`), wallTime(`${entry.ends}T00:00`)];
+  const known = entry.days.length > 0 && entry.days.every((d) => WEEKDAYS.includes(d));
+  if (!s || !e || e.at < s.at || !known)
+    throw new Error(`lock.addPasscode: ${JSON.stringify(entry)} is not a repeated entry`);
+  const week = entry.days.reduce((mask, d) => mask | (1 << WEEKDAYS.indexOf(d)), 0x80);
+  return {
+    ...PERMANENT,
+    fields: [frameDate(s), frameDate(e), Buffer.from([week]), Buffer.from([0, 0]), Buffer.from([0xff, 0xff])],
+    validity: 1,
+    schedule: (tz) =>
+      JSON.stringify({
+        startDate: onLockClock(tz, s.midnight),
+        endDate: onLockClock(tz, e.midnight + 86399),
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: week, startTime: "0:0", endTime: "-1:-1" }],
+      }),
+  };
+}
+
+/**
+ * A One-Time code's window as the app adds one: user type `5`, start date `starts`, the permanent code's end date
+ * and times, every weekday `ff`, single-use `1`, validity `0`; in the cloud, the unbounded schedule.
+ */
+const oneTime = (starts: Buffer): KeypadWindow => ({
+  ...PERMANENT,
+  userType: 5,
+  fields: [
+    starts,
+    Buffer.from([0xff, 0xff, 0xff, 0xff]),
+    Buffer.from([0xff]),
+    Buffer.from([0, 0]),
+    Buffer.from([0xff, 0xff]),
+  ],
+  singleUse: 1,
+});
+
+/**
+ * Today on the lock's clock `tz`, as {@link frameDate}: the latest day whose midnight there has begun. Throws on a
+ * zone {@link onLockClock} maps to none.
+ */
+function lockToday(tz: string | undefined): Buffer {
+  const now = Date.now() / 1000;
+  const utcToday = Math.floor(now / 86400) * 86400;
+  const midnight = [utcToday + 86400, utcToday, utcToday - 86400].find((m) => onLockClock(tz, m) <= now)!;
+  const d = new Date(midnight * 1000);
+  return frameDate({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() });
 }
 
 /**
@@ -333,11 +401,19 @@ function famiLockSchedule({ fields: [startDay, endDay, week, startTime, endTime]
 }
 
 /**
+ * When a keypad code admits its holder, on the lock's own clock: wall times `YYYY-MM-DDTHH:MM` for a Time Span, days
+ * `YYYY-MM-DD` and the weekdays for a Repeated Entry, `once` for a One-Time code.
+ */
+type KeypadValidity =
+  { starts: string; ends: string } | { starts: string; ends: string; days: readonly Weekday[] } | { once: true };
+
+/**
  * Add a keypad code as the app does: the cloud creates the user and assigns its short id, the lock stores the code
  * under it and answers the code's password id in `a1`, and the cloud records that id in upper-case hex with the
- * window's schedule as `spell` writes it. The frame's fields are the code in ASCII, user type `4`, the window's
- * `A5`–`A9`, `0`, the name, the short id and the window's validity. The window is {@link PERMANENT}, or the
- * {@link timeSpan} `span` gives. A code, span or schedule that cannot be sent rejects before anything is sent. An
+ * window's schedule as `dialect` writes it. The frame's fields are the code in ASCII, the window's user type,
+ * `A5`–`A9` and single-use flag, the name, the short id and the window's validity. The window is {@link PERMANENT},
+ * or the {@link timeSpan}, {@link repeatedEntry} or {@link oneTime} `when` asks for, a One-Time code starting on the
+ * day `dialect` gives. A code, window or schedule that cannot be sent rejects before anything is sent. An
  * add the lock does not answer in time is read back under the short id, the password id the lock answers an add
  * with: the code there completes the add. A failure after the user is created names it, and what the lock may hold;
  * a lock refusal leaves it holding no code, as the app does.
@@ -347,19 +423,25 @@ async function addPasscode(
   exchange: NonNullable<Ff09SettingsReader["exchange"]>,
   name: string,
   passcode: string,
-  span: { starts: string; ends: string } | undefined,
-  spell: (window: KeypadWindow) => string,
+  when: KeypadValidity | undefined,
+  dialect: { schedule(window: KeypadWindow): string; oneTimeStarts(): Buffer },
 ): Promise<{ shortUserId: string; passwordId: string }> {
   if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
-  const window = span ? timeSpan(span) : PERMANENT;
-  const schedule = spell(window);
+  const window = !when
+    ? PERMANENT
+    : "once" in when
+      ? oneTime(dialect.oneTimeStarts())
+      : "days" in when
+        ? repeatedEntry(when)
+        : timeSpan(when);
+  const schedule = dialect.schedule(window);
   const shortUserId = await users.addUser(name);
   const remains = `cloud user ${shortUserId} remains`;
   const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
     Buffer.from(passcode, "ascii"),
-    Buffer.from([4]),
+    Buffer.from([window.userType]),
     ...window.fields,
-    Buffer.from([0]),
+    Buffer.from([window.singleUse]),
     Buffer.from(name, "utf8"),
     Buffer.from(shortUserId, "hex"),
     Buffer.from([window.validity]),
@@ -541,24 +623,26 @@ export const LOCK_MEMBERS = {
   ),
 
   /**
-   * Add a keypad code for a new user on a Smart Lock C33 or C30 or a FamiLock S3: permanent, or within `span`, wall
-   * times `YYYY-MM-DDTHH:MM` on the lock's own clock. Answers the user's short id and the code's password id.
+   * Add a keypad code for a new user on a Smart Lock C33 or C30 or a FamiLock S3: permanent, or as `when` asks, on
+   * the lock's own clock — a Time Span, a Repeated Entry or a One-Time code. An S3's One-Time code starts today on
+   * that clock, as the app adds one. Answers the user's short id and the code's password id.
    */
   addPasscode: provided(
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
-      const spell = !KEYPAD_LOCKS.includes(ctx.deviceType)
+      const tz = ctx.deviceTimezone;
+      const dialect = !KEYPAD_LOCKS.includes(ctx.deviceType)
         ? undefined
         : ctx.deviceType === DeviceType.LOCK_85V0
-          ? famiLockSchedule
-          : (window: KeypadWindow) => window.schedule(ctx.deviceTimezone);
-      return spell && exchange
-        ? (name: string, passcode: string, span?: { starts: string; ends: string }) =>
-            addPasscode(users, exchange, name, passcode, span, spell)
+          ? { schedule: famiLockSchedule, oneTimeStarts: () => lockToday(tz) }
+          : { schedule: (window: KeypadWindow) => window.schedule(tz), oneTimeStarts: () => Buffer.alloc(4) };
+      return dialect && exchange
+        ? (name: string, passcode: string, when?: KeypadValidity) =>
+            addPasscode(users, exchange, name, passcode, when, dialect)
         : undefined;
     },
-    "Add a keypad passcode for a new user: permanent, or within a time span.",
+    "Add a keypad passcode for a new user: permanent, within a time span, on repeated weekdays, or once.",
   ),
 
   /**
