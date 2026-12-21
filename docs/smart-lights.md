@@ -58,7 +58,7 @@ const effects = await listLightEffects(eufy.api);
 // → [{ lightId: 10474, name: "Presidents Day", colors: "ff0000|…", buildable: true }, …]
 
 const usable = effects.filter((e) => e.buildable);
-await light.setEffect(usable[0].lightId);
+await light.setEffect?.(usable[0].lightId); // absent where the description lists no light_effect_id
 ```
 
 `listLightEffects(eufy.api)` returns one entry per catalogue effect across the app's category tabs

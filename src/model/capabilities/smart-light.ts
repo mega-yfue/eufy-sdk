@@ -2,7 +2,6 @@ import type { CapabilityModule, InboundSignal, CapabilityEvent, DecodedState, Ca
 import type { Command } from "../../core/contracts.js";
 import { method, propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import { asBool, clamp } from "../../core/util.js";
-import { described } from "./thing-description.js";
 
 /**
  * `smart_light` — the `eufy_life` smart-lighting line's baseline (e.g. T8L02 "Permanent Outdoor
@@ -368,20 +367,16 @@ export const SMART_LIGHT_MEMBERS = {
   },
 
   /**
-   * Gated on the product's description listing `light_effect_id`, not on a value, and carrying no
-   * description: it refuses off that gate for a reason a generated message cannot give, and its id
-   * names an entry in a catalog that only exists at runtime, so a generated control would have no domain
-   * to offer. Neither is a property write, so it keeps its own signature.
+   * Present where the product's description lists `light_effect_id`. Its id names an entry in a catalog
+   * that only exists at runtime, so a generated control would have no domain to offer; not a property
+   * write, so it keeps its own signature.
    */
   setEffect: method(
-    ({ ctx, sink }) =>
+    ({ sink }) =>
       (lightId: number): Promise<void> =>
-        described("light_effect_id")(ctx)
-          ? sink.dispatch(presetCommand(lightId))
-          : Promise.reject(
-              new Error(`model ${ctx.model ?? "unknown"} lists no light_effect_id; no light-effect write is sent`),
-            ),
+        sink.dispatch(presetCommand(lightId)),
     "Select a light-effect gallery entry by its catalog id. Colours are an RGBCW approximation, exact on primaries.",
+    (ctx) => !!ctx.things?.properties.light_effect_id,
   ),
 
   /**
@@ -410,7 +405,7 @@ export const SMART_LIGHT_MEMBERS = {
         return sink.dispatch(colorCommand(color, segmentCount));
       },
     "Set one plain RGB colour across all reported segments. Preserves configured brightness; completion acknowledges publication, not observed colour.",
-    described("light_length"),
+    (ctx) => !!ctx.things?.properties.light_length,
   ),
 } as const satisfies Members;
 

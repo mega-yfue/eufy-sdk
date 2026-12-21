@@ -307,7 +307,7 @@ describe("smart_light write path", () => {
   });
 
   it("setEffect emits the transport-neutral preset intent, carrying both feature ids", async () => {
-    const { acts, sent } = spy({ model: "T8L02" });
+    const { acts, sent } = spy({ model: "T8L02", things: lists("light_effect_id") });
     await acts.setEffect!(10474);
     expect(sent[0]).toEqual({
       kind: "mqtt-dp-preset",
@@ -318,13 +318,11 @@ describe("smart_light write path", () => {
     });
   });
 
-  it("setEffect sends on any light whose description lists light_effect_id, and rejects on one that does not", async () => {
+  it("setEffect sends on any light whose description lists light_effect_id, and is absent on one that does not", async () => {
     const listed = spy({ model: "T0000", things: lists("light_effect_id") });
     await listed.acts.setEffect!(10474);
     expect(listed.sent).toHaveLength(1);
-    const { acts, sent } = spy({ model: "T0000", things: lists("light_length") });
-    await expect(acts.setEffect!(10474)).rejects.toThrow(/lists no light_effect_id/i);
-    expect(sent).toHaveLength(0); // nothing dispatched to the wire
+    expect(spy({ model: "T0000", things: lists("light_length") }).acts.setEffect).toBeUndefined();
   });
 
   it("setColor emits one color-only intent from RGB and reported segment evidence", async () => {
@@ -359,6 +357,11 @@ describe("smart_light write path", () => {
     const { acts, sent } = colorSpy(lists("light_effect_id"), 10);
     expect(acts.setColor).toBeUndefined();
     expect(sent).toHaveLength(0);
+  });
+
+  it("offers neither light write on a light whose description was not fetched", () => {
+    expect(colorSpy(undefined, 10).acts.setColor).toBeUndefined();
+    expect(spy({ model: "T0000", things: undefined }).acts.setEffect).toBeUndefined();
   });
 
   it.each([undefined, 0, -1, 1.5, 255])(
@@ -410,8 +413,8 @@ const _setBrightness: Exact<Parameters<typeof light.setBrightness>[0], number> =
 // A momentary action takes nothing and answers nothing.
 const _refresh: Exact<typeof light.refreshState, () => Promise<void>> = true;
 
-// The model-gated write is a method, so it keeps its own signature rather than a value setter's.
-const _setEffect: Exact<typeof light.setEffect, (lightId: number) => Promise<void>> = true;
+// The described writes are methods, so they keep their own signatures rather than a value setter's.
+const _setEffect: Exact<typeof light.setEffect, ((lightId: number) => Promise<void>) | undefined> = true;
 const _setColor: Exact<typeof light.setColor, ((color: RgbColor) => Promise<void>) | undefined> = true;
 const _rgb: Exact<RgbColor, { red: number; green: number; blue: number }> = true;
 
