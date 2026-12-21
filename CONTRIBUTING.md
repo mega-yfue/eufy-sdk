@@ -15,7 +15,7 @@ Contributions are provided under that same license (inbound = outbound).
 ## Setup
 
 ```bash
-nvm use                 # Node 24.5.0 (see .nvmrc) — required, not just recommended
+nvm use                 # Node 24.24.0 (see .nvmrc) — required, not just recommended
 npm install
 npm run build           # tsc → dist/ (ESM)
 npm test                # vitest (offline, synthetic fixtures)
@@ -109,10 +109,11 @@ your branch  ──PR──▶  beta-1.2.0  ──every push──▶  npm 1.2.0
 
 The intent is that code ships as an installable prerelease before it ships as a stable one. Beta
 branches live in this repository and maintainers cut them from `main`; a fork's branch named
-`beta-X.Y.Z` is still a feature branch and is refused like one. **Every push to a beta triggers a
-publish**, so it is a staging branch, not a scratchpad. Each of those publishes
-waits for a maintainer to approve the deployment, so nothing leaves for npm unattended; a run sitting
-at "waiting" is that, not a stuck job.
+`beta-X.Y.Z` is still a feature branch and is refused like one. **Every push to a beta that changes
+the runtime publishes**, with no approval, so it is a staging branch, not a scratchpad. A push touching
+only docs, specs or `.github/` ships with the next one that does, and a new beta branch ships no
+`beta.0` until its first runtime change. The workflow comments "Released in `X.Y.Z-beta.N`." on each
+pull request and the issues it closes, sets the milestone `X.Y.Z`, and the stable release closes them.
 
 `alpha-X.Y.Z` branches work the same way and publish to the `alpha` dist-tag, but they cannot merge
 into `main` — they are for trying something out, not for staging a release.
@@ -165,7 +166,7 @@ Three things worth knowing before you cut one:
 - **A failed release burns its number, permanently.** Immutable releases mean a tag that has ever
   belonged to a release can never be reused, even after deleting both. Never retry a release on the
   same version — fix forward and bump.
-- **Prereleases come from a branch**, not a tag: push `beta-1.2.3` or `alpha-1.2.3` and each push
+- **Prereleases come from a branch**, not a tag: push `beta-1.2.3` or `alpha-1.2.3` and each runtime push
   publishes `1.2.3-beta.N` on that dist-tag, with N continuing from the registry.
 
 ## Working with AI agents
