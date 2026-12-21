@@ -36,6 +36,12 @@ function isRefusal(err: unknown): boolean {
   return Array.isArray(granted) && granted.some((g) => typeof g === "number" && (g & SUBACK_FAILURE) !== 0);
 }
 
+/** How long a SUBSCRIBE waits for its SUBACK, the app's `SUBACK_TIMEOUT_MILLIS`. */
+const SUBACK_TIMEOUT_MS = 10_000;
+
+/** The rejection of a subscribe whose SUBACK did not come back within {@link SUBACK_TIMEOUT_MS}. */
+const SUBACK_LOST = new Error(`no SUBACK within ${SUBACK_TIMEOUT_MS} ms`);
+
 /**
  * Per-user mTLS credentials as returned by get_user_mqtt_info.
  *
@@ -84,7 +90,11 @@ export interface SecureMqttOptions {
    * `attempts` (4, 64, 10 in the app). Replaces {@link reconnectPeriod} when set.
    */
   backoff?: { minS: number; maxS: number; attempts: number };
-  /** Retry every refused device topic this often until granted, as the app's `checkSubFail` does every 5000 ms. */
+  /**
+   * Retry every refused device topic this often until granted, as the app's `checkSubFail` does every 5000 ms.
+   * Set, a device's cmd topic whose first SUBACK is not back in {@link SUBACK_TIMEOUT_MS} is resubscribed at once,
+   * then retried the same way.
+   */
   resubscribeMs?: number;
   /** Diagnostics sink. Omit for silence. */
   logger?: Logger;
@@ -224,8 +234,9 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    */
   async subscribeDevice(device: EufyDevice): Promise<void> {
     const topics = [...subscribeTopics(device)];
-    const { denied } = await this.subscribeEach(topics);
+    const { denied, lost } = await this.subscribeEach(topics, topics[0]);
     this.retryRefused(denied);
+    this.retryRefused(lost, true);
     const scope = this.o.credentials.app_name ?? "default";
     if (denied.length === topics.length) {
       throw new Error(
@@ -261,22 +272,42 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    * four-leg line. They are sent concurrently, so the wall-clock cost is one round trip. Folding them
    * back into one request brings back the lost resubscription.
    */
-  private async subscribeEach(topics: readonly string[]): Promise<{ granted: string[]; denied: string[] }> {
+  private async subscribeEach(
+    topics: readonly string[],
+    timed?: string,
+  ): Promise<{ granted: string[]; denied: string[]; lost: string[] }> {
     const client = this.client;
     if (!client) throw new Error("SecureMqtt not connected");
-    const outcomes = await Promise.allSettled(topics.map((topic) => client.subscribeAsync(topic, { qos: 1 })));
+    const outcomes = await Promise.allSettled(topics.map((topic) => this.subscribeOne(client, topic, topic === timed)));
     const granted: string[] = [];
     const denied: string[] = [];
+    const lost: string[] = [];
     outcomes.forEach((outcome, i) => {
       const topic = topics[i]!;
       if (outcome.status === "fulfilled") {
         granted.push(topic);
         return;
       }
+      if (outcome.reason === SUBACK_LOST) {
+        this.logger.warn(`[smqtt] subscribe ${topic}: ${SUBACK_LOST.message}`);
+        lost.push(topic);
+        return;
+      }
       if (!isRefusal(outcome.reason)) throw outcome.reason;
       denied.push(topic);
     });
-    return { granted, denied };
+    return { granted, denied, lost };
+  }
+
+  /** One SUBSCRIBE, rejected with {@link SUBACK_LOST} after {@link SUBACK_TIMEOUT_MS} when `timed` and the retry is on. */
+  private async subscribeOne(client: MqttClient, topic: string, timed: boolean): Promise<unknown> {
+    const sub = client.subscribeAsync(topic, { qos: 1 });
+    if (!timed || !this.o.resubscribeMs) return await sub;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lost = new Promise<never>(
+      (_resolve, reject) => (timer = setTimeout(() => reject(SUBACK_LOST), SUBACK_TIMEOUT_MS)),
+    );
+    return await Promise.race([sub, lost]).finally(() => clearTimeout(timer));
   }
 
   /**
@@ -295,12 +326,15 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
     await this.client.publishAsync(topic, body, { qos: opts.qos ?? 1 });
   }
 
-  /** Queue `topics` for the periodic resubscribe, starting it when the option asks for one. */
-  private retryRefused(topics: readonly string[]): void {
+  /**
+   * Queue `topics` for the periodic resubscribe, starting it when the option asks for one. `now` also resubscribes
+   * them at once when no round is running, as the app's `checkSubFail` retries before its first wait.
+   */
+  private retryRefused(topics: readonly string[], now = false): void {
     const every = this.o.resubscribeMs;
     if (!every || !topics.length) return;
     for (const topic of topics) this.refused.add(topic);
-    this.resubscribe ??= setInterval(() => {
+    const retry = (): void => {
       if (!this.client) return;
       void this.subscribeEach([...this.refused]).then(
         ({ granted }) => {
@@ -309,7 +343,9 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
         },
         (e: unknown) => this.logger.debug(`[smqtt] resubscribe failed: ${e instanceof Error ? e.message : e}`),
       );
-    }, every);
+    };
+    if (now && !this.resubscribe) retry();
+    this.resubscribe ??= setInterval(retry, every);
     this.resubscribe.unref?.();
   }
 
