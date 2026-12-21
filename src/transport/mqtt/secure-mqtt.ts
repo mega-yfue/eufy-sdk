@@ -12,6 +12,7 @@
  * classifyDevice.
  */
 import { EventEmitter } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { MqttClient } from "mqtt";
 import { loadMqtt } from "./engine.js";
 import type { EufyDevice, RealtimeMessage, RealtimeTransport } from "../../core/types.js";
@@ -117,6 +118,8 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
   private readonly o: SecureMqttOptions;
   /** Device topics the broker refused, retried every {@link SecureMqttOptions.resubscribeMs}. */
   private readonly refused = new Set<string>();
+  /** Security devices by serial whose last subscribe got no grant, subscribed again before a publish to them. */
+  private readonly unsubscribed = new Map<string, EufyDevice>();
   private resubscribe?: ReturnType<typeof setInterval>;
   private readonly logger: Logger;
   /** Reconnect attempts since the last connect, against {@link SecureMqttOptions.backoff}. */
@@ -233,6 +236,7 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    * state channel but refuses (say) a business leg still works.
    */
   async subscribeDevice(device: EufyDevice): Promise<void> {
+    if (device.category === "eufy_security") this.unsubscribed.set(device.sn, device);
     const topics = [...subscribeTopics(device)];
     const { denied, lost } = await this.subscribeEach(topics, topics[0]);
     this.retryRefused(denied);
@@ -244,6 +248,7 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
           `this line's topics are granted to a different scope (${denied.join(", ")})`,
       );
     }
+    this.unsubscribed.delete(device.sn);
     for (const topic of denied) {
       this.emit("error", new Error(`subscribe ${device.sn}: "${topic}" denied on credential scope "${scope}"`));
     }
@@ -320,9 +325,15 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    * pattern. What actually matters is landing on the broker cluster the device's session lives on
    * (`ensureSecurityMqttFor` — a lock's is the `security-mqtt-*` cluster, which shares no routing with
    * the `aiot-mqtt-*` one).
+   *
+   * A security device left unsubscribed is subscribed first, waited on for 1 s at most and published to whatever
+   * the outcome, as the app's `SecurityMqttService.doPublish` runs `ensureSubscribed`.
    */
   async publish(topic: string, body: string | Buffer, opts: { qos?: 0 | 1 | 2 } = {}): Promise<void> {
     if (!this.client) throw new Error("SecureMqtt not connected");
+    const device = this.unsubscribed.get(parseSecureTopic(topic)?.sn ?? "");
+    if (device)
+      await Promise.race([this.subscribeDevice(device).catch(() => {}), sleep(1000, undefined, { ref: false })]);
     await this.client.publishAsync(topic, body, { qos: opts.qos ?? 1 });
   }
 
