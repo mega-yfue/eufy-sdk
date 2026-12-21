@@ -22,7 +22,6 @@
  * client instead, so several cameras on one station stream at once.
  */
 import { createECDH, randomInt } from "node:crypto";
-import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   CommandResultError,
@@ -491,7 +490,6 @@ export class RtcCommandRouter {
   private async loggedIn(sn: string, st: Station, deadline: AbortSignal, signal?: AbortSignal): Promise<void> {
     try {
       await abortable(st.ready, deadline);
-      if (!st.signal.loggedIn) await once(st.signal, "login", { signal: deadline });
     } catch (e) {
       if (signal?.aborted) throw signal.reason;
       if (!deadline.aborted) throw e;

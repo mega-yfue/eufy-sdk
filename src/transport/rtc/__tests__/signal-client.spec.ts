@@ -376,21 +376,6 @@ describe("RtcSignalClient servers", () => {
     expect(regs[1]!.socket).not.toBe(regs[0]!.socket);
   });
 
-  it("logs in again when the server refuses a call with 480", async () => {
-    const hangups = await failover();
-    expect(client.loggedIn).toBe(true);
-    const { uuid } = client.call(6);
-    const call = sent.at(-1)!;
-    const h = rtcHeader({ kind: 2, sn: SN, seq: 1, route: 0, ts: TS });
-    [h[13], h[14]] = [6, 1];
-    h.writeUInt16LE(480, 16);
-    const n = sent.length;
-    call.socket.emit("message", wrapRtcPacket(rtcPacket(h, 7, callBody(uuid, "station"))));
-    expect(hangups).toEqual([uuid]);
-    expect(client.loggedIn).toBe(false);
-    expect(sent.slice(n).map((s) => s.kind)).toEqual([1]);
-  });
-
   it("30 s of CALLs without Trying since the last login rediscover from the DNS server", async () => {
     await failover();
     unanswered(5_000);

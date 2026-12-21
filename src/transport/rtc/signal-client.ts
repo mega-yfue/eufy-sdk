@@ -59,8 +59,9 @@
  * 6. Answers on that socket, by status: 100 Trying = `turn`, once; 200 = `ftv`, `pbsdp` (else `transport_caps`) and
  *    `turn` if no Trying came, then once per session the ack (kind 3, fresh ts and seq, byte 43 echoed, body =
  *    {@link callBodyHead}). Any other status deletes only the session, unless header byte 13 is in 4..8: then 480
- *    hangs the call up and logs in again with a bare reg, because the server answers 480 to a call made under a login
- *    it no longer holds; 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
+ *    is a call made under a login the server no longer holds: the client logs in again with a bare reg and, once that
+ *    login lands, places the call again under it, keeping its uuid and `sdp_info`. A second 480, or one after Trying,
+ *    hangs the call up. 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
  * 7. A station INFO (kind 4) request is answered 200 with its own header: for a session of ours its whole body,
  *    twice 15 ms apart; otherwise the body head, once, on the signalling socket. A PM session reads `sdp` once
  *    (`ice-u`, `ice-p`, `asc`, `vsc`, `sg`, `sgc`) and `candidate`, one per host / srflx / relay.
@@ -175,6 +176,8 @@ const SWITCH_GAP_MS = 3_000;
 
 interface RtcCall {
   type: number;
+  /** The call's `sdp_info`, kept so the call can be placed again with the same credentials. */
+  info: Buffer;
   packet: Buffer;
   socket: Socket;
   /** The server the call went to. */
@@ -188,6 +191,8 @@ interface RtcCall {
   acked?: boolean;
   sdp?: boolean;
   up?: boolean;
+  /** Refused with 480 and waiting for a new login to be placed again, or already placed again once. */
+  redial?: "waiting" | "done";
   candidates: Set<string>;
 }
 
@@ -201,7 +206,8 @@ export interface RtcSignalEvents {
   /** The station's 200, once per session. */
   answer: [uuid: string, answer: { ftv?: number; transportCaps?: number }];
   busy: [uuid: string];
-  hangup: [uuid: string];
+  /** A call ended: hung up by the station, not answered in time, or refused again after a new login (`status` 480). */
+  hangup: [uuid: string, status?: number];
   /** A PM session's remote description lines, once. */
   sdp: [uuid: string, sdp: RtcRemoteSdp];
   candidate: [uuid: string, candidate: string];
@@ -294,23 +300,46 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     this.socket.close();
   }
 
-  /** Whether the client is logged in. It isn't while a login is in progress, for example after a call was refused. */
-  get loggedIn(): boolean {
-    return this.registered;
-  }
-
   /** Call the station on a PRIV1 or PM channel; `flag` is `sdp_info` byte 2. */
   call(type: number, flag = 1): { uuid: string } & RtcCallSdp {
-    const { sn, did, lic, userId = "", appId = "" } = this.opts;
+    const { sn, did, lic, appId = "" } = this.opts;
     const uuid = callUuid(type, sn, appId, did, lic);
     const s = this.calls.size
       ? this.endpoint
       : (this.choose(1) ?? (this.add(1, 0, this.mAddr, false), this.choose(1)!));
     if (s.ip !== this.endpoint.ip) [this.endpoint, this.tm.s] = [s, { ...s }];
+    const { info, ...sdp } = sdpInfo(flag);
+    const c: RtcCall = {
+      type,
+      info,
+      packet: this.callPacket(uuid, type, info),
+      socket: this.callSocket(type),
+      host: s.ip,
+      start: Math.floor(Date.now() / 1000),
+      session: true,
+      candidates: new Set(),
+    };
+    this.calls.set(uuid, c);
+    this.repeatCall(c, Date.now());
+    const wait = NOREPLY_WAIT_S[Math.min(this.fo.rounds, 2)]!;
+    c.noReply = setTimeout(
+      () => {
+        if (c.trying) return;
+        this.callTimeout();
+        this.hangup(uuid);
+        this.emit("hangup", uuid);
+      },
+      (c.start + wait) * 1000 - Date.now(),
+    );
+    return { uuid, ...sdp };
+  }
+
+  /** A sealed CALL for `uuid` under the current login, its attach the call JSON with `info` as `sdp_info`. */
+  private callPacket(uuid: string, type: number, info: Buffer): Buffer {
+    const { userId = "", appId = "" } = this.opts;
     const header = this.request(RtcKind.CALL, 2, callCount++ & 0xff);
     header[18] = 1;
     const ts = header.readUInt32LE(8);
-    const { info, ...sdp } = sdpInfo(flag);
     const json = JSON.stringify({
       account: createHash("md5")
         .update(`0${userId}${ts | 0}`)
@@ -327,30 +356,8 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       token: rtcEncrypt(this.didLic(), this.sessionKey, ts).toString("base64"),
     });
     const attach = rtcEncrypt(Buffer.from(json), this.sessionKey, ts);
-    const packet = rtcPacket(header, RtcBody.CALL, callBody(uuid, this.contactId, attach));
-    const c: RtcCall = {
-      type,
-      packet,
-      socket: this.callSocket(type),
-      host: s.ip,
-      start: Math.floor(Date.now() / 1000),
-      session: true,
-      candidates: new Set(),
-    };
-    this.calls.set(uuid, c);
     this.track(header);
-    this.repeatCall(c, Date.now());
-    const wait = NOREPLY_WAIT_S[Math.min(this.fo.rounds, 2)]!;
-    c.noReply = setTimeout(
-      () => {
-        if (c.trying) return;
-        this.callTimeout();
-        this.hangup(uuid);
-        this.emit("hangup", uuid);
-      },
-      (c.start + wait) * 1000 - Date.now(),
-    );
-    return { uuid, ...sdp };
+    return rtcPacket(header, RtcBody.CALL, callBody(uuid, this.contactId, attach));
   }
 
   /**
@@ -461,6 +468,17 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private slot(type: number, protocol: number, ip: string): string {
     const key = this.key(type, protocol, ip);
     return [...this.map.keys()].find((k) => k.startsWith(key)) ?? key;
+  }
+
+  /** Place each call the server refused with 480 again, once, under the new login, keeping its uuid and `sdp_info`. */
+  private redialRefused(): void {
+    for (const [uuid, c] of this.calls) {
+      if (c.redial !== "waiting") continue;
+      c.redial = "done";
+      c.session = true;
+      c.packet = this.callPacket(uuid, c.type, c.info);
+      this.repeatCall(c, Date.now());
+    }
   }
 
   /** `rtc_server_manager_add`: a new record unless its key is taken; `emit` stores it as `rtc_signal_add_server` does. */
@@ -675,10 +693,13 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     if (status !== 100 && status !== 200) {
       c.session = false;
       if (header[13]! < 4 || header[13]! > 8) return;
-      if (status === 480) {
-        this.hangup(uuid);
-        this.emit("hangup", uuid);
+      if (status === 480 && !c.trying && c.redial === undefined) {
+        clearTimeout(c.timer);
+        c.redial = "waiting";
         this.retryLogin(false);
+      } else if (status === 480) {
+        this.hangup(uuid);
+        this.emit("hangup", uuid, 480);
       } else if (status === 486) {
         clearTimeout(c.timer);
         this.emit("busy", uuid);
@@ -802,6 +823,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       const { sessionKey: aes, contactId, host: addr, authTimestamp } = this;
       Object.assign(this.cache, { aes, contactId, addr, authTimestamp });
       this.emit("token", { ...this.cache });
+      this.redialRefused();
     }
   }
 }

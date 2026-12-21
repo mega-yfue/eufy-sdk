@@ -82,7 +82,6 @@ const CALL: RtcCallSdp = {
 /** Fake native layers: a signal client that logs in at once, a connected data channel, a connected PM ICE. */
 function layers(onFrame?: RtcCommandRouterDeps["onFrame"], sessionPerCamera?: boolean) {
   const signal = Object.assign(new EventEmitter(), {
-    loggedIn: true,
     start: vi.fn(async () => void queueMicrotask(() => signal.emit("login", "contact"))),
     call: vi.fn(() => ({ uuid: "pm-call", ...CALL })),
     hangup: vi.fn(),
@@ -295,21 +294,6 @@ describe("RtcCommandRouter on the native layers", () => {
     await router.dispatchCommand(ROUTE, cmd);
     expect(priv1).toHaveBeenCalledTimes(6);
     vi.restoreAllMocks();
-    router.close();
-  });
-
-  it("waits for the station to log in again before placing a call", async () => {
-    const { router, signal, agent } = layers();
-    await router.dispatchCommand(ROUTE, { kind: "set-param", param: 1145, value: 1, channel: 3 });
-    signal.loggedIn = false;
-    const starting = router.mediaProviderFor(ROUTE).live();
-    await new Promise((r) => setTimeout(r, 20));
-    expect(signal.call).not.toHaveBeenCalledWith(6);
-    signal.loggedIn = true;
-    signal.emit("login", "contact");
-    await vi.waitFor(() => expect(signal.call).toHaveBeenCalledWith(6));
-    showView(agent);
-    (await starting).stop();
     router.close();
   });
 
