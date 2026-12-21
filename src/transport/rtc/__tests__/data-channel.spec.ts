@@ -136,6 +136,20 @@ describe("RtcDataChannel commands", () => {
     await expect(notified).resolves.toEqual([1700, Buffer.from("hello")]);
   });
 
+  it("sends the params read 1103 in the clear on a sealing station, as the app's sender frames it", async () => {
+    const seen: Buffer[] = [];
+    const { channel } = station(
+      true,
+      true,
+      (d) => (seen.push(d), [stationMessage(1, frame(1103, Buffer.alloc(4)), true)]),
+    );
+    const body = Buffer.from("ff00000087030000", "hex");
+    await channel.command(1103, body, 255);
+    const f = seen[0]!;
+    expect([f.readUInt16LE(4), f.readUInt32LE(6), f[10], f[12], f[13]]).toEqual([1103, 8, 1, 255, 0]);
+    expect(f.subarray(16)).toEqual(body);
+  });
+
   it("runs the KCP detect: the bare 1139 every second, closed when the station stays silent for 8 s", async () => {
     vi.useFakeTimers();
     try {

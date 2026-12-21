@@ -376,13 +376,14 @@ export class DeviceRegistry {
     await this.loadThings(seen);
     this.lastRefreshPartial = partial;
     this.listFetchedAtMs = Date.now();
-    if (readParams) this.onListFetched?.([...seen.values()]);
+    const fetched = [...seen.values()];
     if (partial) for (const prev of this.devices) if (!seen.has(prev.sn)) seen.set(prev.sn, prev);
     this.devices = [...seen.values()];
     // Device list changed → drop stale (station,channel)→caps and serial→caps entries. Params feed
     // capability resolution, so a refresh can legitimately change a device's capability set.
     this.frameCapsCache.clear();
     this.deviceCapsCache.clear();
+    if (readParams) this.onListFetched?.(fetched);
     return this.devices;
   }
 

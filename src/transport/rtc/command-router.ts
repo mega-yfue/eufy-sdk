@@ -35,7 +35,7 @@ import {
   type AbortableCall,
 } from "../../core/contracts.js";
 import type { Logger } from "../../core/logger.js";
-import { speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
+import { GET_PARAMS_BODY, speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
 import { P2PDataType, parseDataFrameHeader } from "../p2p/codec.js";
 import { CommandType } from "../p2p/commands.js";
@@ -317,6 +317,16 @@ export class RtcCommandRouter {
       const url = body.toString("latin1").split("\0")[0]!;
       return head[12] === channel && url.startsWith("rtsp://") ? url : undefined;
     });
+  }
+
+  /**
+   * The app's params read (`getParams`) over RTC: 1103 with {@link GET_PARAMS_BODY} `[u32 mValue][u32 mValueSub]` on
+   * `channel`, as the app's RTC sender frames 1103 in a case of its own. The station's camera-info notify answers it
+   * ({@link RtcCommandRouterDeps.onFrame}); the reply only carries a code.
+   */
+  async getParams(route: RtcRoute, channel: number): Promise<void> {
+    const data = await this.dataChannel(route);
+    await data.command(CommandType.CMD_CAMERA_INFO, GET_PARAMS_BODY, channel);
   }
 
   /**
