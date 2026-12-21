@@ -16,6 +16,7 @@ import type {
   Command,
   Ff09Identity,
   AutoLockSnapshot,
+  Ff09Reply,
   MediaProvider,
   RecordingDownload,
   AacEncoder,
@@ -48,12 +49,15 @@ import {
   buildFf09QueryFrame,
   buildFf09AutolockSetFrame,
   buildFf09TlvFrame,
+  buildFf09CommandFrame,
   decryptFf09Frame,
   parseFf09SettingsResponse,
   decodeFf09AutoLockSnapshot,
   ff09ReplyKeyTime,
   ff09TransferPayload,
   CMD_TRANSFER_PAYLOAD,
+  type Ff09CommandFrameInput,
+  type Ff09Frame,
 } from "../ff09.js";
 import { P2PDataType, stationCloudAddresses } from "./codec.js";
 import { P2P_ENVELOPE } from "./envelope.js";
@@ -2396,7 +2400,7 @@ export class P2PCommandRouter {
     const resolved = await this.resolveSession(sn);
 
     // ── 1. GET current settings, matched back by keyTime (shared with getAutoLockState — see helper). ──
-    const getReply = await this.fetchFf09SettingsGetReply(sn, cmd, resolved);
+    const getReply = await this.awaitFf09Reply(sn, cmd, resolved);
 
     // ── 2+3. Decrypt the reply, preserve A7/A8 + delay, build the SET frame (shared with the MQTT
     //         sibling — see buildFf09AutolockSetFrame), then send it fire-and-forget. ──────────────
@@ -2419,23 +2423,25 @@ export class P2PCommandRouter {
   }
 
   /**
-   * Shared GET-and-wait step behind both {@link sendFf09Autolock} (which reads to preserve A7/A8 across
-   * a write) and {@link getAutoLockState} (which reads for its own sake) — extracted so the two don't
-   * drift on the arm-before-send / listener-leak / keyTime-matching machinery. Arms a
-   * `session.on("data", …)` listener BEFORE sending the GET (same ordering as {@link p2pQuery}); the
+   * Shared send-and-wait step behind {@link sendFf09Autolock} (which reads to preserve A7/A8 across
+   * a write), {@link getAutoLockState} (which reads for its own sake) and {@link exchangeFf09} — extracted so
+   * they don't drift on the arm-before-send / listener-leak / keyTime-matching machinery. Sends `query`, the
+   * settings GET unless given another frame, named `what` in the timeout error. Arms a
+   * `session.on("data", …)` listener BEFORE sending (same ordering as {@link p2pQuery}); the
    * `cleanup`/`onData`/`timer` are hoisted out of the Promise executor so the try/catch can tear the
    * listener down if the send itself throws (without it a send failure would leak `onData` on the
    * long-lived shared session for the full timeout window). Matches the reply by inner
-   * `cmd === CMD_TRANSFER_PAYLOAD` AND `payload.time` (a hex string live) equal to the GET's own
+   * `cmd === CMD_TRANSFER_PAYLOAD` AND `payload.time` (a hex string live) equal to the frame's own
    * keyTime. Throws if no matching reply arrives within {@link FF09_SETTINGS_GET_TIMEOUT_MS}.
    */
-  private async fetchFf09SettingsGetReply(
+  private async awaitFf09Reply(
     sn: string,
     cmd: { adminUserId: string; deviceSn: string },
     resolved: ResolvedSession,
+    query: Ff09Frame = buildFf09QueryFrame({ adminUserId: cmd.adminUserId, deviceSn: cmd.deviceSn }),
+    what = "settings GET",
   ): Promise<{ lockPayload: string; keyTime: number }> {
     const { session } = resolved;
-    const query = buildFf09QueryFrame({ adminUserId: cmd.adminUserId, deviceSn: cmd.deviceSn });
     let onData!: (f: P2PFrame) => void;
     let timer!: ReturnType<typeof setTimeout>;
     const cleanup = (): void => {
@@ -2476,8 +2482,7 @@ export class P2PCommandRouter {
     const getReply = await getReplyPromise;
     if (!getReply) {
       throw new Error(
-        `fetchFf09SettingsGetReply(${sn}): no settings GET reply within ` +
-          `${P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS}ms.`,
+        `awaitFf09Reply(${sn}): no ${what} reply within ${P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS}ms.`,
       );
     }
     return getReply;
@@ -2485,7 +2490,7 @@ export class P2PCommandRouter {
 
   /**
    * **Read the T8531's current auto-lock settings over P2P** — the `Ff09SettingsReader` behind
-   * `dev.lock()?.getAutoLockState()`. A pure GET, no SET: reuses {@link fetchFf09SettingsGetReply} (the
+   * `dev.lock()?.getAutoLockState()`. A pure GET, no SET: reuses {@link awaitFf09Reply} (the
    * same GET step {@link sendFf09Autolock} runs internally to preserve A7/A8), then decrypts + decodes
    * fields `a1`-`a5` per `transport/ff09.ts`'s response tag map (`a1`=enabled, `a2`=delaySeconds,
    * `a3`=isSchedule, `a4`/`a5`=schedule start/end as raw `[hour,minute]` byte pairs — see
@@ -2493,7 +2498,7 @@ export class P2PCommandRouter {
    */
   async getAutoLockState(sn: string, cmd: { adminUserId: string; deviceSn: string }): Promise<AutoLockSnapshot> {
     const resolved = await this.resolveSession(sn);
-    const getReply = await this.fetchFf09SettingsGetReply(sn, cmd, resolved);
+    const getReply = await this.awaitFf09Reply(sn, cmd, resolved);
     return decodeFf09AutoLockSnapshot(
       parseFf09SettingsResponse(
         decryptFf09Frame({
@@ -2503,6 +2508,19 @@ export class P2PCommandRouter {
           deviceSn: cmd.deviceSn,
         }),
       ),
+    );
+  }
+
+  /**
+   * The `Ff09SettingsReader.exchange` implementation over P2P: one {@link buildFf09CommandFrame} frame on the
+   * device's session, its reply matched by keyTime ({@link awaitFf09Reply}) and answered decrypted.
+   */
+  async exchangeFf09(sn: string, req: Ff09CommandFrameInput): Promise<Ff09Reply> {
+    const resolved = await this.resolveSession(sn);
+    const what = `ff09 0x${req.commandCode.toString(16)}`;
+    const reply = await this.awaitFf09Reply(sn, req, resolved, buildFf09CommandFrame(req), what);
+    return parseFf09SettingsResponse(
+      decryptFf09Frame({ ...reply, adminUserId: req.adminUserId, deviceSn: req.deviceSn }),
     );
   }
 

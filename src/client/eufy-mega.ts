@@ -1382,8 +1382,7 @@ export class EufyMega extends EventEmitter {
    * It earns its own boundary because `GET_SETTINGS` is a request/reply query that neither
    * `CommandSink` (write-only) nor `MediaProvider.p2pQuery` (P2P-only, no decrypt) fits. Named for the
    * frame family rather than the capability, so this facade stays capability-neutral like the layers
-   * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` is bound only where
-   * the device's `ff09` frames ride MQTT.
+   * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` takes the same transport.
    */
   private ff09SettingsReaderFor(sn: string, ctx: CommandContext): Ff09SettingsReader | undefined {
     if (!ctx.adminUserId) return undefined;
@@ -1396,10 +1395,10 @@ export class EufyMega extends EventEmitter {
         overMqtt
           ? this.mqtt.getAutoLockState(sn, { adminUserId, deviceSn, ...(wire === "native" && { lockService: true }) })
           : this.p2p.getAutoLockState(sn, { adminUserId, deviceSn }),
-      ...(overMqtt && {
-        exchange: (commandCode: number, apiCommand: number, fields: readonly Buffer[]) =>
-          this.mqtt.exchangeFf09(sn, { adminUserId, deviceSn, commandCode, apiCommand, fields }),
-      }),
+      exchange: (commandCode: number, apiCommand: number, fields: readonly Buffer[]) => {
+        const req = { adminUserId, deviceSn, commandCode, apiCommand, fields };
+        return overMqtt ? this.mqtt.exchangeFf09(sn, req) : this.p2p.exchangeFf09(sn, req);
+      },
     };
   }
 
@@ -1843,6 +1842,28 @@ export class EufyMega extends EventEmitter {
     const d = this.registry.list().find((x) => x.sn === parentSn);
     if (!d) return "wired";
     if (d.deviceClass === "homebase") return "wired";
+    return this.powerOf(d);
+  }
+
+  /**
+   * How a listed device is powered, as its own live media is budgeted: `"battery"` or `"wired"`, read off its
+   * capabilities, its description and the values it last reported, as the SDK's own media egress reads it. A camera
+   * on a HomeBase answers for itself, not for its station. `undefined` for a serial the device list does not hold.
+   *
+   * @example
+   * ```ts
+   * if (eufy.powerTierOf(sn) === "battery") {
+   *   // wake it only on demand
+   * }
+   * ```
+   */
+  powerTierOf(sn: string): PowerTier | undefined {
+    const d = this.registry.list().find((x) => x.sn === sn);
+    return d && this.powerOf(d);
+  }
+
+  /** {@link cameraPowerTier} for a listed device, on the context its resolved capabilities and description give. */
+  private powerOf(d: EufyDevice): PowerTier {
     const raw = (d.raw ?? {}) as Record<string, any>;
     const things = this.registry.thingsOf(d.sn);
     const params = d.params ?? {};
