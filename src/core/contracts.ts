@@ -1223,7 +1223,7 @@ export interface Ff09SettingsReader {
   getAutoLockState(): Promise<AutoLockSnapshot>;
   /**
    * Send one `ff09` command, `[A1 time][A2 account id]` then `fields` from `A3`, and answer its decrypted reply;
-   * a refusal resolves with its status. Over secure MQTT, so absent on a device whose `ff09` frames ride P2P.
+   * a refusal resolves with its status. Over the device's own transport, P2P or secure MQTT.
    */
   exchange?(commandCode: number, apiCommand: number, fields: readonly Buffer[]): Promise<Ff09Reply>;
 }
