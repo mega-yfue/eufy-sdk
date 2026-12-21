@@ -276,6 +276,27 @@ describe("RtcSignalClient call", () => {
     expect(hangup.mock.calls).toEqual([[uuid, 480]]);
   });
 
+  it("a 480 soon after a new login hangs that call up and arms no reset of the other calls", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(TS * 1000);
+    const hangup = vi.fn();
+    client.on("hangup", hangup);
+    const a = client.call(5).uuid;
+    const priv1 = sent.at(-1)!.socket;
+    station(priv1, 2, 480, a);
+    station(priv1, 1, 200, a);
+    station(priv1, 2, 100, a, {});
+    const b = client.call(6).uuid;
+    const pm = sent.at(-1)!.socket;
+    vi.advanceTimersByTime(2_000);
+    const regs = sent.filter((s) => s.p.header.readUInt16LE(4) === 1).length;
+    station(pm, 2, 480, b);
+    expect(hangup.mock.calls).toEqual([[b, 480]]);
+    vi.advanceTimersByTime(20_000);
+    expect(hangup.mock.calls).toEqual([[b, 480]]);
+    expect(sent.filter((s) => s.p.header.readUInt16LE(4) === 1)).toHaveLength(regs);
+  });
+
   it("repeats the CALL unchanged every 500 ms in its first second, then every second, until 14 s, Trying or not", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(TS * 1000);

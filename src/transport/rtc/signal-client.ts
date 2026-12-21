@@ -59,9 +59,10 @@
  * 6. Answers on that socket, by status: 100 Trying = `turn`, once; 200 = `ftv`, `pbsdp` (else `transport_caps`) and
  *    `turn` if no Trying came, then once per session the ack (kind 3, fresh ts and seq, byte 43 echoed, body =
  *    {@link callBodyHead}). Any other status deletes only the session, unless header byte 13 is in 4..8: then 480
- *    is a call made under a login the server no longer holds: the client logs in again with a bare reg and, once that
- *    login lands, places the call again under it, keeping its uuid and `sdp_info`. A second 480, or one after Trying,
- *    hangs the call up. 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
+ *    is a call made under a login the server no longer holds: the client logs in again with a bare reg (at most once per
+ *    8 s, arming no reset) and, once that login lands, places the call again under it, keeping its uuid and
+ *    `sdp_info`. A second 480, one after Trying, or one while a login made within the 8 s still holds hangs the call
+ *    up. 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
  * 7. A station INFO (kind 4) request is answered 200 with its own header: for a session of ours its whole body,
  *    twice 15 ms apart; otherwise the body head, once, on the signalling socket. A PM session reads `sdp` once
  *    (`ice-u`, `ice-p`, `asc`, `vsc`, `sg`, `sgc`) and `candidate`, one per host / srflx / relay.
@@ -399,6 +400,20 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     return true;
   }
 
+  /**
+   * Log in again with a bare reg after a call was refused, at most once per {@link RETRY_GATE_S} and without arming
+   * the login check's reset. Answers whether a login is under way: false when the client logged in within the gate
+   * and is still logged in.
+   */
+  private relogin(): boolean {
+    if (this.gate()) {
+      this.registered = false;
+      this.contactId = "";
+      this.login(true);
+    }
+    return !this.registered;
+  }
+
   /** The app's login check while logged out: a bare reg, after a `reset` that hangs every call up and reopens the socket. */
   private retryLogin(reset: boolean): void {
     clearTimeout(this.retryTimer);
@@ -693,10 +708,9 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     if (status !== 100 && status !== 200) {
       c.session = false;
       if (header[13]! < 4 || header[13]! > 8) return;
-      if (status === 480 && !c.trying && c.redial === undefined) {
+      if (status === 480 && !c.trying && c.redial === undefined && this.relogin()) {
         clearTimeout(c.timer);
         c.redial = "waiting";
-        this.retryLogin(false);
       } else if (status === 480) {
         this.hangup(uuid);
         this.emit("hangup", uuid, 480);
