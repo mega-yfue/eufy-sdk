@@ -318,6 +318,22 @@ describe("lock capability module", () => {
       expect(dev.getProperties().battery.value).toBe(92);
     });
 
+    it("reads a standalone lock's battery on 6001 alone, and a lock behind a station on both", () => {
+      const lockAt = (parentSn?: string) =>
+        Device.fromRecord("T85L0K0000000000", {
+          model: "T85L0",
+          ...(parentSn && { parentSn }),
+          params: { 6000: "3", 1101: "20", 6001: "95" },
+        });
+      const standalone = lockAt();
+      standalone.applyParams({ 6001: "94" });
+      standalone.applyParams({ 1101: "20" });
+      expect(standalone.getProperties().battery.value).toBe(94);
+      const behind = lockAt("T8010K0000000000");
+      behind.applyParams({ 1101: "21" });
+      expect(behind.getProperties().battery.value).toBe(21);
+    });
+
     it("detects lock capability when a device reports param 6000", () => {
       const dev = Device.fromRecord("T8500K0000000000", {
         model: "T8500",

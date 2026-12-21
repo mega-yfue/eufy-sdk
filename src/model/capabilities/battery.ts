@@ -5,6 +5,7 @@ import type { AvailabilityContext, CapabilityModule, CommandContext } from "./ty
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
 import { bundleEntry, thingRead, thingWrite } from "./bundle.js";
 import { described } from "./thing-description.js";
+import { readsStandardBattery } from "./lock.js";
 import type { Command } from "../../core/contracts.js";
 
 /**
@@ -270,6 +271,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
+    readAvailable: (ctx) => !hasCapability(ctx, "lock") || readsStandardBattery(ctx),
     readAliases: [{ paramType: 6001, available: (ctx: AvailabilityContext) => hasCapability(ctx, "lock") }],
     description: "Battery level 0-100 (param 1101, alias 6001 on locks).",
   },
