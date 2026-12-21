@@ -222,16 +222,20 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
  */
 const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
 
-/** The locks that take keypad codes over `ff09`: the Smart Lock C33 and C30 and the FamiLock S3. */
+/**
+ * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
+ * them over its own P2P session.
+ */
 const KEYPAD_LOCKS: readonly (number | undefined)[] = [
   DeviceType.LOCK_85L0,
   DeviceType.LOCK_85D0,
+  DeviceType.LOCK_8506,
   DeviceType.LOCK_85V0,
 ];
 
 /**
- * A code's window: its frame fields `A5`–`A9` and validity `AD`, and the cloud schedule the app records for it on a
- * C33 or C30, whose instants fall on the lock's clock `tz`.
+ * A code's window: its frame fields `A5`–`A9` and validity `AD`, and the cloud schedule recorded for it on a C33,
+ * C30 or C220, whose instants fall on the lock's clock `tz`.
  */
 interface KeypadWindow {
   fields: Buffer[];
@@ -541,8 +545,8 @@ export const LOCK_MEMBERS = {
   ),
 
   /**
-   * Add a keypad code for a new user on a Smart Lock C33 or C30 or a FamiLock S3: permanent, or within `span`, wall
-   * times `YYYY-MM-DDTHH:MM` on the lock's own clock. Answers the user's short id and the code's password id.
+   * Add a keypad code for a new user on a Smart Lock C33, C30 or C220 or a FamiLock S3: permanent, or within `span`,
+   * wall times `YYYY-MM-DDTHH:MM` on the lock's own clock. Answers the user's short id and the code's password id.
    */
   addPasscode: provided(
     "deviceUsers",
@@ -562,8 +566,8 @@ export const LOCK_MEMBERS = {
   ),
 
   /**
-   * Delete a keypad user and every code under it from a Smart Lock C33 or C30 or a FamiLock S3 and the cloud; refuses
-   * the account's own.
+   * Delete a keypad user and every code under it from a Smart Lock C33, C30 or C220 or a FamiLock S3 and the cloud;
+   * refuses the account's own.
    */
   deleteUser: provided(
     "deviceUsers",

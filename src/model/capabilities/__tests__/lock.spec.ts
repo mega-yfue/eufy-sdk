@@ -501,7 +501,7 @@ describe("lock capability — keypad passcodes", () => {
     expect([empty, silent].map((k) => vi.mocked(k.deviceUsers.savePassword).mock.calls.length)).toEqual([0, 0]);
   });
 
-  it("is present only on a C33, C30 or S3 bound to the cloud's users and an ff09 exchange", () => {
+  it("is present only on a C33, C30, C220 or S3 bound to the cloud's users and an ff09 exchange", () => {
     const { ff09Settings, deviceUsers } = keypad(answer(0));
     const { exchange: _exchange, ...readOnly } = ff09Settings;
     const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
@@ -512,7 +512,7 @@ describe("lock capability — keypad passcodes", () => {
     expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
     expect(has(s3Ctx, { ff09Settings, deviceUsers })).toBe(true);
     expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_8506, model: "T8506" }, { ff09Settings, deviceUsers })).toBe(
-      false,
+      true,
     );
     expect(has(c33Ctx, { ff09Settings })).toBe(false);
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
@@ -540,7 +540,7 @@ describe("lock capability — keypad passcodes", () => {
     expect(deviceUsers.deleteUser).not.toHaveBeenCalled();
   });
 
-  it("offers deleteUser on a C33, C30 or S3 bound to the cloud's users and an ff09 exchange, once the account's own id is known", () => {
+  it("offers deleteUser on a C33, C30, C220 or S3 bound to the cloud's users and an ff09 exchange, once the account's own id is known", () => {
     const { ff09Settings, deviceUsers } = keypad(answer(0));
     const { exchange: _exchange, ...readOnly } = ff09Settings;
     const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
@@ -554,7 +554,7 @@ describe("lock capability — keypad passcodes", () => {
       true,
     );
     expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_8506, model: "T8506" }, { ff09Settings, deviceUsers })).toBe(
-      false,
+      true,
     );
     expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
     expect(has({ ...c33Ctx, shortUserId: undefined }, { ff09Settings, deviceUsers })).toBe(false);
