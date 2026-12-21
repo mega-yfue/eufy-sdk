@@ -1002,14 +1002,27 @@ describe("vacuum_clean — DP-based action routing", () => {
     expect(acts.pauseCleaning).toBeUndefined();
   });
 
-  it("write actions are absent on a Tuya device, even when it reported DP 2 and DP 101", () => {
-    // No Tuya clean-line write has been confirmed on a device, and dispatching one would route
-    // through the Tuya command router, which refuses unverified writes by default. An advertised
-    // verb that throws on the happy path is worse than an absent one.
-    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx("T2266", "eufy_home_tuya", tuyaDps));
-    expect(acts.startCleaning).toBeUndefined();
-    expect(acts.returnToDock).toBeUndefined();
-    expect(acts.pauseCleaning).toBeUndefined();
+  it("sends the four verbs on a Tuya device as its product's bundle does", async () => {
+    const send = async (model: string) => {
+      const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(model, "eufy_home_tuya"));
+      await acts.startCleaning!();
+      await acts.pauseCleaning!();
+      await acts.resumeCleaning!();
+      await acts.returnToDock!();
+      return sent.map((c) => [(c as { dp: number }).dp, (c as { value: unknown }).value]);
+    };
+    expect(await send("T2276")).toEqual([
+      [5, "auto"],
+      [122, "Pause"],
+      [122, "Continue"],
+      [101, true],
+    ]);
+    expect(await send("T2210")).toEqual([
+      [5, 1],
+      [122, 1],
+      [122, 2],
+      [5, 3],
+    ]);
   });
 
   it("dispatches the AIoT ModeCtrl frame, never a legacy bool DP", async () => {
