@@ -14,7 +14,8 @@ const TOSS_DISTANCES = { near: 1, middle: 2, far: 3 } as const;
 
 /**
  * Offered on a dog camera that reports its last toss, on its own station: the topology the toss ran on. A camera on a
- * HomeBase is not offered it.
+ * HomeBase is not offered it. The toss ran on a T7200 alone; a T7203, which shares the device type, is offered it
+ * unverified once it reports 8103.
  */
 const tosses = (ctx: CommandContext): boolean =>
   ctx.deviceType === DeviceType.DOG_CAMERA && ctx.paramIds.has(LAST_TOSS) && ctx.homeBaseAttached !== true;
@@ -49,7 +50,8 @@ export const TREAT_MEMBERS = {
           const payload = { value: TOSS_DISTANCES[distance] };
           return sink.dispatch(setPayload(TOSS_CMD, payload, ctx, undefined, undefined, 30_000));
         },
-      "Toss one treat at the given distance, sent once and never resent; lastTossAt confirms the toss.",
+      "Toss one treat at the given distance, sent once and never resent; lastTossAt confirms the toss. Run on a " +
+        "T7200 alone: another dog camera reporting its last toss is offered it unverified.",
       tosses,
     ),
     args: [
