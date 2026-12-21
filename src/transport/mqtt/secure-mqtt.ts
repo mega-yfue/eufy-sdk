@@ -92,7 +92,8 @@ export interface SecureMqttOptions {
   backoff?: { minS: number; maxS: number; attempts: number };
   /**
    * Retry every refused device topic this often until granted, as the app's `checkSubFail` does every 5000 ms.
-   * Set, a SUBACK not back in {@link SUBACK_TIMEOUT_MS} fails its topic, which is retried the same way.
+   * Set, a device's cmd topic whose first SUBACK is not back in {@link SUBACK_TIMEOUT_MS} is resubscribed at once,
+   * then retried the same way.
    */
   resubscribeMs?: number;
   /** Diagnostics sink. Omit for silence. */
@@ -233,8 +234,9 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    */
   async subscribeDevice(device: EufyDevice): Promise<void> {
     const topics = [...subscribeTopics(device)];
-    const { denied, lost } = await this.subscribeEach(topics);
-    this.retryRefused([...denied, ...lost]);
+    const { denied, lost } = await this.subscribeEach(topics, topics[0]);
+    this.retryRefused(denied);
+    this.retryRefused(lost, true);
     const scope = this.o.credentials.app_name ?? "default";
     if (denied.length === topics.length) {
       throw new Error(
@@ -272,10 +274,11 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    */
   private async subscribeEach(
     topics: readonly string[],
+    timed?: string,
   ): Promise<{ granted: string[]; denied: string[]; lost: string[] }> {
     const client = this.client;
     if (!client) throw new Error("SecureMqtt not connected");
-    const outcomes = await Promise.allSettled(topics.map((topic) => this.subscribeOne(client, topic)));
+    const outcomes = await Promise.allSettled(topics.map((topic) => this.subscribeOne(client, topic, topic === timed)));
     const granted: string[] = [];
     const denied: string[] = [];
     const lost: string[] = [];
@@ -296,10 +299,10 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
     return { granted, denied, lost };
   }
 
-  /** One SUBSCRIBE, rejected with {@link SUBACK_LOST} after {@link SUBACK_TIMEOUT_MS} when the retry is on. */
-  private async subscribeOne(client: MqttClient, topic: string): Promise<unknown> {
+  /** One SUBSCRIBE, rejected with {@link SUBACK_LOST} after {@link SUBACK_TIMEOUT_MS} when `timed` and the retry is on. */
+  private async subscribeOne(client: MqttClient, topic: string, timed: boolean): Promise<unknown> {
     const sub = client.subscribeAsync(topic, { qos: 1 });
-    if (!this.o.resubscribeMs) return await sub;
+    if (!timed || !this.o.resubscribeMs) return await sub;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const lost = new Promise<never>(
       (_resolve, reject) => (timer = setTimeout(() => reject(SUBACK_LOST), SUBACK_TIMEOUT_MS)),
@@ -323,12 +326,15 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
     await this.client.publishAsync(topic, body, { qos: opts.qos ?? 1 });
   }
 
-  /** Queue `topics` for the periodic resubscribe, starting it when the option asks for one. */
-  private retryRefused(topics: readonly string[]): void {
+  /**
+   * Queue `topics` for the periodic resubscribe, starting it when the option asks for one. `now` also resubscribes
+   * them at once when no round is running, as the app's `checkSubFail` retries before its first wait.
+   */
+  private retryRefused(topics: readonly string[], now = false): void {
     const every = this.o.resubscribeMs;
     if (!every || !topics.length) return;
     for (const topic of topics) this.refused.add(topic);
-    this.resubscribe ??= setInterval(() => {
+    const retry = (): void => {
       if (!this.client) return;
       void this.subscribeEach([...this.refused]).then(
         ({ granted }) => {
@@ -337,7 +343,9 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
         },
         (e: unknown) => this.logger.debug(`[smqtt] resubscribe failed: ${e instanceof Error ? e.message : e}`),
       );
-    }, every);
+    };
+    if (now && !this.resubscribe) retry();
+    this.resubscribe ??= setInterval(retry, every);
     this.resubscribe.unref?.();
   }
 

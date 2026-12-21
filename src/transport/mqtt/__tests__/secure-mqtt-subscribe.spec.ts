@@ -157,7 +157,37 @@ describe("SecureMqtt resubscribe", () => {
     }
   });
 
-  it("fails a topic whose SUBACK is not back in 10 s and retries it every resubscribeMs until granted", async () => {
+  it("resubscribes the cmd topic at once when its first SUBACK is not back in 10 s, then retries it untimed", async () => {
+    vi.useFakeTimers();
+    try {
+      const warned: string[] = [];
+      const logger = { debug() {}, info() {}, warn: (msg: string) => warned.push(msg), error() {} };
+      const m = new SecureMqtt({ credentials: CREDS, resubscribeMs: 5000, logger });
+      m.on("error", () => {});
+      const p = m.connect();
+      (await nextClient(fakeClients)).emit("connect");
+      await p;
+      const client = fakeClients[0]!;
+      const cmd = `cmd/eufy_home/T2000/${VACUUM.sn}/res`;
+      const asked = (topic: string) => client.subscribeAsync.mock.calls.filter(([t]) => t === topic).length;
+      silent = new Set([cmd]);
+      const subscribed = m.subscribeDevice(VACUUM);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(subscribed).resolves.toBeUndefined();
+      expect(asked(cmd)).toBe(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(warned.filter((w) => w.includes("no SUBACK"))).toHaveLength(1);
+      silent = new Set();
+      await vi.advanceTimersByTimeAsync(5000);
+      const settled = asked(cmd);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(asked(cmd)).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a device's other topics untimed, as the app times only the cmd topic", async () => {
     vi.useFakeTimers();
     try {
       const m = new SecureMqtt({ credentials: CREDS, resubscribeMs: 5000 });
@@ -166,18 +196,11 @@ describe("SecureMqtt resubscribe", () => {
       (await nextClient(fakeClients)).emit("connect");
       await p;
       const client = fakeClients[0]!;
-      const topic = `biz/eufy_home/T2000/${VACUUM.sn}/req`;
-      silent = new Set([topic]);
-      const subscribed = m.subscribeDevice(VACUUM);
-      await vi.advanceTimersByTimeAsync(10_000);
-      await expect(subscribed).resolves.toBeUndefined();
-      const asked = () => client.subscribeAsync.mock.calls.filter(([t]) => t === topic).length;
-      expect(asked()).toBe(1);
-      silent = new Set();
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(asked()).toBe(2);
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(asked()).toBe(2);
+      const biz = `biz/eufy_home/T2000/${VACUUM.sn}/req`;
+      silent = new Set([biz]);
+      void m.subscribeDevice(VACUUM);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(client.subscribeAsync.mock.calls.filter(([t]) => t === biz)).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
