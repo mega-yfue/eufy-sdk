@@ -55,7 +55,7 @@ export const DOORBELL_CMD = {
   GET_QUICK_RESPONSE_LIST: 6237,
 } as const;
 
-/** Products with no evidence of the 1706 frame (no bundle row, no capture), so `playQuickResponse` stays absent. */
+/** Products `playQuickResponse` is not offered on. */
 const NO_QUICK_RESPONSE_1706: ReadonlySet<string> = new Set(["T8223", "T8224", "T85V0", "T85M0", "T8530"]);
 
 /**
