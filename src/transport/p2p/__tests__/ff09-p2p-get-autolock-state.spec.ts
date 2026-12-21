@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { P2PCommandRouter, type P2PRouterDeps } from "../command-router.js";
-import { CMD_TRANSFER_PAYLOAD, LOCK_API_COMMAND } from "../../ff09.js";
+import { CMD_TRANSFER_PAYLOAD, LOCK_API_COMMAND, decryptFf09Frame, walkFf09Tlv } from "../../ff09.js";
 import { buildFf09ResponseFrame } from "../../__tests__/ff09-test-fixtures.js";
 import { connectedSession, type FakeP2PSession } from "./session-fixtures.js";
 
@@ -42,12 +42,12 @@ interface FakeSession extends FakeP2PSession {
   sendSetPayload: (cmd: number, payload: unknown, opts: { channel?: number }) => void;
 }
 
-function makeRouter(plain: Buffer, opts: { noReply?: boolean } = {}) {
+function makeRouter(plain: Buffer, opts: { noReply?: boolean; replyTo?: number } = {}) {
   const session = connectedSession() as FakeSession;
   let getCount = 0;
   session.sendSetPayload = vi.fn((_cmd, payload) => {
     const p = payload as { apiCommand: number; time: number };
-    if (!opts.noReply && p.apiCommand === LOCK_API_COMMAND.GET_SETTINGS) {
+    if (!opts.noReply && p.apiCommand === (opts.replyTo ?? LOCK_API_COMMAND.GET_SETTINGS)) {
       getCount++;
       if (getCount === 1) {
         const lockPayload = buildResponseFrame(plain, p.time);
@@ -76,7 +76,7 @@ function makeRouter(plain: Buffer, opts: { noReply?: boolean } = {}) {
   };
   const router = new P2PCommandRouter(deps);
   (router as unknown as { manager: { register(sn: string, s: unknown): void } }).manager.register(STATION_SN, session);
-  return router;
+  return { router, session };
 }
 
 describe("P2PCommandRouter.getAutoLockState (ff09-p2p read-only GET)", () => {
@@ -91,7 +91,7 @@ describe("P2PCommandRouter.getAutoLockState (ff09-p2p read-only GET)", () => {
       start: [22, 30],
       end: [6, 15],
     });
-    const router = makeRouter(plain);
+    const { router } = makeRouter(plain);
     const p = router.getAutoLockState(SN, { adminUserId: ADMIN, deviceSn: SN });
     await vi.advanceTimersByTimeAsync(2500);
     await expect(p).resolves.toEqual({
@@ -111,7 +111,7 @@ describe("P2PCommandRouter.getAutoLockState (ff09-p2p read-only GET)", () => {
       start: [0, 0],
       end: [0, 0],
     });
-    const router = makeRouter(plain);
+    const { router } = makeRouter(plain);
     const p = router.getAutoLockState(SN, { adminUserId: ADMIN, deviceSn: SN });
     await vi.advanceTimersByTimeAsync(2500);
     await expect(p).resolves.toEqual({
@@ -125,10 +125,44 @@ describe("P2PCommandRouter.getAutoLockState (ff09-p2p read-only GET)", () => {
 
   it("throws if the GET reply never arrives", async () => {
     const plain = buildResponsePlain({ enabled: true, delaySeconds: 1, isSchedule: false, start: [0, 0], end: [0, 0] });
-    const router = makeRouter(plain, { noReply: true });
+    const { router } = makeRouter(plain, { noReply: true });
     const p = router.getAutoLockState(SN, { adminUserId: ADMIN, deviceSn: SN });
     const assertion = expect(p).rejects.toThrow(/no settings GET reply/);
     await vi.advanceTimersByTimeAsync(15000);
     await assertion;
+  });
+});
+
+describe("P2PCommandRouter.exchangeFf09", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("sends the opcode with its fields after time and account id on the session, and answers the decrypted reply", async () => {
+    const { router, session } = makeRouter(Buffer.from("00a1020007", "hex"), { replyTo: 6012 });
+    const req = {
+      adminUserId: ADMIN,
+      deviceSn: SN,
+      commandCode: 0x24,
+      apiCommand: 6012,
+      fields: [Buffer.from("1357")],
+    };
+
+    const p = router.exchangeFf09(SN, req);
+    await vi.advanceTimersByTimeAsync(2500);
+    const reply = await p;
+
+    expect(reply.status).toBe(0);
+    expect(reply.fields.get(0xa1)?.toString("hex")).toBe("0007");
+    const sent = vi.mocked(session.sendSetPayload).mock.calls[0]![1] as { lock_payload: string; time: number };
+    expect(sent.lock_payload.slice(14, 18)).toBe("4024");
+    const plain = decryptFf09Frame({
+      lockPayload: sent.lock_payload,
+      keyTime: sent.time,
+      adminUserId: ADMIN,
+      deviceSn: SN,
+    });
+    const tlv = walkFf09Tlv(plain, 0, plain.length);
+    expect(tlv.get(0xa2)?.toString("ascii")).toBe(ADMIN);
+    expect(tlv.get(0xa3)?.toString("ascii")).toBe("1357");
   });
 });

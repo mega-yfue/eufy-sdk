@@ -1382,8 +1382,7 @@ export class EufyMega extends EventEmitter {
    * It earns its own boundary because `GET_SETTINGS` is a request/reply query that neither
    * `CommandSink` (write-only) nor `MediaProvider.p2pQuery` (P2P-only, no decrypt) fits. Named for the
    * frame family rather than the capability, so this facade stays capability-neutral like the layers
-   * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` is bound only where
-   * the device's `ff09` frames ride MQTT.
+   * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` takes the same transport.
    */
   private ff09SettingsReaderFor(sn: string, ctx: CommandContext): Ff09SettingsReader | undefined {
     if (!ctx.adminUserId) return undefined;
@@ -1396,10 +1395,10 @@ export class EufyMega extends EventEmitter {
         overMqtt
           ? this.mqtt.getAutoLockState(sn, { adminUserId, deviceSn, ...(wire === "native" && { lockService: true }) })
           : this.p2p.getAutoLockState(sn, { adminUserId, deviceSn }),
-      ...(overMqtt && {
-        exchange: (commandCode: number, apiCommand: number, fields: readonly Buffer[]) =>
-          this.mqtt.exchangeFf09(sn, { adminUserId, deviceSn, commandCode, apiCommand, fields }),
-      }),
+      exchange: (commandCode: number, apiCommand: number, fields: readonly Buffer[]) => {
+        const req = { adminUserId, deviceSn, commandCode, apiCommand, fields };
+        return overMqtt ? this.mqtt.exchangeFf09(sn, req) : this.p2p.exchangeFf09(sn, req);
+      },
     };
   }
 

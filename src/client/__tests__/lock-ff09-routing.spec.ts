@@ -11,6 +11,7 @@ const S330 = "T8531K0000000000";
 const HUB = "T8010P0000000000";
 const C30 = "T85D0K0000000000";
 const THING = "T85M0K0000000000";
+const C220 = "T8506P0000000000";
 const ADMIN = "0000000000000000000000000000000000000000";
 
 afterEach(() => vi.restoreAllMocks());
@@ -25,7 +26,7 @@ const newClient = () =>
   });
 
 describe("video lock ff09 routing", () => {
-  it("reads a native lock's auto-lock through its MQTT settings service, a thing-model one through its bundle, an attached one over P2P", async () => {
+  it("reads a native lock's auto-lock through its MQTT settings service, a thing-model one through its bundle, an attached one over P2P, and exchanges on the same wire", async () => {
     const internals = newClient() as unknown as {
       registry: { devices: EufyDevice[] };
       mqtt: {
@@ -36,6 +37,7 @@ describe("video lock ff09 routing", () => {
       p2p: {
         dispatchCommand(sn: string, cmd: Command): Promise<void>;
         getAutoLockState(sn: string, cmd: unknown): Promise<unknown>;
+        exchangeFf09(sn: string, req: unknown): Promise<unknown>;
       };
       routeCommand(sn: string, cmd: Command): Promise<void>;
       ff09SettingsReaderFor(sn: string, ctx: CommandContext): Ff09SettingsReader | undefined;
@@ -47,6 +49,7 @@ describe("video lock ff09 routing", () => {
       { sn: S330, model: "T8531", api: "mega", p2pDid: "XXXXXXX-000002-XXXXX", raw: raw(S330, DeviceType.LOCK_8531) },
       { sn: C30, model: "T85D0C", api: "mega", raw: raw(C30, DeviceType.LOCK_85D0) },
       { sn: THING, model: "T85M0", api: "mega", p2pDid: "XXXXXXX-000003-XXXXX", raw: raw(THING, 299) },
+      { sn: C220, model: "T8506", api: "mega", p2pDid: "XXXXXXX-000004-XXXXX", raw: raw(C220, DeviceType.LOCK_8506) },
     ] as EufyDevice[];
     const mqtt = vi.spyOn(internals.mqtt, "dispatchCommand").mockResolvedValue();
     const p2p = vi.spyOn(internals.p2p, "dispatchCommand").mockResolvedValue();
@@ -99,7 +102,15 @@ describe("video lock ff09 routing", () => {
       apiCommand: 6012,
       fields: [],
     });
-    expect("exchange" in internals.ff09SettingsReaderFor(ATTACHED, ctx(ATTACHED))!).toBe(false);
+    const p2pExchange = vi.spyOn(internals.p2p, "exchangeFf09").mockResolvedValue({ status: 0, fields: new Map() });
+    await internals.ff09SettingsReaderFor(C220, ctx(C220))!.exchange!(0x2d, 6012, []);
+    expect(p2pExchange).toHaveBeenCalledExactlyOnceWith(C220, {
+      adminUserId: ADMIN,
+      deviceSn: C220,
+      commandCode: 0x2d,
+      apiCommand: 6012,
+      fields: [],
+    });
   });
 });
 
