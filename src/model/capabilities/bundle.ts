@@ -12,7 +12,13 @@ import { asBool, isStationSerial } from "../../core/util.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
 import { aiotDp, setJson, setPayload } from "./access.js";
 import type { AvailabilityContext, CommandContext } from "./types.js";
-import { reflectCommand, type Command, type LiveFrames, type SessionFrame } from "../../core/contracts.js";
+import {
+  completeCommand,
+  reflectCommand,
+  type Command,
+  type LiveFrames,
+  type SessionFrame,
+} from "../../core/contracts.js";
 import type { ThingMember } from "./thing-description.js";
 import DATA from "./bundle-wires.generated.json" with { type: "json" };
 import TIMEZONES from "./timezones.json" with { type: "json" };
@@ -624,14 +630,28 @@ const ZONES = TIMEZONES as unknown as Readonly<Record<string, readonly [rule: st
 /**
  * `timezone_set` as the app's own code writes it: the id sent as `<rule>|1.<sn>|<id>` (`""` for an id not
  * in its table), through `timezone_set_redirect` where the description lists it, else in a 1215 string body
- * with the station's member account id, on 255 under a station, else on the parent's channel.
+ * with the station's member account id, on 255 under a station, else on the parent's channel. The rule is the
+ * non-blank `timezone` the cloud answers `app/help/dst` (`{city: id}`, help module) with, else the table's.
  */
 function timezoneWrite(id: string, ctx: CommandContext): Command | undefined {
   const zone = ZONES[id];
-  const value = zone ? `${zone[0]}|1.${zone[1]}|${id}` : "";
-  if (ctx.things?.properties.timezone_set_redirect) return thingWrite("timezone_set_redirect", value, ctx);
-  const channel = isStationSerial(ctx.stationSerial ?? ctx.serial ?? "") ? 255 : (ctx.stationChannel ?? ctx.channel);
-  return { kind: "p2p-string", cmd: 1215, value, channel, stationAccount: true };
+  const write = (rule = zone?.[0]): Command | undefined => {
+    const value = zone ? `${rule}|1.${zone[1]}|${id}` : "";
+    if (ctx.things?.properties.timezone_set_redirect) return thingWrite("timezone_set_redirect", value, ctx);
+    const channel = isStationSerial(ctx.stationSerial ?? ctx.serial ?? "") ? 255 : (ctx.stationChannel ?? ctx.channel);
+    return { kind: "p2p-string", cmd: 1215, value, channel, stationAccount: true };
+  };
+  const cmd = write();
+  if (!zone || !cmd) return cmd;
+  return completeCommand(cmd, (cloud) =>
+    cloud({ kind: "cloud-request", method: "POST", domain: "help", path: "app/help/dst", body: { city: id } }).then(
+      (r) => {
+        const rule = (r as { timezone?: unknown } | undefined)?.timezone;
+        return (typeof rule === "string" && rule.trim() && write(rule)) || cmd;
+      },
+      () => cmd,
+    ),
+  );
 }
 
 /** A reported zone as the app maps it to an id: by its `|1.` sn, else its rule or id, else its last `|` part. */

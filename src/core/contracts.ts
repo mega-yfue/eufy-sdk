@@ -512,6 +512,27 @@ export function commandObservation(command: Command): CommandObservation | undef
   return (command as Command & { [COMMAND_OBSERVATION]?: CommandObservation })[COMMAND_OBSERVATION];
 }
 
+const COMMAND_COMPLETION = Symbol("command-completion");
+
+/**
+ * The cloud read the app makes before it sends a write: given the client's cloud call (answering the reply's data,
+ * rejecting on any failure), answers the command sent in its place, the command itself where the read gives nothing
+ * usable. @internal
+ */
+export type CommandCompletion = (
+  cloud: (req: Extract<Command, { kind: "cloud-request" }>) => Promise<unknown>,
+) => Promise<Command>;
+
+/** Attach the cloud completion a write needs, without changing its enumerable transport intent. @internal */
+export function completeCommand(command: Command, complete: CommandCompletion): Command {
+  return Object.defineProperty(command, COMMAND_COMPLETION, { configurable: true, value: complete });
+}
+
+/** Read the cloud completion a write carries at the client boundary. @internal */
+export function commandCompletion(command: Command): CommandCompletion | undefined {
+  return (command as Command & { [COMMAND_COMPLETION]?: CommandCompletion })[COMMAND_COMPLETION];
+}
+
 /**
  * The raw value a write leaves under the param its member reads, which is what that param holds once the
  * device answers the write with success. @internal
