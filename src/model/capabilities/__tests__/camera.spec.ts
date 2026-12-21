@@ -209,6 +209,11 @@ describe("camera capability module", () => {
         "named by value, whatever the desc says",
       ).toEqual({ 100: "Off", 102: "Infrared" });
       expect(
+        spec("T8217", things({ nightvision_type_new: ["101=night_vision_infrared", "103=night_vision_spolight"] }))
+          ?.enumValues,
+        "T8217 has its own strings: desc stays",
+      ).toEqual({ 101: "night_vision_infrared", 103: "night_vision_spolight" });
+      expect(
         spec("T8162", things({ nightvision_type: ["7=Spotlights", "8=Daylike", "10=Infrared", "11=Standard"] })),
       ).toMatchObject({ enumValues: { 7: "Spotlights", 8: "Daylike", 10: "Infrared", 11: "Standard" } });
       expect(spec("T8442", AUTO_NIGHT_VISION)?.enumValues, "a bool names no values: the hand labels").toEqual({

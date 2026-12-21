@@ -165,7 +165,8 @@ const NOTIFICATION = bundled(["notification_type"], CAMERA_CMD.PUSH_NOTIFY_TYPE,
 
 /**
  * `nightvision_type_new`'s modes as the app titles them (`RN_SEC_SETTING` `nightModeListNew`, matched on the value):
- * the description's `desc` is a key the app never shows, and some products list the wrong one.
+ * the description's `desc` is a key the app never shows, and some products list the wrong one. T8217 has its own
+ * strings there, so it keeps `desc`.
  */
 const NIGHT_VISION_NAMES = {
   100: "Off",
@@ -178,11 +179,8 @@ const NIGHT_VISION_NAMES = {
 };
 
 /** `nightvision_type_new`, else `nightvision_type`, as each product's settings bundle writes and reads it. */
-const NIGHT_VISION = bundled(
-  ["nightvision_type_new", "nightvision_type"],
-  CAMERA_CMD.NIGHT_VISION_TYPE,
-  true,
-  NIGHT_VISION_NAMES,
+const NIGHT_VISION = bundled(["nightvision_type_new", "nightvision_type"], CAMERA_CMD.NIGHT_VISION_TYPE, true, (ctx) =>
+  ctx.model === "T8217" ? {} : NIGHT_VISION_NAMES,
 );
 
 /**
