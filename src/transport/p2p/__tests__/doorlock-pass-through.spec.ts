@@ -7,6 +7,7 @@ import { connectedSession, type FakeP2PSession } from "./session-fixtures.js";
 
 const LOCK_SN = "T8510P0000000000";
 const STATION_SN = "T8000P0000000000";
+const BRIDGE_SN = "T8021P0000000000";
 const P2P_DID = "XXXXXXX-000000-XXXXX";
 const ADMIN = "0000000000000000000000000000000000000000";
 const STATION_ADMIN = "1111111111111111111111111111111111111111";
@@ -62,15 +63,15 @@ describe("a door-lock pass-through actuation", () => {
     const lock = {
       sn: LOCK_SN,
       model: "T8510",
-      stationSn: STATION_SN,
+      stationSn: BRIDGE_SN,
       channel: 42,
       p2pDid: P2P_DID,
-      raw: { device_channel: 42, parent_sn: STATION_SN, member: { admin_user_id: ADMIN, member_user_id: lockMember } },
+      raw: { device_channel: 42, parent_sn: BRIDGE_SN, member: { admin_user_id: ADMIN, member_user_id: lockMember } },
     };
     const station = {
-      sn: STATION_SN,
-      model: "T8000",
-      stationSn: STATION_SN,
+      sn: BRIDGE_SN,
+      model: "T8021",
+      stationSn: BRIDGE_SN,
       channel: 0,
       p2pDid: P2P_DID,
       // The station's own member is someone else: only the envelope's account id may come from it.
@@ -90,10 +91,7 @@ describe("a door-lock pass-through actuation", () => {
       onFrame: () => {},
     };
     const router = new P2PCommandRouter(deps);
-    (router as unknown as { manager: { register(sn: string, s: unknown): void } }).manager.register(
-      STATION_SN,
-      session,
-    );
+    (router as unknown as { manager: { register(sn: string, s: unknown): void } }).manager.register(BRIDGE_SN, session);
     return { router, session };
   };
 
@@ -114,7 +112,7 @@ describe("a door-lock pass-through actuation", () => {
     expect(session.sendSetPayload).toHaveBeenCalledTimes(1);
     const [cmd, payload, opts] = session.sendSetPayload.mock.calls[0]!;
     expect([cmd, opts.channel, opts.accountId, opts.mValue3]).toEqual([1911, 0, STATION_ADMIN, 0]);
-    const decipher = createDecipheriv("aes-128-cbc", lockKey(ADMIN, STATION_SN), serialIv(STATION_SN));
+    const decipher = createDecipheriv("aes-128-cbc", lockKey(ADMIN, BRIDGE_SN), serialIv(BRIDGE_SN));
     const plain = Buffer.concat([decipher.update(Buffer.from(payload.payload, "base64")), decipher.final()]);
     const inner = JSON.parse(plain.toString("utf-8").replace(/\0+$/, ""));
     expect(inner).toMatchObject({ channel: 0, lock_cmd: 8 });
@@ -131,14 +129,14 @@ describe("a door-lock pass-through actuation", () => {
 
     await router.dispatchCommand(LOCK_SN, lockCmd);
 
-    const decipher = createDecipheriv("aes-128-cbc", lockKey(ME, STATION_SN), serialIv(STATION_SN));
+    const decipher = createDecipheriv("aes-128-cbc", lockKey(ME, BRIDGE_SN), serialIv(BRIDGE_SN));
     const sealed = Buffer.from(session.sendSetPayload.mock.calls[0]![1].payload, "base64");
     const plain = Buffer.concat([decipher.update(sealed), decipher.final()]).toString("utf-8");
     expect(JSON.parse(plain.replace(/\0+$/, ""))).toMatchObject({ lock_cmd: 8 });
   });
 
   const userField = (payload: { payload: string }): string => {
-    const decipher = createDecipheriv("aes-128-cbc", lockKey(ADMIN, STATION_SN), serialIv(STATION_SN));
+    const decipher = createDecipheriv("aes-128-cbc", lockKey(ADMIN, BRIDGE_SN), serialIv(BRIDGE_SN));
     const plain = Buffer.concat([decipher.update(Buffer.from(payload.payload, "base64")), decipher.final()]);
     const inner = JSON.parse(plain.toString("utf-8").replace(/\0+$/, ""));
     return Buffer.from(inner.lock_payload, "base64").subarray(0, 4).toString("hex");
@@ -172,8 +170,8 @@ describe("a door-lock pass-through actuation", () => {
   const sealed = (call: unknown[], mode: "aes-128-cbc" | "aes-128-ecb" = "aes-128-cbc") => {
     const decipher = createDecipheriv(
       mode,
-      lockKey(ADMIN, STATION_SN),
-      mode === "aes-128-ecb" ? null : serialIv(STATION_SN),
+      lockKey(ADMIN, BRIDGE_SN),
+      mode === "aes-128-ecb" ? null : serialIv(BRIDGE_SN),
     );
     decipher.setAutoPadding(mode === "aes-128-cbc");
     const blob = Buffer.from((call[1] as { payload: string }).payload, "base64");
@@ -181,7 +179,7 @@ describe("a door-lock pass-through actuation", () => {
     return JSON.parse(plain.toString("utf-8").replace(/\0+$/, "")) as { lock_cmd: number; seq_num: number };
   };
 
-  it("counts seq_num per station, and resends the last lock_cmd under a P2P_SEQ notify's", async () => {
+  it("counts seq_num per station, and resends the last lock_cmd under every P2P_SEQ notify's", async () => {
     const { router, session } = makeRouter(true);
     session.sendSetPayload.mockImplementation(() =>
       queueMicrotask(() => session.emit("commandResult", { commandId: 1350, code: 0, channel: 0 })),
@@ -192,7 +190,7 @@ describe("a door-lock pass-through actuation", () => {
     const [first, second] = session.sendSetPayload.mock.calls.map((call) => sealed(call).seq_num);
     expect(second).toBe(first! + 1);
 
-    (router as unknown as { onStationFrame(sn: string, f: object): void }).onStationFrame(STATION_SN, {
+    (router as unknown as { onStationFrame(sn: string, f: object): void }).onStationFrame(BRIDGE_SN, {
       json: { cmd: 1916, payload: { lock_cmd: 8, seq_num: 500 } },
     });
     await vi.waitFor(() => expect(session.sendSetPayload).toHaveBeenCalledTimes(3));
@@ -202,6 +200,26 @@ describe("a door-lock pass-through actuation", () => {
       "base64",
     );
     expect(tlv.subarray(4, 7).toString("hex")).toBe("a20100");
+
+    (router as unknown as { onStationFrame(sn: string, f: object): void }).onStationFrame(BRIDGE_SN, {
+      json: { cmd: 1916, payload: { lock_cmd: 8, seq_num: 600 } },
+    });
+    await vi.waitFor(() => expect(session.sendSetPayload).toHaveBeenCalledTimes(4));
+    expect(sealed(session.sendSetPayload.mock.calls[3]!)).toMatchObject({ lock_cmd: 8, seq_num: 601 });
+  });
+
+  it("drops the pending lock_cmd once the bridge's pass-through reply names it", async () => {
+    const { router, session } = makeRouter(true);
+    session.sendSetPayload.mockImplementation(() =>
+      queueMicrotask(() => session.emit("commandResult", { commandId: 1350, code: 0, channel: 0 })),
+    );
+    const frame = (router as unknown as { onStationFrame(sn: string, f: object): void }).onStationFrame.bind(router);
+
+    await router.dispatchCommand(LOCK_SN, lockCmd);
+    frame(BRIDGE_SN, { json: { cmd: 1911, payload: { lock_cmd: 8, lock_payload: "AA==" } } });
+    frame(BRIDGE_SN, { json: { cmd: 1916, payload: { lock_cmd: 8, seq_num: 500 } } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(session.sendSetPayload).toHaveBeenCalledTimes(1);
   });
 
   it("seals AES-128-ECB for a station on firmware 2.1.2.2l_1.3", async () => {
