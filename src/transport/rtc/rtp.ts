@@ -62,7 +62,7 @@ export function rtpPayload(packet: Buffer): Buffer | undefined {
 
 /**
  * How many packets may wait for an earlier one before it counts as lost.
- * ponytail: fixed count, WebRTC's packet buffer waits on time instead; switch if a stream reorders deeper.
+ * The app's WebRTC packet buffer holds 512 packets growing to 2048 before it clears; raise this if a stream reorders deeper.
  */
 const REORDER_WINDOW = 32;
 
