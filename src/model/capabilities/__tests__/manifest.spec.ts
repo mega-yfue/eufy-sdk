@@ -183,10 +183,14 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
 
   it("agrees with the member tables on which reads a device installed", () => {
     const params = allParams();
-    for (const d of describeAll(params)) {
-      const module = CAPABILITY_MODULES[d.capability];
-      expect(d.reads.map((r) => r.accessor).sort()).toEqual(tableReads(module, params).sort());
-    }
+    const expected = MODULES.flatMap((m) =>
+      tableReads(m, params).map((name) => {
+        const alias = m.publishReadAs;
+        return alias?.from === name ? [alias.capability, alias.accessor] : [m.capability, name];
+      }),
+    );
+    const actual = describeAll(params).flatMap((d) => d.reads.map((r) => [d.capability, r.accessor]));
+    expect(actual.sort()).toEqual(expected.sort());
   });
 
   it("describes only the reads the device reported, not the theoretical set", () => {
@@ -209,7 +213,7 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     });
   });
 
-  it("gives battery.level sole ownership of a lock’s battery property", () => {
+  it("publishes the lock charge once under battery.level when both capabilities are bound", () => {
     const paramIds = allParams();
     const lockAndBattery = describeAll(paramIds, ["lock", "battery"]);
     const owners = lockAndBattery.flatMap((cap) =>
@@ -218,6 +222,28 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     expect(owners).toEqual(["battery.level"]);
     const battery = lockAndBattery.find((d) => d.capability === "battery")!;
     expect(battery.reads.some((r) => r.accessor === "temperature")).toBe(true);
+  });
+
+  it.each([1101, 6001])("shares the live lock charge from %i with the standard read", (param) => {
+    const ids = ["smart_lock_onoff_status", "battery_value"];
+    const things = parseThingsList({
+      things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
+    }).T0000!;
+    const dev = Device.fromRecord("T0000K0000000000", { model: "T0000", things, params: { [param]: "73" } });
+    const capabilities = new Set(dev.capabilities);
+    dev.bindActions({ channel: 0, codec: dev.codec, things, capabilities, paramIds: new Set([param]) }, sink);
+    expect(dev.lock?.()?.battery).toBe(73);
+    expect(dev.battery?.()?.level).toBe(73);
+    expect(dev.applyParams({ [param]: "0" })).toEqual(["battery"]);
+    expect(dev.lock?.()?.battery).toBe(0);
+    expect(dev.battery?.()?.level).toBe(0);
+  });
+
+  it("keeps the lock read when only the lock is bound", () => {
+    const dev = Device.fromRecord("T0000K0000000000", { model: "T0000", params: { 6000: "4", 6001: "73" } });
+    expect(dev.has("battery")).toBe(false);
+    const lock = describeAll(new Set([6001]), ["lock"]);
+    expect(lock.flatMap((d) => d.reads.map((r) => r.accessor))).toEqual(["battery"]);
   });
 
   it("describes a reported camera Wi-Fi signal as a read-only scalar without inferred units", () => {

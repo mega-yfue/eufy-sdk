@@ -147,7 +147,7 @@ describe("lock capability — classic Wi-Fi lock family", () => {
 describe("lock capability module", () => {
   it("declares the capability + schema", () => {
     expect(LOCK.capability).toBe("lock");
-    expect(LOCK.properties.map((p) => p.name)).toEqual(["locked"]);
+    expect(LOCK.properties.map((p) => p.name)).toEqual(["locked", "battery"]);
   });
 
   it("lock/unlock on a P2P lock dispatch a transport-neutral ff09-actuate intent (no wire bytes, no routing key)", async () => {
@@ -230,11 +230,6 @@ describe("lock capability module", () => {
         things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
       }).T0000!;
     const caps = (rec: object) => resolveDevice({ category: "eufy_security", model: "T0000", ...rec }).capabilities;
-    const lock = things("smart_lock_onoff_status");
-    expect(caps({ things: lock, params: { 6001: "82" } })).toContain("battery");
-    expect(caps({ things: lock })).not.toContain("battery");
-    expect(caps({ things: things("smart_lock_onoff_status", "battery_value") })).toContain("battery");
-    expect(caps({ things: things("nightvision_type"), params: { 6000: "4", 6001: "82" } })).not.toContain("battery");
     const video = { deviceType: DeviceType.LOCK_85V0, params: {} };
     expect(caps({ ...video, things: things("smart_lock_onoff_status", "live_streaming_resolution") })).toContain(
       "lock",
@@ -248,7 +243,7 @@ describe("lock capability module", () => {
     expect(caps({ params: { 6000: "3" } })).toContain("lock");
   });
 
-  it("maps locked property to verified param 6000", () => {
+  it("maps locked property to verified param 6000 and battery to param 1101 with alias 6001", () => {
     const locked = LOCK.properties.find((p) => p.name === "locked");
     expect(locked).toMatchObject({
       paramType: 6000,
@@ -256,34 +251,18 @@ describe("lock capability module", () => {
       kind: "boolean",
       writable: true,
     });
+
+    const battery = LOCK.properties.find((p) => p.name === "battery");
+    expect(battery).toMatchObject({
+      paramType: 1101,
+      type: "number",
+      kind: "percent",
+      readAliases: [{ paramType: 6001 }],
+    });
   });
 
   describe("device integration: state and battery properties", () => {
     const noopSink: CommandSink = { dispatch: async () => undefined };
-
-    it("uses one live level when a lock reports both battery ids", () => {
-      const dev = Device.fromRecord("T8530K0000000000", {
-        model: "T8530",
-        params: { 6000: "4", 1101: "92", 6001: "85" },
-      });
-      dev.bindActions(
-        { channel: 1, codec: "lock", capabilities: new Set(dev.capabilities), paramIds: new Set([6000, 1101, 6001]) },
-        noopSink,
-      );
-      expect(dev.battery?.()?.level).toBe(85);
-      expect(dev.applyParams({ 6001: "0" })).toEqual(["battery"]);
-      expect(dev.battery?.()?.level).toBe(0);
-      expect(dev.applyParams({ 1101: "100" })).toEqual(["battery"]);
-      expect(dev.battery?.()?.level).toBe(100);
-    });
-
-    it("requires battery evidence and limits the smart-lock alias to locks", () => {
-      const caps = (params: Record<number, string>) =>
-        resolveDevice({ category: "eufy_security", model: "T0000", params }).capabilities;
-      expect(caps({ 6000: "4" })).not.toContain("battery");
-      expect(caps({ 6001: "66" })).not.toContain("battery");
-      expect(caps({ 6000: "4", 6001: "66" })).toContain("battery");
-    });
 
     it("decodes param 6000 ('4'=locked, '3'=unlocked) and lock battery 6001", () => {
       const dev = Device.fromRecord("T8531K0000000000", {
@@ -299,14 +278,13 @@ describe("lock capability module", () => {
           channel: 1,
           codec: "lock",
           serial: "T8531K0000000000",
-          capabilities: new Set(dev.capabilities),
           paramIds: new Set([6000, 6001]),
         },
         noopSink,
       );
 
       expect(dev.lock?.()?.locked).toBe(true);
-      expect(dev.battery?.()?.level).toBe(85);
+      expect(dev.lock?.()?.battery).toBe(85);
       expect(dev.getProperties().locked.value).toBe(true);
       expect(dev.getProperties().battery.value).toBe(85);
       expect(dev.getProperties().battery.paramType).toBe(6001);
@@ -331,13 +309,12 @@ describe("lock capability module", () => {
           channel: 1,
           codec: "lock",
           serial: "T8531K0000000000",
-          capabilities: new Set(dev.capabilities),
           paramIds: new Set([6000, 1101]),
         },
         noopSink,
       );
 
-      expect(dev.battery?.()?.level).toBe(92);
+      expect(dev.lock?.()?.battery).toBe(92);
       expect(dev.getProperties().battery.value).toBe(92);
     });
 
@@ -634,7 +611,7 @@ type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 declare const lk: LockActions;
 
 const _locked: Exact<typeof lk.locked, boolean | undefined> = true;
-const _noBattery: Exact<"battery" extends keyof LockActions ? true : false, false> = true;
+const _battery: Exact<typeof lk.battery, number | undefined> = true;
 
 // A read-only member gets no setter — `locked` has no confirmed write param.
 const _noSetLocked: Exact<"setLocked" extends keyof LockActions ? true : false, false> = true;
@@ -676,7 +653,7 @@ const _passcode: Exact<
 
 export const _surfaceAssertions = [
   _locked,
-  _noBattery,
+  _battery,
   _noSetLocked,
   _lockRequired,
   _lockArgs,

@@ -22,10 +22,7 @@ describe("lock status notify on /res", () => {
     internal.registry.devices = [{ sn: SN, ...record, raw: { member: { admin_user_id: admin } } }];
     vi.spyOn(internal.registry, "capabilitiesForDevice").mockReturnValue(new Set(["lock"]));
     const dev = Device.fromRecord(SN, record);
-    dev.bindActions(
-      { channel: 0, codec: "lock", capabilities: new Set(dev.capabilities), paramIds: new Set([6000, 6001]) },
-      { dispatch: async () => {} },
-    );
+    dev.bindActions({ channel: 0, codec: "lock", paramIds: new Set([6000, 6001]) }, { dispatch: async () => {} });
     internal.liveDevices.set(SN, new WeakRef(dev));
     internal.boundParamIds.set(SN, new Set([6000, 6001]));
     vi.spyOn(SecureMqtt.prototype, "connect").mockResolvedValue(undefined);
@@ -46,6 +43,6 @@ describe("lock status notify on /res", () => {
     });
 
     expect(dev.lock?.()?.locked).toBe(true);
-    expect(dev.battery?.()?.level).toBe(77);
+    expect(dev.lock?.()?.battery).toBe(77);
   });
 });

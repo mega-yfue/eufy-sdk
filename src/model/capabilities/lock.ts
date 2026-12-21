@@ -1,5 +1,4 @@
 import { isBluetoothLock, isClassicWifiLock, isSmartDrop, isVideoSmartLock, lockMqttWire } from "../device-family.js";
-import type { CloudRecord, Codec } from "../types.js";
 import { DeviceType } from "../device-types.js";
 import { u16le } from "../../core/util.js";
 import { LockPushEvent } from "../push-events.js";
@@ -439,6 +438,19 @@ export const LOCK_MEMBERS = {
     description: "Lock state, true=locked (param 6000, 4=locked, 3=unlocked).",
   },
   /**
+   * The lock owns both charge wires. Keep `dev.lock().battery` for callers even when the
+   * same getter is published under the standard `dev.battery().level` read.
+   */
+  battery: {
+    param: 1101,
+    readAliases: [{ paramType: 6001 }],
+    type: "number",
+    unit: "%",
+    kind: "percent",
+    description: "Lock battery level 0-100 (param 1101, alias 6001).",
+  },
+
+  /**
    * Lock the deadbolt/door. Resolves after sending, without confirming physical state — except on the
    * classic Wi-Fi lock, which answers: there it rejects on a device refusal or no reply as well.
    */
@@ -622,17 +634,6 @@ function notifyReport(signal: InboundSignal): Record<string, unknown> | undefine
 }
 
 /**
- * The app offers a lock where the product's thing description lists `smart_lock_onoff_status`, video
- * locks and the SmartDrop lid included. Without a description, the lock codec or a reported 6000 is the
- * evidence. Never the device's name: that is what its owner typed.
- */
-export function reportsLock(record: CloudRecord, codec: Codec): boolean {
-  return record.things
-    ? "smart_lock_onoff_status" in record.things.properties
-    : codec === "lock" || Object.hasOwn(record.params ?? {}, 6000);
-}
-
-/**
  * `lock` — smart lock. `locked` reports lock state via param 6000 (4=locked, 3=unlocked);
  * a device that reports no stable state param carries its transitions on the `lockState` event instead,
  * whose payload names the decoded `locked`. A lock or unlock push also lands as 6000, as the app writes the
@@ -640,8 +641,9 @@ export function reportsLock(record: CloudRecord, codec: Codec): boolean {
  */
 export const LOCK: CapabilityModule = {
   capability: "lock",
-  description: "Smart-lock locked/unlocked state.",
+  description: "Smart-lock locked/unlocked state and battery.",
   members: LOCK_MEMBERS,
+  publishReadAs: { from: "battery", capability: "battery", accessor: "level" },
   properties: propertiesOf(LOCK_MEMBERS),
   decodeState(signal) {
     const pushed = decodeLockTransition(signal).locked;
@@ -653,7 +655,17 @@ export const LOCK: CapabilityModule = {
     if (report.slBattery !== undefined) params[6001] = String(report.slBattery);
     return { params };
   },
-  detection: { detect: reportsLock },
+  /**
+   * The app offers a lock where the product's thing description lists `smart_lock_onoff_status`, video
+   * locks and the SmartDrop lid included. Without a description, the lock codec or a reported 6000 is the
+   * evidence. Never the device's name: that is what its owner typed.
+   */
+  detection: {
+    detect: (record, codec) =>
+      record.things
+        ? "smart_lock_onoff_status" in record.things.properties
+        : codec === "lock" || Object.hasOwn(record.params ?? {}, 6000),
+  },
   // Inbound FCM lock events (LockPushEvent 257..771: (un)lock actions + alarms) → one "lockState", whose
   // payload carries a decoded `locked` boolean for the (un)lock actions (see decodeLockTransition).
   events: [{ source: "push", match: [257, 771], emit: "lockState", derive: decodeLockTransition }],

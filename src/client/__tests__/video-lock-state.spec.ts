@@ -44,13 +44,7 @@ function harness() {
   }));
   const dev = Device.fromRecord(SN, record);
   dev.bindActions(
-    {
-      channel: 7,
-      codec: "lock",
-      deviceType: 55,
-      capabilities: new Set(dev.capabilities),
-      paramIds: new Set([6000, 6001]),
-    },
+    { channel: 7, codec: "lock", deviceType: 55, paramIds: new Set([6000, 6001]) },
     { dispatch: async () => {} },
   );
   internal.liveDevices.set(SN, new WeakRef(dev));
@@ -79,7 +73,7 @@ describe("video lock status integration", () => {
     });
     internal.onP2PFrame(HUB, frame({ code: 0, slState: "4", slBattery: "66" }));
     expect(dev.lock?.()?.locked).toBe(true);
-    expect(dev.battery?.()?.level).toBe(66);
+    expect(dev.lock?.()?.battery).toBe(66);
     expect(internal.registry.dpParams.get(SN)).toEqual({ 6000: "4", 6001: "66" });
     expect(properties).toContainEqual({ deviceSn: SN, property: "locked", value: true });
     expect(semantic).toEqual([]);
@@ -93,7 +87,7 @@ describe("video lock status integration", () => {
     internal.onP2PFrame(HUB, frame({ code: 0, slState: "4" }));
     internal.onP2PFrame(HUB, frame({ code: 0, slState: "5", slBattery: "66" }));
     expect(dev.lock?.()?.locked).toBe(true);
-    expect(dev.battery?.()?.level).toBe(66);
+    expect(dev.lock?.()?.battery).toBe(66);
     expect(internal.registry.dpParams.get(SN)[6000]).toBe("4");
   });
   it("uses device identity and the parent station time_zone for public controls", async () => {

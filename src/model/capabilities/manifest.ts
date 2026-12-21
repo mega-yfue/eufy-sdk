@@ -150,6 +150,11 @@ export function describeBound(
     const undescribedActions: string[] = [];
     for (const [name, d] of Object.entries(descriptors)) {
       if (d.get) {
+        const alias = m.publishReadAs;
+        if (alias?.from === name) {
+          const target = bound[camelCase(alias.capability)];
+          if (target && Object.getOwnPropertyDescriptor(target, alias.accessor)?.get) continue;
+        }
         // A getter the member table doesn't declare has no semantics to publish; `manifest.spec.ts`
         // cross-checks the two sets, so a hand-written getter fails there rather than shipping bare.
         const member = m.members?.[name];

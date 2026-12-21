@@ -945,6 +945,16 @@ export function buildActions(caps: readonly Capability[], deps: MemberDeps): Par
     }
     out[camelCase(m.capability)] = acts;
   }
+  // Share the live getter only after both objects exist. Never add a capability or read its value.
+  for (const cap of capSet) {
+    const alias = getCapabilityModule(cap)?.publishReadAs;
+    if (!alias) continue;
+    const source = out[camelCase(cap)];
+    const target = out[camelCase(alias.capability)];
+    if (!source || !target || Object.hasOwn(target, alias.accessor)) continue;
+    const read = Object.getOwnPropertyDescriptor(source, alias.from);
+    if (read?.get && !read.set) Object.defineProperty(target, alias.accessor, read);
+  }
   return out as Partial<DeviceActionMap>;
 }
 
