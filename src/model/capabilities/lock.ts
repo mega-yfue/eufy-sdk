@@ -222,6 +222,13 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
  */
 const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
 
+/** The locks that take keypad codes over `ff09`: the Smart Lock C33 and C30 and the FamiLock S3. */
+const KEYPAD_LOCKS: readonly (number | undefined)[] = [
+  DeviceType.LOCK_85L0,
+  DeviceType.LOCK_85D0,
+  DeviceType.LOCK_85V0,
+];
+
 /**
  * A code's window: its frame fields `A5`–`A9` and validity `AD`, and the cloud schedule the app records for it on a
  * C33 or C30, whose instants fall on the lock's clock `tz`.
@@ -541,12 +548,11 @@ export const LOCK_MEMBERS = {
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
-      const spell =
-        ctx.deviceType === DeviceType.LOCK_85V0
+      const spell = !KEYPAD_LOCKS.includes(ctx.deviceType)
+        ? undefined
+        : ctx.deviceType === DeviceType.LOCK_85V0
           ? famiLockSchedule
-          : ctx.deviceType === DeviceType.LOCK_85L0 || ctx.deviceType === DeviceType.LOCK_85D0
-            ? (window: KeypadWindow) => window.schedule(ctx.deviceTimezone)
-            : undefined;
+          : (window: KeypadWindow) => window.schedule(ctx.deviceTimezone);
       return spell && exchange
         ? (name: string, passcode: string, span?: { starts: string; ends: string }) =>
             addPasscode(users, exchange, name, passcode, span, spell)
@@ -564,11 +570,7 @@ export const LOCK_MEMBERS = {
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
       const own = ctx.shortUserId;
-      const keypad =
-        ctx.deviceType === DeviceType.LOCK_85L0 ||
-        ctx.deviceType === DeviceType.LOCK_85D0 ||
-        ctx.deviceType === DeviceType.LOCK_85V0;
-      return keypad && exchange && own
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange && own
         ? (shortUserId: string) => deleteUser(users, exchange, own, shortUserId)
         : undefined;
     },
