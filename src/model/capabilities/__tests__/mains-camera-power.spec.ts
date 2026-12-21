@@ -112,6 +112,13 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(tier(supply("true"), { 6445: '{"power_source":3}' }), "USB solar charges the cell").toBe("battery");
   });
 
+  it("falls back to power_source_mode on 2111 where the description lists no supply mode", () => {
+    const cam = described("T8110", ["device_is_battery_device", "true"], "power_source_mode");
+    expect(tier(cam, { 2111: "3" }), "on AC").toBe("wired");
+    expect(tier(cam, { 2111: "1" })).toBe("battery");
+    expect(tier(cam), "unreported").toBe("battery");
+  });
+
   it("keeps the level of a camera that lists battery_value but no battery flag", () => {
     const things = described("T8203", "battery_value", "charging_status", "device_power_supply_mode");
     expect(tier(things)).toBe("battery");
