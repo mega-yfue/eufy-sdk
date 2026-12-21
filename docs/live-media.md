@@ -312,7 +312,8 @@ not encrypted, only stripped of its header — is reconstructed from its own ent
 cache does not hold, so it stays `invalid-image`; the `[stored-snapshot-cache] candidate failed` warning
 then carries `format: "v8"`, so a log tells a sealed image from a corrupt one. A host that has the owner's
 vault password passes it as `vaultPassword` and opens such an image with `eufy.decodeV8Image(blob)`, which
-fetches the vault key once per vault and answers the JPEG or the step it stopped at:
+keeps the server's answer to each vault-key request (the key, or why it was refused), asks again only after a
+request that got no answer, and answers the JPEG or the step it stopped at:
 
 <!-- typecheck: host blob, show -->
 

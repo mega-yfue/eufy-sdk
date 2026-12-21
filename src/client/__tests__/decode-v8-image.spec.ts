@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EufyMega } from "../eufy-mega.js";
+import { MegaApiError } from "../../transport/http/mega-client.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -13,11 +14,11 @@ describe("decodeV8Image", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("asks the vault key once for the client's life, whatever the answer", async () => {
+  it("asks the vault key once for the client's life after the server refuses it", async () => {
     const eufy = new EufyMega({ email: "t@example.com", password: "x", autoRealtime: false, vaultPassword: "pw" });
     const post = vi.spyOn((eufy as any).mega, "securityAppPost").mockImplementation(async (path: unknown) => {
       if (String(path).endsWith("get_safebox_etoe_pincode_list")) return { list: [{ user_id: "u", pincode_id: 10 }] };
-      throw new Error("security app 110001: too many attempts");
+      throw new MegaApiError("get_safebox_etoe_key failed (200/110001)", 110001, 200);
     });
     expect(await eufy.decodeV8Image(V8)).toMatchObject({ phase: "locked" });
     expect(await eufy.decodeV8Image(V8)).toMatchObject({ phase: "locked" });

@@ -992,7 +992,6 @@ export class EufyMega extends EventEmitter {
     if (!vaultPassword) return Promise.resolve({ phase: "no-password" });
     this.v8Decoder ??= createV8VaultDecoder({
       post: (path, body) => this.mega.securityAppPost(path, body),
-      userId: this.mega.auth?.userId,
       vaultPassword,
     });
     return this.v8Decoder(blob);
