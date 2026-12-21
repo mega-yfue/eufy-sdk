@@ -295,6 +295,35 @@ describe("lock capability module", () => {
       expect(dev.getProperties().locked.value).toBe(false);
     });
 
+    const attached = (params: Record<number, string>) => {
+      const dev = Device.fromRecord("T8531K0000000000", {
+        model: "T8531",
+        name: "Smart Lock",
+        parentSn: "T8030P0000000000",
+        params,
+      });
+      dev.bindActions(
+        {
+          channel: 1,
+          codec: "lock",
+          serial: "T8531K0000000000",
+          stationSerial: "T8030P0000000000",
+          homeBaseAttached: true,
+          paramIds: new Set(Object.keys(params).map(Number)),
+        },
+        noopSink,
+      );
+      return dev.lock?.()?.locked;
+    };
+
+    it("reads a station-attached lock's state from param 1912", () => {
+      expect(attached({ 1912: "4" })).toBe(true);
+    });
+
+    it("lets param 6000 win over 1912 when an attached lock reports both", () => {
+      expect(attached({ 1912: "4", 6000: "3" })).toBe(false);
+    });
+
     it("falls back to standard param 1101 for battery if reported instead of 6001", () => {
       const dev = Device.fromRecord("T8531K0000000000", {
         model: "T8531",
