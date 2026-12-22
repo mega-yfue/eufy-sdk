@@ -533,8 +533,8 @@ function newerThan(a: string, b: string): boolean {
  * `model` under `parentSn` (its own serial when it is its own station), with the ability the app reads off the
  * first of `params` (the parent's, then the device's) whose param 1103 is an integer
  * (`DefaultLiveMediaStrategy.getDeviceAbilityData`). A product given the parent's `firmware_main_version`
- * (`parentFirmware`) takes its `<topology>>4.2.0.0` frames above that version. `undefined` for a product the
- * bundles give no live view.
+ * (`parentFirmware`) takes its `<topology>>4.2.0.0` frames above that version. A product no bundle covers that the
+ * app opens on its legacy player has the generator's legacy rows. `undefined` for a product with neither.
  */
 export function liveFrames(
   model: string,
