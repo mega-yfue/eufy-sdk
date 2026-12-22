@@ -412,6 +412,23 @@ describe("a PTZ control the camera applies without a result under 1700", () => {
     expect(session.sendStringPayloadCommand).toHaveBeenCalledTimes(1);
   });
 
+  it("still settles a preset save (6032) on its answer", async () => {
+    const session = Object.assign(connectedSession(false), {
+      sendStringPayloadCommand: vi.fn((commandId: number, _json: string, channel: number) =>
+        queueMicrotask(() => session.emit("commandResult", { code: -108, channel, commandId })),
+      ),
+    });
+    const error = await routerWithSession(session)
+      .dispatchCommand(DEVICE_SN, {
+        kind: "set-json",
+        param: 6032,
+        data: { settingstate: 0, value: 1 },
+        channel: CHANNEL,
+      })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ commandId: 1700, code: -108 });
+  });
+
   it("still settles another control write on its answer", async () => {
     const session = Object.assign(connectedSession(false), {
       sendStringPayloadCommand: vi.fn((commandId: number, _json: string, channel: number) =>

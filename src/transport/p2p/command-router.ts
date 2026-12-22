@@ -136,13 +136,12 @@ const RTSP_URL_READ_TIMEOUT_MS = 30_000;
 const WRITE_ANSWER = { timeoutMs: 30_000, retries: 1, retryWindowMs: 10_000, retryCodes: [1, 20] } as const;
 
 /**
- * Inner `commandType`s of a `CONTROL_PAYLOAD` (1700) PTZ write that pan-tilt cameras apply, reporting the move
- * as a `ptzNotify` push, without a result under 1700: rotate (6030), preset goto (6032) and preset preview (6035),
- * as reported on standalone and battery models (T8417, T8170, T814X; #797, mega-yfue/ha-eufy-sdk-addon#81). Read as
- * an answered write, each holds the station's call queue until the read gives up, so the next command waits behind it.
- * They are sent once, outside that queue, and resolve once sent; a send that fails still rejects.
+ * Inner `commandType`s of a `CONTROL_PAYLOAD` (1700) PTZ write that some pan-tilt cameras apply, reporting the
+ * move as a `ptzNotify` push, without returning a result under 1700: rotate (6030) and preset preview (6035).
+ * Read as an answered write, each holds the station's call queue until the read gives up, so the next command
+ * waits behind it. They are sent once, outside that queue, and resolve once sent; a send that fails still rejects.
  */
-const UNANSWERED_PTZ_COMMANDS: ReadonlySet<number> = new Set([6030, 6032, 6035]);
+const UNANSWERED_PTZ_COMMANDS: ReadonlySet<number> = new Set([6030, 6035]);
 
 /** `ESCodeCmd.TIMEOUT_NOTIFY`: the device answered `0` and no matching notify came within the request's window. */
 const NOTIFY_TIMEOUT = -40302;
