@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RtcDataChannel, cmdGcm, kcpMulti, readLinkMessage, wrtcLink } from "../data-channel.js";
+import { RtcDataChannel, RtcSilentError, cmdGcm, kcpMulti, readLinkMessage, wrtcLink } from "../data-channel.js";
 import { mediaGcm } from "../pm-live.js";
 import { Kcp } from "../kcp.js";
 
@@ -157,11 +157,13 @@ describe("RtcDataChannel commands", () => {
       const silent = station(false, false, (d) => (beats.push(d), []));
       const closed = vi.fn();
       silent.channel.on("close", closed).detect();
+      const unanswered = expect(silent.channel.command(1145, "")).rejects.toBeInstanceOf(RtcSilentError);
       await vi.advanceTimersByTimeAsync(7_990);
       expect(closed).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(20);
       expect(closed).toHaveBeenCalledOnce();
-      expect(beats).toHaveLength(8);
+      await unanswered;
+      expect(beats).toHaveLength(9);
       expect(beats[0]).toEqual(Buffer.from("XZYH\x73\x04" + "\0".repeat(10), "latin1"));
 
       const heard = station(false, false, () => [stationMessage(1, frame(1139, Buffer.alloc(0)), false)]);
