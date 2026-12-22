@@ -80,8 +80,9 @@ permanent-outdoor-light line: on/off/brightness/custom colour/effect — see the
 also on the classic Wi-Fi lock over its own keyed envelope, both directions hardware-confirmed, where
 `setAutoLock` is absent — optional accessor, `?.()`; addPasscode on the Smart Lock C33, C30 and C220 and the
 FamiLock S3, permanent, within a time span or on repeated weekdays on its own clock, or once, and changePasscode and
-deleteUser on the same models; `unlock()` alone opens a standalone SmartDrop lid), and `siren` (volume, alarm duration, and
-test/stop triggers — see below).
+deleteUser on the same models; `unlock()` alone opens a standalone SmartDrop lid), `siren` (volume, alarm duration, and
+test/stop triggers — see below), and `treat` (a dog camera's treat launcher: the `lastTossAt` time; device type 72 or a
+reported `lastTossAt` exposes it).
 
 > **Unverified writes are absent, they don't guess.** A write method present on a `dev.<cap>()` object
 > means its wire is verified — so you know at compile time what's settable. Where a write isn't yet
@@ -117,7 +118,7 @@ dev.arming?.()?.mode; // number | undefined — current guard mode
 
 Read getters live on every capability that has readable state (`battery`, `contact`, `lock`, `camera`,
 `light`, `motion`, `arming`, `siren`, the `leak`/`smoke`/`keypad` sensors, `storage`, `audio`,
-`doorbell`, `ptz`, RoboVac `vacuumClean`/`suction`, `personDetection`).
+`doorbell`, `ptz`, `treat`, RoboVac `vacuumClean`/`suction`, `personDetection`).
 
 A getter narrows the value's **type**; what the value **means** — a percentage, a temperature, an
 instant, one of a named set — is declared beside it and is what a host needs to render a reading. See
