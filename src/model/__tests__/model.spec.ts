@@ -28,11 +28,12 @@ import { parseThingsList } from "../capabilities/thing-description.js";
 // The product's settings-bundle data, synthetic: the spec is about the code, not the shipped data.
 vi.mock("../../model/capabilities/bundle-wires.generated.json", async () => {
   const f = await import("../../model/capabilities/__tests__/bundle-fixture.js");
-  return f.bundleData("T8124R T8114", {
+  return f.bundleData("T8124R T8114 T8214", {
     led_on_off: f.toggle(1045),
     microphone_on_off: f.toggle(1240),
     speaker_on_off: f.toggle(1241),
     audio_recording_on_off: f.toggle(1288),
+    device_chime_hb_alert_switch: f.toggle(1702),
   });
 });
 
@@ -339,7 +340,11 @@ describe("encoded params decode to structured values", () => {
 
 describe("doorbell — confirmed against real T8214", () => {
   it("uses the real 1702-1719 ids (mega), not the stale 2015/2022/1306 guesses", () => {
-    const r = resolveDevice({ model: "T8214", deviceType: 5, things: described("T8214", "notification_ring_onoff") });
+    const r = resolveDevice({
+      model: "T8214",
+      deviceType: 5,
+      things: described("T8214", "notification_ring_onoff", "device_chime_hb_alert_switch"),
+    });
     expect(r.capabilities).toContain("doorbell");
     const chime = r.properties.find((p) => p.name === "chimeSwitch");
     expect(chime?.paramType).toBe(1702);
@@ -430,7 +435,7 @@ describe("doorbell — confirmed against real T8214", () => {
       model: "T8214",
       deviceType: 5,
       params: { 1702: "1", 1708: "80", 1710: '{"notification_ring_onoff":1}' },
-      things: described("T8214", "notification_ring_onoff"),
+      things: described("T8214", "notification_ring_onoff", "device_chime_hb_alert_switch"),
     });
     expect(dev.getProperty("chimeSwitch")?.value).toBe(true);
     expect(dev.getProperty("ringtoneVolume")?.value).toBe(80);
@@ -538,8 +543,8 @@ describe("inspectParams — enrichment export", () => {
     {
       model: "T8214",
       deviceType: 5,
+      things: described("T8214", "notification_ring_onoff", "device_chime_hb_alert_switch"),
       params: { 1702: "1", 1101: "77", 987654: "raw" },
-      things: described("T8214", "notification_ring_onoff"),
     },
     "T8214SN",
   );

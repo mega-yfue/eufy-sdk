@@ -14,8 +14,8 @@
  * with 487 (Role Conflict) under the remote pwd, the agent switches to the other role and checks again.
  *
  * With `juice` it is instead the PRIV1 data channel's libjuice agent: role controlling (ICE-CONTROLLING, the selected
- * pair nominated at once with USE-CANDIDATE), server-reflexive candidates from a Binding to {@link JUICE_STUN} and from
- * the Allocate's mapped address besides host and relay, one candidate per address, written as libjuice does:
+ * pair nominated at once with USE-CANDIDATE), no STUN server, a server-reflexive candidate from the Allocate's mapped
+ * address besides host and relay, one candidate per address, written as libjuice does:
  * `a=candidate:<n> 1 UDP <priority> <ip> <port> typ <type>`, srflx and relay followed by ` raddr 0.0.0.0 rport 0`,
  * `n` the candidate's place in the local description from 1, the priority `((pref << 16 | 0x7fff) − (n − 1)) << 8 |
  * 255` with pref host 126, srflx 100, relay 0.
@@ -67,8 +67,6 @@ export interface IceEvents {
 }
 
 const PRFLX_PRIORITY = ((110 << 24) | (0xffff << 8) | 255) >>> 0;
-/** The STUN server libjuice is configured with on the app's PRIV1 data channel, whatever the call says. */
-export const JUICE_STUN = { host: "stun.l.google.com", port: 19302 };
 const JUICE_PREF = { host: 126, srflx: 100, relay: 0 };
 
 export class IceAgent extends EventEmitter<IceEvents> {
@@ -108,7 +106,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
     for (const i of Object.values(networkInterfaces()).flat())
       if (i?.family === "IPv4" && !i.internal) this.offer("host", { address: i.address, port });
     this.timers.push(setInterval(() => this.tick(), 50));
-    await Promise.all([this.turn && this.allocate(this.turn), this.juice && this.reflexive()]);
+    if (this.turn) await this.allocate(this.turn);
   }
 
   /** Whether a pair is selected. */
@@ -267,19 +265,6 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.auth = { realm, nonce, key: longTermKey(turn.user, realm.toString(), turn.password) };
     }
     return undefined;
-  }
-
-  /** The server-reflexive candidate: a Binding to {@link JUICE_STUN}, its XOR-MAPPED-ADDRESS. */
-  private async reflexive(): Promise<void> {
-    const address = await lookup(JUICE_STUN.host, { family: 4 }).then(
-      (r) => r.address,
-      () => "",
-    );
-    const id = randomBytes(12);
-    const r =
-      address && (await this.transact(id, encodeStun(Stun.BINDING, id, []), { address, port: JUICE_STUN.port }));
-    const mapped = r && readXorAddress(r.attrs.get(Attr.MAPPED));
-    if (mapped && !this.closed) this.offer("srflx", mapped);
   }
 
   private offer(type: "host" | "srflx" | "relay", a: Address, raddr?: Address): void {

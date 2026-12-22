@@ -21,14 +21,37 @@ describe("RtpDepacketizer h264", () => {
     expect(units[0].toString("hex")).toBe("0000000167010000000168020000000165090908");
   });
 
-  it("drops a unit with a sequence gap and ignores RTCP", () => {
+  it("puts a unit's packets back in order before joining them, and skips a late repeat", () => {
+    const units: Buffer[] = [];
+    const d = new RtpDepacketizer("h264", (u) => units.push(u));
+    d.push(rtp(1, [24, 0, 2, 0x67, 1, 0, 2, 0x68, 2]));
+    d.push(rtp(3, [0x7c, 0x45, 8], true));
+    d.push(rtp(2, [0x7c, 0x85, 9, 9]));
+    d.push(rtp(2, [0x7c, 0x85, 9, 9]));
+    expect(units.map((u) => u.toString("hex"))).toEqual(["0000000167010000000168020000000165090908"]);
+    expect(d.dropped).toBe(0);
+  });
+
+  it("resumes from a sequence that jumps back, counting the gap", () => {
+    const units: Buffer[] = [];
+    const d = new RtpDepacketizer("h264", (u) => units.push(u));
+    for (let seq = 5000; seq < 5010; seq++) d.push(rtp(seq, [0x61, 5], true));
+    for (let seq = 100; seq < 2000; seq++) d.push(rtp(seq, [0x61, 5], true));
+    expect(units).toHaveLength(10 + 1899);
+    expect(d.dropped).toBe(1);
+  });
+
+  it("counts a gap lost once 32 packets wait past it, drops its unit, and ignores RTCP", () => {
     const units: Buffer[] = [];
     const d = new RtpDepacketizer("h264", (u) => units.push(u));
     d.push(rtp(10, [0x7c, 0x85, 1]));
     d.push(rtp(12, [0x7c, 0x45, 2], true));
     d.push(rtp(0, [0x81, 0xc8], true, 72));
-    d.push(rtp(13, [0x61, 5], true));
-    expect(units.map((u) => u.toString("hex"))).toEqual(["000000016105"]);
+    for (let seq = 13; seq < 44; seq++) d.push(rtp(seq, [0x61, 5], true));
+    expect(units).toHaveLength(0);
+    d.push(rtp(44, [0x61, 5], true));
+    expect(units).toHaveLength(32);
+    expect(d.dropped).toBe(1);
   });
 });
 

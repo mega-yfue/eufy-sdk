@@ -57,10 +57,11 @@ const describeAll = (
   paramIds: Set<number>,
   caps: readonly Capability[] = ALL_CAPS,
   media?: MediaProvider,
+  model?: string,
 ): ReturnType<typeof describeCapabilities> =>
   describeCapabilities(
     buildActions(caps, {
-      ctx: { ...ctxWith(paramIds), capabilities: new Set(caps) },
+      ctx: { ...ctxWith(paramIds, model), capabilities: new Set(caps) },
       sink,
       read: () => undefined,
       media,
@@ -276,7 +277,7 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
    * a device reporting a value it will not accept back. No member states one today.
    */
   it("points an action at the read whose domain it accepts, rather than restating it", () => {
-    const doorbell = describeAll(allParams()).find((d) => d.capability === "doorbell")!;
+    const doorbell = describeAll(allParams(), ALL_CAPS, undefined, "T8214").find((d) => d.capability === "doorbell")!;
     const set = doorbell.actions.find((a) => a.name === "setDingdongRingtone")!;
     expect(set.reflects).toBe("dingdongRingtone");
     expect(doorbell.reads.find((r) => r.accessor === set.reflects)!.values).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);

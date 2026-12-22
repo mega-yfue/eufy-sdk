@@ -1,6 +1,7 @@
 /**
  * The vendor app's native RTC signalling client, up to registration: UDP to the device record's signalling
- * server on port 5062, every datagram in the type-8 wrapper of {@link wrapRtcPacket}.
+ * server on port 5062 (15062 or 55062 after a call failover), every datagram in the type-8 wrapper of
+ * {@link wrapRtcPacket}.
  *
  * 1. DISCOVER (kind 9, no body) at once and every 20 s until a reply settles it. A 200 reply carries JSON body
  *    kind 2: `server_addr` (`"self"` keeps the server, another address becomes the server), `timestamp`,
@@ -36,12 +37,19 @@
  *
  * Call failover (`WebrtcApp_ReportCallNoTrying` → `ClientSwitchServerOnCallTimeout`): a call that draws neither 100 nor
  * 200 within {@link NOREPLY_WAIT_S} of its start second is hung up. Unless the server answered a reg 200 or a CALL 100
- * in the last 8 s, no CALL went out in the last 20 s, or the client switched in the last 3 s, that counts a round, marks
- * the server's DISCOVER UDP record failed and switches to the best other DISCOVER UDP record: a new socket, which becomes
+ * in the last 8 s, no CALL went out in the last 20 s, or the client switched in the last 3 s, that counts a round and
+ * rotates the server's port: a new socket to the same server on each other policy port in a random order
+ * (`rtc_port_rotator`, a round per server that a reg 200 or a server switch ends). With the round spent, it marks the
+ * server's DISCOVER UDP record failed and switches to the best other DISCOVER UDP record: a new socket, which becomes
  * the login address, and a reg whose 200 logs in again. A 100 or 200 ends the rounds. Once failures have run 30 s without
  * a reg 200 or CALL 100, at most once per 30 s, it rediscovers instead: a new socket to the best other DNS record and a
  * DISCOVER (with no such record, the switch and then a DISCOVER). A DISCOVER reply that keeps the server but adds DISCOVER
  * UDP records during such a run switches to the best other one, 3 s after the last switch at the earliest.
+ *
+ * Endpoint deadline (`ClientArmEndpointDeadline` → `ClientEndpointDeadline_callback`): a 200 DISCOVER reply with a
+ * `server_addr` while unregistered arms {@link ENDPOINT_DEADLINE_MS} once; still unregistered when it fires, the
+ * client's server is marked failed and, unless every DISCOVER UDP record failed within {@link FAIL_WINDOW_MS}, the
+ * client switches to the best other DISCOVER UDP record, else the best other DNS one.
  *
  * Token refresh: when a PRIV1 or PM call connects while both are connected, a login 12 h old or more (and no check in
  * the last 21 s) sends a bare reg, so the 401 / reg2 / 200 exchange draws a new session key and token
@@ -61,7 +69,8 @@
  *    {@link callBodyHead}). Any other status deletes only the session, unless header byte 13 is in 4..8: then 480
  *    hangs the call up, 486 is busy (repeat ends, socket stays). A station kind 3 request is answered 200 with its own header and body head.
  * 7. A station INFO (kind 4) request is answered 200 with its own header: for a session of ours its whole body,
- *    twice 15 ms apart; otherwise the body head, once, on the signalling socket. A PM session reads `sdp` once
+ *    twice 15 ms apart; otherwise, or when its seq is one of the last 16 such INFOs', the body head, once, on the
+ *    signalling socket, and it is read no further. A PM session reads `sdp` once
  *    (`ice-u`, `ice-p`, `asc`, `vsc`, `sg`, `sgc`) and `candidate`, one per host / srflx / relay.
  *    A PRIV1 session, once its call drew a 100 or 200, reads `file_candidate` with its `file_candidate_num`; an INFO 200
  *    on it whose attach, decrypted then base64-decoded, is `{"file_candidate_num": n}` acks our candidate n.
@@ -101,8 +110,8 @@ import {
   wrapRtcPacket,
 } from "./packet.js";
 
-/** The UDP port of the app's signalling port policy. */
-export const RTC_SIGNAL_PORT = 5062;
+/** The app's UDP signalling port policy: the first by default, the others for a call failover's port rotation. */
+const RTC_SIGNAL_PORTS = [5062, 15062, 55062];
 const DISCOVER_INTERVAL_MS = 20_000;
 const WORK_PROTOCOL = 2;
 const P2P_TYPE: Record<number, string> = { [RtcCallType.PRIV1]: "priv1", [RtcCallType.PM]: "priv_p2p" };
@@ -171,6 +180,8 @@ const FAIL_WINDOW_MS = 60_000;
 const REDISCOVER_MS = 30_000;
 /** The least gap between two switches. */
 const SWITCH_GAP_MS = 3_000;
+/** How long a settled DISCOVER waits for a reg 200 before its server counts as failed. */
+const ENDPOINT_DEADLINE_MS = 6_000;
 
 interface RtcCall {
   type: number;
@@ -223,6 +234,8 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private readonly map = new Map<string, RtcServer>();
   /** Send time (ms) of each request awaiting its answer, keyed kind << 8 | seq. */
   private readonly sent = new Map<number, number>();
+  /** The seq of the last 16 station INFOs on a session (`ClientHandleInfo`'s ring, keyed kind and seq: kind is INFO here). */
+  private readonly infos: number[] = [];
   private readonly cache: RtcToken;
   /** The cached list as imported: {@link start} hands it out only when the start's adds changed it. */
   private readonly imported: RtcServer[];
@@ -243,6 +256,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private tokenCheck = 0;
   private retried = 0;
   private retryTimer?: NodeJS.Timeout;
+  private deadline?: NodeJS.Timeout;
   /** When each record last failed a call (`last_fail_timestamp`). */
   private readonly failedAt = new Map<RtcServer, number>();
   /**
@@ -250,6 +264,10 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
    * rediscover; the rounds without a 100; whether the next reg 200 logs in again after a switch.
    */
   private readonly fo = { sent: 0, alive: 0, switched: 0, run: 0, rediscovered: 0, rounds: 0, relogin: false };
+  /** The port rotation round: its server's ip and the policy ports it has yet to try. */
+  private rot?: { ip: string; left: number[] };
+  /** Each record's port once a rotation moved it off the first policy port (`rtc_server_manager_set_port`). */
+  private readonly ports = new Map<RtcServer, number>();
   private readonly calls = new Map<string, RtcCall>();
   private readonly callSockets = new Map<number, Socket>();
 
@@ -289,6 +307,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   close(): void {
     clearInterval(this.discoverTimer);
     clearTimeout(this.retryTimer);
+    clearTimeout(this.deadline);
     for (const uuid of this.calls.keys()) this.hangup(uuid);
     this.socket.close();
   }
@@ -440,7 +459,11 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
 
   private send(packet: Buffer, socket = this.socket, host = this.host): void {
     this.trace(`sent ${describe(packet)} on the ${socket === this.socket ? "signalling" : "call"} socket`);
-    socket.send(wrapRtcPacket(packet), this.opts.port ?? RTC_SIGNAL_PORT, host);
+    socket.send(wrapRtcPacket(packet), this.port, host);
+  }
+
+  private get port(): number {
+    return this.ports.get(this.endpoint) ?? this.opts.port ?? RTC_SIGNAL_PORTS[0]!;
   }
 
   private get domain(): string {
@@ -483,8 +506,9 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   }
 
   /**
-   * `ClientSwitchServerOnCallTimeout`: count the round, mark the server failed, and switch to the best other DISCOVER
-   * UDP record or, once the fail run is {@link REDISCOVER_MS} old, rediscover (see the module doc).
+   * `ClientSwitchServerOnCallTimeout`: count the round, rotate the port, or with the round spent mark the server
+   * failed and switch to the best other DISCOVER UDP record or, once the fail run is {@link REDISCOVER_MS} old,
+   * rediscover (see the module doc).
    */
   private callTimeout(): void {
     const now = Date.now();
@@ -493,6 +517,14 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     f.switched = now;
     f.rounds++;
     const ip = this.endpoint.ip;
+    if (this.rot?.ip !== ip) {
+      const left = RTC_SIGNAL_PORTS.filter((p) => p !== this.port);
+      if (randomInt(2)) left.reverse();
+      this.rot = { ip, left };
+    }
+    const port = this.rot.left.shift();
+    if (port !== undefined) return void (this.ports.set(this.endpoint, port), this.reset(this.endpoint));
+    this.rot = undefined;
     const failed = this.map.get(this.key(1, 0, ip));
     if (failed) this.failedAt.set(failed, now);
     const next = this.choose(1, ip);
@@ -511,6 +543,19 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     if (!next) return;
     this.switchTo(next);
     if (rediscover) this.rediscover();
+  }
+
+  /** The endpoint deadline fired (see the module doc). */
+  private endpointDeadline(): void {
+    this.deadline = undefined;
+    if (this.registered) return;
+    const now = Date.now();
+    const ip = this.endpoint.ip;
+    this.failedAt.set(this.endpoint, now);
+    const best = this.choose(1);
+    if (best && within(this.failedAt.get(best) ?? 0, FAIL_WINDOW_MS, now)) return;
+    const next = this.choose(1, ip) ?? this.choose(0, ip);
+    if (next) this.switchTo(next);
   }
 
   /** `_client_switch_to_server`: a new socket to `s`, which becomes the login address, and a reg that logs in again. */
@@ -699,7 +744,8 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private onInfo(header: Buffer, body: Buffer): void {
     const uuid = callUuidOf(body);
     const c = this.calls.get(uuid);
-    if (!c?.session) return this.send(reply200(header, callBodyHead(body)));
+    if (!c?.session || this.infos.includes(header[42]!)) return this.send(reply200(header, callBodyHead(body)));
+    if (this.infos.push(header[42]!) > 16) this.infos.shift();
     const ok = reply200(header, body);
     this.send(ok, c.socket, c.host);
     setTimeout(() => this.calls.has(uuid) && this.send(ok, c.socket, c.host), 15);
@@ -745,6 +791,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     const o = jsonObject(readNullTerminatedString(body));
     const addr = o?.server_addr;
     if (typeof addr === "string" && addr.length >= 2) {
+      if (!this.registered) this.deadline ??= setTimeout(() => this.endpointDeadline(), ENDPOINT_DEADLINE_MS);
       if (addr === "self" || addr === this.mAddr) {
         if (addr === this.mAddr) [1, 0].forEach((p) => this.add(1, p, addr, false));
         this.discovered = true;
@@ -787,9 +834,12 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       if (body.length && header[41] === RtcBody.KEEP_ALIVE) this.contactId = readNullTerminatedString(body, "latin1");
       const relogin = this.fo.relogin;
       Object.assign(this.fo, { alive: Date.now(), run: 0, rediscovered: 0, relogin: false });
+      this.rot = undefined;
       if (this.registered && !relogin) return;
       this.registered = true;
       clearTimeout(this.retryTimer);
+      clearTimeout(this.deadline);
+      this.deadline = undefined;
       this.emit("login", this.contactId);
       this.authTimestamp = Math.floor(Date.now() / 1000);
       const { sessionKey: aes, contactId, host: addr, authTimestamp } = this;

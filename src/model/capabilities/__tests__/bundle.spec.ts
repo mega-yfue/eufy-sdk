@@ -1325,6 +1325,26 @@ test("timezone_set: written, read and reflected as the app's own code does, redi
   expect(own, "the device record's zone when 1215 is unreported").toBe("Europe/Berlin");
 });
 
+test("timezone_set: the rule is the one the cloud answers app/help/dst with, else the table's", async () => {
+  vi.resetModules();
+  const index = await import("../index.js");
+  const { commandCompletion } = await import("../../../core/contracts.js");
+  const cmd = index.buildCommand(
+    "timezone_set",
+    "Europe/Berlin",
+    ctx("T8410", { things: things({ timezone_set: ["0"] }) }),
+  )!;
+  const complete = commandCompletion(cmd)!;
+  const asked: unknown[] = [];
+  const sent = await complete(async (req) => (asked.push(req), { timezone: "XST-1XDT,M4.1.0,M9.1.0/3" }));
+  expect(asked).toEqual([
+    { kind: "cloud-request", method: "POST", domain: "help", path: "app/help/dst", body: { city: "Europe/Berlin" } },
+  ]);
+  expect(sent).toMatchObject({ cmd: 1215, value: "XST-1XDT,M4.1.0,M9.1.0/3|1.1375|Europe/Berlin", channel: 3 });
+  expect(await complete(async () => ({ timezone: " " }))).toBe(cmd);
+  expect(await complete(() => Promise.reject(new Error("offline")))).toBe(cmd);
+});
+
 describe("legacy floodlight writes the app sends in Java", () => {
   const load = async () => {
     vi.resetModules();

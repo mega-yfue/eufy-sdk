@@ -5,14 +5,21 @@ import { resolveDevice } from "../../registry.js";
 import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
 
+const switches = ["device_chime_hb_alert_switch", "device_indoor_chime_switch", "video_quality_wdr_switch"];
+const describedAs = (model: string) =>
+  parseThingsList({
+    things_list: [{ profile: { product_code: model }, properties: switches.map((identifier) => ({ identifier })) }],
+  })[model];
 const ctx = (channel = 0, extra: Partial<CommandContext> = {}): CommandContext => ({
   channel,
   codec: "camera",
   // The barrel's `buildCommand` only lets a module answer for a capability the device HAS; these ctxs
   // hand evidence directly rather than through detection, so the resolved set is stated.
   capabilities: new Set(["doorbell"] as const),
+  model: "T8214",
   paramIds: new Set<number>(),
   ...extra,
+  things: extra.things ?? describedAs(extra.model ?? "T8214"),
 });
 
 describe("doorbell capability module", () => {
@@ -56,7 +63,6 @@ describe("doorbell capability module", () => {
     it("mechanicalChimeSwitch on → set-param 'direct-binary' scalar for 1703", () => {
       expect(buildCommand("mechanicalChimeSwitch", true, ctx(2))).toEqual({
         kind: "set-param",
-        stationAccount: true,
         param: DOORBELL_CMD.MECHANICAL_CHIME_SWITCH,
         value: 1,
         channel: 2,
@@ -66,7 +72,6 @@ describe("doorbell capability module", () => {
     it("mechanicalChimeSwitch off → value 0, same shape", () => {
       expect(buildCommand("mechanicalChimeSwitch", false, ctx(2))).toEqual({
         kind: "set-param",
-        stationAccount: true,
         param: DOORBELL_CMD.MECHANICAL_CHIME_SWITCH,
         value: 0,
         channel: 2,
@@ -74,14 +79,13 @@ describe("doorbell capability module", () => {
     });
 
     it("wdrSwitch on/off → same 136-byte direct-binary shape for 1704, on ctx.channel (not hardcoded)", () => {
-      expect(buildCommand("wdrSwitch", true, ctx(3))).toEqual({
+      expect(buildCommand("wdrSwitch", true, ctx(3, { model: "T8210" }))).toEqual({
         kind: "set-param",
-        stationAccount: true,
         param: DOORBELL_CMD.WDR_SWITCH,
         value: 1,
         channel: 3,
       });
-      expect(buildCommand("wdrSwitch", false, ctx(3))).toMatchObject({ value: 0 });
+      expect(buildCommand("wdrSwitch", false, ctx(3, { model: "T8210" }))).toMatchObject({ value: 0 });
     });
   });
 
@@ -90,7 +94,7 @@ describe("doorbell capability module", () => {
       expect(buildCommand("dingdongVolume", 25, ctx(2))).toEqual({
         kind: "set-payload",
         cmd: DOORBELL_CMD.DINGDONG_VOLUME,
-        payload: { dingdong_volume: 25 },
+        payload: { dingdong_volume: 25, transaction: expect.any(String) },
         channel: 2,
         mValue3: 0,
       });
@@ -113,7 +117,7 @@ describe("doorbell capability module", () => {
       expect(buildCommand("dingdongRingtone", 4, ctx(2))).toEqual({
         kind: "set-payload",
         cmd: DOORBELL_CMD.DINGDONG_RINGTONE,
-        payload: { dingdong_ringtone: 4 },
+        payload: { dingdong_ringtone: 4, transaction: expect.any(String) },
         channel: 2,
         mValue3: 0,
       });
@@ -123,7 +127,7 @@ describe("doorbell capability module", () => {
       expect(buildCommand("dingdongRingtone", 0, ctx(2))).toEqual({
         kind: "set-payload",
         cmd: DOORBELL_CMD.DINGDONG_RINGTONE,
-        payload: { dingdong_ringtone: 0 },
+        payload: { dingdong_ringtone: 0, transaction: expect.any(String) },
         channel: 2,
         mValue3: 0,
       });
@@ -175,7 +179,6 @@ describe("doorbell capability module", () => {
     it("chimeSwitch on/off → direct-binary scalar for 1702, on ctx.channel", () => {
       expect(buildCommand("chimeSwitch", true, ctx(2))).toEqual({
         kind: "set-param",
-        stationAccount: true,
         param: DOORBELL_CMD.CHIME_SWITCH,
         value: 1,
         channel: 2,
