@@ -16,6 +16,10 @@ describe("decodeV8Image", () => {
 
   it("asks the vault key once for the client's life after the server refuses it", async () => {
     const eufy = new EufyMega({ email: "t@example.com", password: "x", autoRealtime: false, vaultPassword: "pw" });
+    // An attached camera whose parent is the image's station, administered by "u".
+    vi.spyOn((eufy as any).registry, "list").mockReturnValue([
+      { sn: "T8113P0000000001", raw: { parent_sn: "T8010P000000000E", member: { admin_user_id: "u" } } },
+    ]);
     const post = vi.spyOn((eufy as any).mega, "securityAppPost").mockImplementation(async (path: unknown) => {
       if (String(path).endsWith("get_safebox_etoe_pincode_list")) return { list: [{ user_id: "u", pincode_id: 10 }] };
       throw new MegaApiError("get_safebox_etoe_key failed (200/110001)", 110001, 200);

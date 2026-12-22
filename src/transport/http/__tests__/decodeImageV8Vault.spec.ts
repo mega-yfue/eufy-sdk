@@ -77,24 +77,41 @@ function cloud(
 
 const pub = (v: ReturnType<typeof vault>) => v.ecdh.getPublicKey();
 
+/** The station admin of every blob here, the user the fake vault list names by default. */
+const admin = (serial: string) => (serial === "T8010P000000000E" ? "eufy-user" : undefined);
+
 describe("createV8VaultDecoder", () => {
-  it("asks for the key as the vault list's user, with the sha256 hex of the password, and decodes", async () => {
+  it("asks for the key as the station's admin, with the sha256 hex of the password, and decodes", async () => {
     const v = vault();
-    const { post, calls } = cloud(v, { userId: "vault-owner" });
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    // A shared station: the list also names another owner's vault with the same pincode_id, first.
+    const vaults = [
+      { user_id: "other-owner", pincode_id: PIN },
+      { user_id: "vault-owner", pincode_id: PIN },
+    ];
+    const { post, keyCalls } = cloud(v, { vaults });
+    const adminUserOf = (serial: string) => (serial === "T8010P000000000E" ? "vault-owner" : undefined);
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf });
     expect(await decode(v8(pub(v)))).toEqual({ jpeg: JPEG });
-    const keyCall = calls.find((c) => c.path.endsWith("get_safebox_etoe_key"))!;
-    expect(keyCall.body).toEqual({
-      user_id: "vault-owner",
-      pincode_id: PIN,
-      password: createHash("sha256").update(PASSWORD).digest("hex"),
+    expect(keyCalls().map((c) => c.body)).toEqual([
+      { user_id: "vault-owner", pincode_id: PIN, password: createHash("sha256").update(PASSWORD).digest("hex") },
+    ]);
+  });
+
+  it("asks nothing when no device names the station's admin", async () => {
+    const v = vault();
+    const { post, calls } = cloud(v);
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: () => undefined });
+    expect(await decode(v8(pub(v)))).toMatchObject({
+      phase: "list",
+      detail: "no admin user for station T8010P000000000E",
     });
+    expect(calls).toEqual([]);
   });
 
   it("fetches each vault's key once for every image it decodes", async () => {
     const v = vault();
     const { post, calls } = cloud(v);
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     await decode(v8(pub(v)));
     await decode(v8(pub(v)));
     expect(calls.filter((c) => c.path.endsWith("get_safebox_etoe_key"))).toHaveLength(1);
@@ -103,7 +120,7 @@ describe("createV8VaultDecoder", () => {
   it("stops at the attempt limit (110001) and never asks again", async () => {
     const v = vault();
     const { post, keyCalls } = cloud(v, { keyErrors: [refused(110001)] });
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "locked" });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "locked" });
     expect(keyCalls()).toHaveLength(1);
@@ -112,7 +129,7 @@ describe("createV8VaultDecoder", () => {
   it("keeps any other refusal from the server, so it is not asked again", async () => {
     const v = vault();
     const { post, keyCalls } = cloud(v, { keyErrors: [refused(100062)] });
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
     expect(keyCalls()).toHaveLength(1);
@@ -122,7 +139,7 @@ describe("createV8VaultDecoder", () => {
     const v = vault();
     const cooldown = new MegaApiError("/v3/app/cloud/get_safebox_etoe_key failed (401/26050)", 26050, 401);
     const { post, keyCalls } = cloud(v, { keyErrors: [cooldown] });
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
     expect(await decode(v8(pub(v)))).toEqual({ jpeg: JPEG });
     expect(keyCalls()).toHaveLength(2);
@@ -132,7 +149,7 @@ describe("createV8VaultDecoder", () => {
     const v = vault();
     const dropped = [new Error("socket hang up"), new MegaApiError("failed (502/undefined)", undefined, 502)];
     const { post, keyCalls } = cloud(v, { keyErrors: dropped });
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
     expect(await decode(v8(pub(v)))).toEqual({ jpeg: JPEG });
@@ -142,13 +159,13 @@ describe("createV8VaultDecoder", () => {
   it("never asks for the key when the vault list fails or names no vault, and asks the list again", async () => {
     const v = vault();
     const failing = cloud(v, { listErrors: [new Error("timeout")] });
-    const decode = createV8VaultDecoder({ post: failing.post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post: failing.post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "list", detail: "timeout" });
     expect(failing.keyCalls()).toHaveLength(0);
     expect(await decode(v8(pub(v)))).toEqual({ jpeg: JPEG });
 
     const empty = cloud(v, { vaults: [{ user_id: "eufy-user", pincode_id: PIN + 1 }, { pincode_id: PIN }] });
-    const decodeEmpty = createV8VaultDecoder({ post: empty.post, vaultPassword: PASSWORD });
+    const decodeEmpty = createV8VaultDecoder({ post: empty.post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decodeEmpty(v8(pub(v)))).toMatchObject({ phase: "list" });
     await decodeEmpty(v8(pub(v)));
     expect(empty.keyCalls()).toHaveLength(0);
@@ -158,7 +175,7 @@ describe("createV8VaultDecoder", () => {
   it("asks once for images decoded at the same time", async () => {
     const v = vault();
     const { post, keyCalls } = cloud(v);
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     const out = await Promise.all([decode(v8(pub(v))), decode(v8(pub(v))), decode(v8(pub(v)))]);
     expect(out).toEqual([{ jpeg: JPEG }, { jpeg: JPEG }, { jpeg: JPEG }]);
     expect(keyCalls()).toHaveLength(1);
@@ -167,7 +184,7 @@ describe("createV8VaultDecoder", () => {
   it("spends one attempt on a wrong password, then keeps the refusal", async () => {
     const v = vault();
     const { post, calls } = cloud(v);
-    const decode = createV8VaultDecoder({ post, vaultPassword: "Wrong-password" });
+    const decode = createV8VaultDecoder({ post, vaultPassword: "Wrong-password", adminUserOf: admin });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "unwrap" });
     await decode(v8(pub(v)));
     expect(calls.filter((c) => c.path.endsWith("get_safebox_etoe_key"))).toHaveLength(1);
@@ -175,14 +192,14 @@ describe("createV8VaultDecoder", () => {
 
   it("answers decode for an image the key opens but the AAD does not", async () => {
     const v = vault();
-    const decode = createV8VaultDecoder({ post: cloud(v).post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post: cloud(v).post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(v8(pub(v), null))).toEqual({ phase: "decode" });
   });
 
   it("never asks the cloud for a legacy pincode_id 1 vault", async () => {
     const v = vault();
     const { post, calls } = cloud(v);
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(v8(pub(v), undefined, 1))).toMatchObject({ phase: "decode" });
     expect(calls).toEqual([]);
   });
@@ -190,7 +207,7 @@ describe("createV8VaultDecoder", () => {
   it("answers not-v8 for anything else, without asking the cloud", async () => {
     const v = vault();
     const { post, calls } = cloud(v);
-    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
     expect(await decode(JPEG)).toEqual({ phase: "not-v8" });
     expect(calls).toEqual([]);
   });

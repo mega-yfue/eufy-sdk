@@ -64,7 +64,8 @@ export interface EufyMegaOptions extends MegaClientConfig {
   /**
    * The owner's Local Advanced Encryption vault password, for {@link EufyMega.decodeV8Image}: an account with it on
    * seals its thumbnails and covers as `v8_eufysecurity:` images to a vault key escrowed under this password. The
-   * vault key is fetched at most once per vault for the client's life; the password itself is never logged.
+   * server's settled answer to each vault-key request is kept for the client's life; the password itself is never
+   * logged.
    */
   vaultPassword?: string;
   /**

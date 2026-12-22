@@ -983,9 +983,9 @@ export class EufyMega extends EventEmitter {
 
   /**
    * Decode a v8 (`v8_eufysecurity:`) thumbnail or cover with the owner's vault password
-   * ({@link EufyMegaOptions.vaultPassword}): the account's vault key is fetched once per vault, accepted only when it
-   * regenerates the vault's public key, and opens the image. Answers the JPEG, or the step it stopped at: `no-password`
-   * without the option, `locked` at the app's attempt limit (110001), which is never retried for the client's life.
+   * ({@link EufyMegaOptions.vaultPassword}), using the vault of the image's station admin. The server's settled answer
+   * to each vault-key request is kept for the client's life. Answers the JPEG, or the step it stopped at: `no-password`
+   * without the option, `locked` at the app's attempt limit (110001), which is never asked again.
    */
   decodeV8Image(blob: Buffer): Promise<V8VaultOutcome> {
     const vaultPassword = this.opts.vaultPassword;
@@ -993,6 +993,13 @@ export class EufyMega extends EventEmitter {
     this.v8Decoder ??= createV8VaultDecoder({
       post: (path, body) => this.mega.securityAppPost(path, body),
       vaultPassword,
+      // The app's `SecureDecoderHelper.decryptV8AesKey`: the first device whose serial or parent serial is the station's.
+      adminUserOf: (serial) => {
+        const dev = this.registry
+          .list()
+          .find((d) => d.sn === serial || (d.raw as { parent_sn?: unknown } | undefined)?.parent_sn === serial);
+        return adminUserIdOf(dev?.raw) || undefined;
+      },
     });
     return this.v8Decoder(blob);
   }
