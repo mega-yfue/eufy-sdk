@@ -79,6 +79,16 @@ export function setStationScalar(cmd: number, value: number, channel: number, an
 }
 
 /**
+ * A 0..100 percentage as the device level it is on the range the product's description gives `identifier` (a
+ * T9000's `alarm_volume_value` is 1..10), never below the range's minimum: 0 is the quietest level, not silence.
+ * The percentage itself where the description gives no range.
+ */
+export function percentToLevel(identifier: string, percent: number, ctx: CommandContext): number {
+  const { min, max } = ctx.things?.properties[identifier] ?? {};
+  return min === undefined || max === undefined ? percent : Math.max(min, Math.round((percent * max) / 100));
+}
+
+/**
  * A one-line device descriptor for error messages — carries every identifier needed to reproduce or
  * triage from a log later (deviceType, model T-code, full serial, channel, codec), so a "capability
  * detected but this device's wire is unknown / unsupported" throw is self-contained instead of naming
