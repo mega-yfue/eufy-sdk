@@ -129,6 +129,26 @@ describe("audio capability module", () => {
       expect(sent).toEqual([{ kind: "set-payload", cmd: 1292, payload: { value: 70 }, channel: 0 }]);
     });
 
+    it("setPromptVolume sends a level on the range the description lists", async () => {
+      const described = parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: "T9000" },
+            properties: [
+              { identifier: "prompt_volume_value", data_type: { type: "int", specs: { min: 1, max: 26, step: 1 } } },
+            ],
+          },
+        ],
+      }).T9000!;
+      const { acts, sent } = bind<AudioActions>("audio", { ...hubCtx, model: "T9000", things: described });
+      for (const percent of [0, 50, 100]) await acts.setPromptVolume!(percent);
+      expect(sent.map((c) => (c as { payload: unknown }).payload)).toEqual([
+        { value: 1 },
+        { value: 13 },
+        { value: 26 },
+      ]);
+    });
+
     it("a camera does NOT get the station actions", () => {
       const { acts } = bind<AudioActions>("audio", ctx(2));
       expect("setAlarmVolume" in acts).toBe(false);

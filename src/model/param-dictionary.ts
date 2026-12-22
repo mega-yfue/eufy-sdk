@@ -1136,6 +1136,10 @@ export const SECURITY_PARAMS: Record<number, ParamDef> = {
     name: "systemVersion",
     type: "string",
   },
+  8103: {
+    name: "lastTossAt",
+    type: "number",
+  },
   9208: {
     name: "imageHdr",
     type: "bool",
@@ -1423,9 +1427,9 @@ export const CLEAN_PARAMS: Record<number, ParamDef> = {
 /**
  * eufy Smart Display (T87Ax) param space — ids 8001-8006.
  *
- * Its own table rather than a corner of {@link SECURITY_PARAMS}: nothing in the 8000s carries a security
- * meaning, so reading these ids there would decode a future security param assigned in this range as
- * whatever it means on a camera.
+ * Its own table rather than a corner of {@link SECURITY_PARAMS}: the security line uses ids in the 8000s too
+ * (8103, a dog camera's last treat toss), so reading these ids there would decode a security param assigned
+ * in this range as whatever it means on a camera.
  *
  * Every id here is reported by the T87A0. That the device sends an id is what earns it a place in this
  * table. `modelName` and `modelCode` hold what the cloud record already carries. `battery`'s name is not in
