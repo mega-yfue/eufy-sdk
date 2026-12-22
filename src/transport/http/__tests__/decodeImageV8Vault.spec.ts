@@ -1,7 +1,7 @@
 import { createCipheriv, createECDH, createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { eciesWrap } from "../../p2p/codec.js";
-import { createV8VaultDecoder, unwrapVaultKey } from "../decodeImageV8Vault.js";
+import { createV8VaultDecoder } from "../decodeImageV8Vault.js";
 import { MegaApiError } from "../mega-client.js";
 
 // Every vault, key and image here is synthetic.
@@ -19,13 +19,12 @@ function vault(password = PASSWORD) {
   return {
     ecdh,
     privHex: ecdh.getPrivateKey("hex"),
-    publicKey: ecdh.getPublicKey().subarray(1).toString("base64url"),
-    privateKey: Buffer.concat([c.update(ecdh.getPrivateKey()), c.final()]).toString("base64url"),
+    privateKey: Buffer.concat([c.update(ecdh.getPrivateKey()), c.final()]).toString("base64"),
   };
 }
 
-/** A v8 blob sealed to `pub`, with the GCM `aad` given (the eufy security AAD by default). */
-function v8(pub: Buffer, aad: Buffer | null = Buffer.from("eufy security")): Buffer {
+/** A v8 blob sealed to `pub` for vault `pin`, with the GCM `aad` given (the eufy security AAD by default). */
+function v8(pub: Buffer, aad: Buffer | null = Buffer.from("eufy security"), pin = PIN): Buffer {
   const key = randomBytes(32);
   const nonce = randomBytes(12);
   const gcm = createCipheriv("aes-256-gcm", key, nonce);
@@ -33,7 +32,7 @@ function v8(pub: Buffer, aad: Buffer | null = Buffer.from("eufy security")): Buf
   const ct = Buffer.concat([gcm.update(JPEG), gcm.final()]);
   return Buffer.concat([
     Buffer.from("v8_eufysecurity:T8010P000000000E:", "latin1"),
-    Buffer.from([PIN]),
+    Buffer.from([pin]),
     eciesWrap(key, pub),
     nonce,
     gcm.getAuthTag(),
@@ -70,27 +69,13 @@ function cloud(
     }
     const e = keyErrors.shift();
     if (e) throw e;
-    return { user_id: "eufy-user", pincode_id: PIN, public_key: v.publicKey, private_key: v.privateKey } as T;
+    return { user_id: "eufy-user", pincode_id: PIN, private_key: v.privateKey } as T;
   };
   const keyCalls = () => calls.filter((c) => c.path.endsWith("get_safebox_etoe_key"));
   return { post, calls, keyCalls };
 }
 
 const pub = (v: ReturnType<typeof vault>) => v.ecdh.getPublicKey();
-
-describe("unwrapVaultKey", () => {
-  it("unwraps the scalar with AES-128-CBC under the password padded with 0 to 16, zero IV", () => {
-    const v = vault();
-    const wrapped = Buffer.from(v.privateKey, "base64url");
-    expect(unwrapVaultKey(wrapped, Buffer.from(v.publicKey, "base64url"), PASSWORD)).toBe(v.privHex);
-  });
-
-  it("accepts nothing for a wrong password", () => {
-    const v = vault();
-    const wrapped = Buffer.from(v.privateKey, "base64url");
-    expect(unwrapVaultKey(wrapped, Buffer.from(v.publicKey, "base64url"), "Wrong-password")).toBeUndefined();
-  });
-});
 
 describe("createV8VaultDecoder", () => {
   it("asks for the key as the vault list's user, with the sha256 hex of the password, and decodes", async () => {
@@ -131,6 +116,16 @@ describe("createV8VaultDecoder", () => {
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
     expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
     expect(keyCalls()).toHaveLength(1);
+  });
+
+  it("asks for the key again after a coded failure that did not come with HTTP 200", async () => {
+    const v = vault();
+    const cooldown = new MegaApiError("/v3/app/cloud/get_safebox_etoe_key failed (401/26050)", 26050, 401);
+    const { post, keyCalls } = cloud(v, { keyErrors: [cooldown] });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    expect(await decode(v8(pub(v)))).toMatchObject({ phase: "fetch" });
+    expect(await decode(v8(pub(v)))).toEqual({ jpeg: JPEG });
+    expect(keyCalls()).toHaveLength(2);
   });
 
   it("asks for the key again after a request that got no answer", async () => {
@@ -182,6 +177,14 @@ describe("createV8VaultDecoder", () => {
     const v = vault();
     const decode = createV8VaultDecoder({ post: cloud(v).post, vaultPassword: PASSWORD });
     expect(await decode(v8(pub(v), null))).toEqual({ phase: "decode" });
+  });
+
+  it("never asks the cloud for a legacy pincode_id 1 vault", async () => {
+    const v = vault();
+    const { post, calls } = cloud(v);
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD });
+    expect(await decode(v8(pub(v), undefined, 1))).toMatchObject({ phase: "decode" });
+    expect(calls).toEqual([]);
   });
 
   it("answers not-v8 for anything else, without asking the cloud", async () => {
