@@ -28,11 +28,10 @@ export {
   decodeVacuumScheduleCount,
   decodeActiveVacuumScheduleCount,
   VACUUM_SCHEDULE_ACTIONS,
-  VACUUM_SCHEDULE_WEEKDAYS,
   type VacuumSchedule,
   type VacuumScheduleAction,
-  type VacuumScheduleWeekday,
 } from "./vacuum-schedules.js";
+export type { Weekday } from "./weekdays.js";
 export {
   decodeVacuumScenes,
   decodeVacuumSceneCount,
