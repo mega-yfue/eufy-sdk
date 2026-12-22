@@ -112,6 +112,7 @@ export interface BundleFrame extends SessionFrame {
  */
 interface BundleRead {
   order: string;
+  /** Each param's raw → value; `default` answers a raw the table does not list (`doValueConvertToUIIndex`). */
   map?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /**
    * A quality config read (2730/2731): `param` reports `base64(JSON {cur_mode, mode_0:{quality}, mode_1:
@@ -608,7 +609,7 @@ const base64Keys = (read: BundleRead): BundleRead => ({
     map: Object.fromEntries(
       Object.entries(read.map).map(([p, m]) => [
         p,
-        Object.fromEntries(Object.entries(m).map(([k, v]) => [base64OfHex(k), v])),
+        Object.fromEntries(Object.entries(m).map(([k, v]) => [k === "default" ? k : base64OfHex(k), v])),
       ]),
     ),
   }),
@@ -851,14 +852,15 @@ const valueOn = (read: BundleRead, param: number, raw: string, other: RawOf = ()
     const text = typeof v === "object" ? JSON.stringify(v) : String(v);
     return keyed(read.field.map?.[text] ?? text);
   }
-  return keyed(read.map?.[param] ? read.map[param][raw] : raw);
+  const map = read.map?.[param];
+  return keyed(map ? (map[raw] ?? map.default) : raw);
 };
 
 /** The raw `param` holds for the identifier's `value`: its map key, the value itself, none on a decoded param. */
 const rawOn = (read: BundleRead, param: number, value: string): string | undefined => {
   if ([read.quality, read.field, read.text].some((d) => d?.param === param)) return undefined;
   const map = read.map?.[param];
-  return map ? Object.keys(map).find((raw) => keyed(map[raw]) === value) : value;
+  return map ? Object.keys(map).find((raw) => raw !== "default" && keyed(map[raw]) === value) : value;
 };
 
 /** The frame `write` sends for the identifier's `value`, or its `*` template. */

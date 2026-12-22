@@ -239,13 +239,13 @@ describe("camera capability module", () => {
   });
 
   describe("an enum read outside the product's map or the member's options", () => {
-    it("reads a raw the product's map does not list as no value", () => {
+    it("reads a raw the product's map does not list as its table's default", () => {
       const dev = Device.fromRecord("TEST-SN", {
         model: "T8425",
         params: { 1277: "5" },
         things: of("T8425", DESCRIBED),
       });
-      expect(dev.getProperty("nightVision")?.value).toBeUndefined();
+      expect(dev.getProperty("nightVision")?.value).toBe(100);
       const reported = ctx(3, { model: "T8425", paramIds: new Set([1277]), things: DESCRIBED });
       expect(bind<CameraActions>("camera", reported, { read: () => ({ value: 5 }) }).acts.nightVision).toBeUndefined();
     });
