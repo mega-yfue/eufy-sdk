@@ -328,8 +328,9 @@ const asInt = (v: unknown, fallback: number): number => {
 
 /**
  * The value of another property, for `associated_field`: what the product's settings bundle parses it to
- * from a reported param, as the app compares it (a string). The same in every bundle that defines it; an
- * identifier not listed, or whose param is not reported, compares an empty value.
+ * from a reported param, as the app compares it (a string). The same in every bundle that defines it;
+ * `undefined` for an identifier not listed or a param not reported, which {@link associated} then reads
+ * the property's default for.
  */
 const ASSOCIATED: Readonly<Record<string, (params: Readonly<Record<number, string>>) => string | undefined>> = {
   /** `true` once `APP_CMD_SET_SILENT_OTA_SWITCH` (6287) is reported. */
@@ -350,7 +351,30 @@ const ASSOCIATED: Readonly<Record<string, (params: Readonly<Record<number, strin
     const parsed = json(v) as Raw | undefined;
     return parsed === undefined ? undefined : String(asInt(parsed?.power_source ?? parsed?.source, 1));
   },
+  /**
+   * `CMD_SET_VIDEO_AND_RECORD_TYPE` (6243): `0` → `1` (single view), `12` → `0` (dual view), as the bundles
+   * of T8170, T8170E, T8180, T8416 and T8425 parse it; any other value is undefined here, the bundles
+   * disagreeing on it (T8425's parses it to 1, the others' to 0).
+   */
+  view_mode: (p) => {
+    const wire = asInt(p[6243], NaN);
+    return wire === 0 ? "1" : wire === 12 ? "0" : undefined;
+  },
 };
+
+/**
+ * The value an `associated_field` condition compares, as the app's `DeviceAssociatedCondition` reads it:
+ * the value the bundle parses from a reported param ({@link ASSOCIATED}), else the property's default
+ * (`getDefaultThingValue`) — for a property with enum members the one marked default, else its
+ * `defaultValue` — looked up by the exact identifier, whatever its own conditions; else an empty value.
+ */
+function associated(propId: string, facts: ThingFacts, described?: Readonly<Record<string, ThingProperty>>): string {
+  const parsed = ASSOCIATED[propId]?.(facts.params ?? {});
+  if (parsed !== undefined) return parsed;
+  const p = described?.[propId];
+  if (!p) return "";
+  return p.members.length > 0 ? (p.members.find((m) => m.isDefault)?.value ?? "") : (p.defaultValue ?? "");
+}
 
 /**
  * The app's `json_match`: `target` a JSON object, every check of `match` passing (`mode` `all`, the
@@ -386,8 +410,11 @@ function jsonMatch(target: Raw, match: Raw): boolean {
   return match.mode === "any" ? checks.some(Boolean) : checks.every(Boolean);
 }
 
-/** One condition, as the app's condition runner evaluates it; a type it does not know fails. */
-function condition(c: ThingCondition, facts: ThingFacts): boolean {
+/**
+ * One condition, as the app's condition runner evaluates it; a type it does not know fails. `described`
+ * is the product's properties, which an `associated_field` reads a default from.
+ */
+function condition(c: ThingCondition, facts: ThingFacts, described?: Readonly<Record<string, ThingProperty>>): boolean {
   const station = facts.stationSerial ?? facts.serial ?? "";
   switch (c.type) {
     case "device_version":
@@ -406,7 +433,7 @@ function condition(c: ThingCondition, facts: ThingFacts): boolean {
     case "sdk_version":
       return version(APP_SDK_VERSION, c.qualifier, c.value);
     case "associated_field":
-      return compare(ASSOCIATED[c.propId ?? ""]?.(facts.params ?? {}) ?? "", c.qualifier, c.value);
+      return compare(associated(c.propId ?? "", facts, described), c.qualifier, c.value);
     case "camera_info":
       return cameraInfo(facts, c.qualifier, c.value);
     default:
@@ -416,10 +443,16 @@ function condition(c: ThingCondition, facts: ThingFacts): boolean {
 
 /**
  * Whether a condition list passes for a device, as the app decides it: an empty list passes; otherwise
- * any entry passing is enough, and an entry passes when every one of its conditions does.
+ * any entry passing is enough, and an entry passes when every one of its conditions does. `described`
+ * is the product's properties, for the defaults an `associated_field` falls back to; without it an
+ * unreported property compares an empty value.
  */
-export function conditionsPass(list: ThingConditions, facts: ThingFacts): boolean {
-  return list.length === 0 || list.some((entry) => entry.every((c) => condition(c, facts)));
+export function conditionsPass(
+  list: ThingConditions,
+  facts: ThingFacts,
+  described?: Readonly<Record<string, ThingProperty>>,
+): boolean {
+  return list.length === 0 || list.some((entry) => entry.every((c) => condition(c, facts, described)));
 }
 
 /** The base identifier of a variant: the part before `__v` (case-insensitive), or the identifier itself. */
@@ -446,19 +479,20 @@ export function resolveThing(td: ThingDescription, facts: ThingFacts): ThingDesc
     for (const key of keys) {
       if (key === base || bare(key) !== base) continue;
       const p = td.properties[key]!;
-      if (p.readConditions.length === 0 || !conditionsPass(p.readConditions, facts)) continue;
+      if (p.readConditions.length === 0 || !conditionsPass(p.readConditions, facts, td.properties)) continue;
       const count = p.readConditions.reduce((n, entry) => n + entry.length, 0);
       if (count > most) [chosen, most] = [key, count];
     }
     const p = td.properties[chosen];
-    if (!p || !conditionsPass(p.availableConditions, facts) || !lockScreenShows(base, facts)) continue;
+    if (!p || !conditionsPass(p.availableConditions, facts, td.properties) || !lockScreenShows(base, facts)) continue;
     // The app's `ThingProperty.get()` reads an empty payload off a property whose read conditions fail.
     const { defaultValue: _, ...unread } = p;
-    properties[base] = conditionsPass(p.readConditions, facts) ? p : unread;
+    properties[base] = conditionsPass(p.readConditions, facts, td.properties) ? p : unread;
   }
   const available = <T extends { availableConditions: ThingConditions }>(entries: Readonly<Record<string, T>>) => {
     const out: Record<string, T> = Object.create(null);
-    for (const [k, v] of Object.entries(entries)) if (conditionsPass(v.availableConditions, facts)) out[k] = v;
+    for (const [k, v] of Object.entries(entries))
+      if (conditionsPass(v.availableConditions, facts, td.properties)) out[k] = v;
     return out;
   };
   return { ...td, properties, actions: available(td.actions), events: available(td.events) };
