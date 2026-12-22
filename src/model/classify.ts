@@ -186,8 +186,9 @@ function isKnownSecurityType(deviceType: number): boolean {
  *  - `T85xx` / `T852x` / `T850x` → **lock** (Smart Lock R-series, video lock, etc.),
  *    EXCEPT `T8520`-prefixed which can be lock variants — still lock.
  *  - `T74xx` → **lock** (SmartSafe 7400-series).
- *  - `T80xx` / `T8001` / `T8002` / `T8010` / `T8030` / `T8023` / `T8025` → **station**
- *    (HomeBase / HomeBase 2 / 3 / Mini), `T9000` (the app's own model registry files it as family
+ *  - `T80xx` / `T8001` / `T8002` / `T8010` / `T8030` / `T8023` / `T8025` / `T8026` → **station**
+ *    (HomeBase / HomeBase 2 / 3 / Mini, and the chimes, whose descriptions list a station's alarm and
+ *    prompt volumes and no camera property), `T9000` (the app's own model registry files it as family
  *    `STATION_9000`, the one station family outside the T8 band), and `T8N00` (NVR) → station.
  *  - `T89xx` (entry/motion/water/siren sensors, e.g. T8900/T8910/T8920) → **sensor**.
  *  - `T87xx` keypad (`T8960`) → **keypad**.
@@ -215,8 +216,8 @@ export function codecFromModel(model: string | undefined): Codec | undefined {
   if (/^T1/.test(m)) return "vacuum";
 
   // Stations / hubs / NVRs.
-  //  HomeBase family: T8001/T8002/T8010/T8023/T8025/T8030 ; NVR: T8N00.
-  if (/^T8(00[0-9]|010|023|025|030)/.test(m)) return "station";
+  //  HomeBase family: T8001/T8002/T8010/T8023/T8025/T8026/T8030 ; NVR: T8N00.
+  if (/^T8(00[0-9]|010|023|025|026|030)/.test(m)) return "station";
   if (/^T8N0/.test(m)) return "station";
   if (/^T9000/.test(m)) return "station";
 
