@@ -65,6 +65,11 @@ describe("classify (device_type → codec)", () => {
 
   it("falls back to model code, then defaults to camera", () => {
     expect(classify({ model: "T8030" })).toBe("station");
+    // The Wi-Fi Doorbell Chime 2, which the cloud lists under a device type outside the security space.
+    const chime = resolveDevice({ model: "T8026", deviceType: 600, params: { 1230: "80" } });
+    expect(chime.codec).toBe("station");
+    for (const cap of ["camera", "video", "snapshot", "motion", "person_detection"])
+      expect(chime.capabilities).not.toContain(cap);
     expect(classify({ model: "T85ZZ" })).toBe("lock");
     expect(classify({})).toBe("camera"); // safe read-only default
   });
