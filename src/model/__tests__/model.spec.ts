@@ -73,6 +73,8 @@ describe("classify (device_type → codec)", () => {
     expect(classify({ model: "T90H1" })).toBe("station");
     expect(classify({ model: "T90S0" })).toBe("sensor");
     expect(classify({ model: "T90S0", deviceType: 120 })).toBe("sensor");
+    for (const deviceType of [121, 122, 124, 125]) expect(classify({ deviceType }), String(deviceType)).toBe("sensor");
+    expect(classify({ deviceType: 321 })).toBe("station");
     expect(codecFromModel("T90M0")).toBeUndefined();
   });
 

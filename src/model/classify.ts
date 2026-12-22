@@ -53,6 +53,7 @@ const STATION_TYPES: ReadonlySet<number> = new Set([
   DeviceType.MINIBASE_CHIME,
   DeviceType.HOMEBASE_MINI,
   DeviceType.NVR_S4_MAX,
+  DeviceType.STATION_T90H1,
 ]);
 
 /**
@@ -96,7 +97,11 @@ const SENSOR_TYPES: ReadonlySet<number> = new Set([
   DeviceType.SIREN_SENSOR,
   DeviceType.SMOKE_SENSOR,
   DeviceType.SMOKE_SENSOR_E20,
+  DeviceType.FLOOD_SENSOR_E20,
+  DeviceType.GLASS_SENSOR_E20,
   DeviceType.SIREN_SENSOR_E20,
+  DeviceType.KEYFOB_E20,
+  DeviceType.PANIC_BUTTON_E20,
   DeviceType.ENTRY_SENSOR_E20,
   DeviceType.PIR_SENSOR_E20,
 ]);
