@@ -48,8 +48,8 @@ describe("doorbell actions", () => {
 
   it("installs playQuickResponse on every doorbell except the models with no 1706 frame shown", () => {
     const has = (model: string) => "playQuickResponse" in bind<DoorbellActions>("doorbell", { ...ctx, model }).acts;
-    for (const m of ["T8210", "T8213", "T8214", "T8222"]) expect(has(m)).toBe(true);
-    for (const m of ["T8223", "T8224", "T85V0", "T85M0", "T8530", "T8531"]) expect(has(m)).toBe(false);
+    for (const m of ["T8210", "T8213", "T8214", "T8222", "T8531"]) expect(has(m)).toBe(true);
+    for (const m of ["T8223", "T8224", "T85V0", "T85M0", "T8530"]) expect(has(m)).toBe(false);
   });
 
   it("quickResponses is absent without a media provider, and parses the generic p2pQuery reply with one", async () => {

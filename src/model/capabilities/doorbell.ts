@@ -36,7 +36,7 @@ export const DOORBELL_CMD = {
 } as const;
 
 /** Products `playQuickResponse` is not offered on. */
-const NO_QUICK_RESPONSE_1706: ReadonlySet<string> = new Set(["T8223", "T8224", "T85V0", "T85M0", "T8530", "T8531"]);
+const NO_QUICK_RESPONSE_1706: ReadonlySet<string> = new Set(["T8223", "T8224", "T85V0", "T85M0", "T8530"]);
 
 /**
  * Doorbell chime ("ding-dong") ringtone selection, as a 0-indexed list in the app picker's

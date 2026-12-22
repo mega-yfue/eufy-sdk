@@ -169,9 +169,7 @@ export const MODEL_REGISTRY: Readonly<Record<string, RegistryEntry>> = {
   // eufy_life smart lighting — its own secure-MQTT "DP" TLV wire (`cmd/eufy_life/…`), NOT the P2P
   // security stack. The `light` codec's baseline is the `smart_light` capability; see
   // src/model/capabilities/smart-light.ts. The model list is the `T8L0x` family the app's shared device
-  // handler (`T8L02Handle.mix.js`) enumerates; names are from the retail boxes. The effect-frame
-  // encoding is per-family and known for T8L02 only, so `setEffect` is gated to it (the others still
-  // classify + do on/off/brightness); see the capability for the gate.
+  // handler (`T8L02Handle.mix.js`) enumerates; names are from the retail boxes.
   T8L00: { codec: "light", name: "Permanent Outdoor Light E120 (30 m)" },
   T8L01: { codec: "light", name: "Permanent Outdoor Light E120 (15 m)" },
   T8L02: { codec: "light", name: "Permanent Outdoor Lights E22" },

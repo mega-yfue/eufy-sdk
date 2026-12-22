@@ -309,15 +309,16 @@ describe("arming capability module", () => {
       expect(sent).toEqual([]);
     });
 
-    it("reads where the description lists the rules, and writes only on the T8170 and T8171", () => {
+    it("writes where the description lists arming_config, except on a device the app never arms", () => {
       for (const model of ["T8400", "T8442", "T8410"]) {
         const { acts } = bind<ArmingActions>("arming", { ...t8170, model, things: described(true) }, { read });
         expect(acts.deviceNotification!("home", 0), model).toBe(true);
-        expect(acts.setDeviceNotification, model).toBeUndefined();
+        expect(acts.setDeviceNotification, model).toBeDefined();
+        const readOnly = bind<ArmingActions>("arming", { ...t8170, model, things: described(false) }, { read });
+        expect(readOnly.acts.setDeviceNotification, model).toBeUndefined();
       }
-      expect(
-        bind<ArmingActions>("arming", { ...t8170, model: "T8171" }, { read }).acts.setDeviceNotification,
-      ).toBeDefined();
+      const chime = { ...t8170, model: "T8026", serial: "T8026P0000000000", things: described(true) };
+      expect(bind<ArmingActions>("arming", chime, { read }).acts.setDeviceNotification).toBeUndefined();
       const bare = bind<ArmingActions>("arming", { ...t8170, things: undefined }, { read }).acts;
       expect(bare.deviceNotification, "no description, no Device Control read").toBeUndefined();
     });

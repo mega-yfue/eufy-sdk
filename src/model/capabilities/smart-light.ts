@@ -12,13 +12,13 @@ import { asBool, clamp } from "../../core/util.js";
  * **Write path (cmd `0x0201` / `0x0206` / `0x020D`):**
  *  - `on`/`off`/`setBrightness` (`setDeviceInfoPayloadData`) — WIRE-CONFIRMED, toggled and dimmed a
  *    real device, and the device's own status report echoes back the brightness that was written.
- *  - `setEffect(lightId)` (`setLightEffectParamsV2PayloadData`) — WIRED. The frame is built from the
+ *  - `setEffect(lightId)` (`setLightEffectParamsV2PayloadData`) — WIRED, offered where the description lists `light_effect_id`. The frame is built from the
  *    fetched gallery-effect catalog entry (layer header/trailer byte-exact vs. real captures); its
  *    per-layer **colours** run through an RGBCW 5-channel approximation of the device's on-device
  *    mixing engine (EXACT on pure primaries, a small mean error on mixed colours). The catalog fetch +
  *    frame serialization happen in the transport (via an injected resolver), keeping this module
  *    transport-neutral.
- *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED, offered on the T8L02 only. This plain custom-colour path is distinct from gallery effects and preserves
+ *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED, offered where the description lists `light_length`. This plain custom-colour path is distinct from gallery effects and preserves
  *    configured brightness. The device does not report authoritative RGB state, so no current-colour
  *    getter is exposed.
  *
@@ -201,13 +201,6 @@ function presetCommand(lightId: number): Command {
   };
 }
 
-/**
- * The one model whose `0x020D` effect and `0x0206` colour frames are reverse-engineered: across the `T8L0x`
- * line the layer blobs and RGBCW constants differ per family. on/off/brightness are the shared frame, not gated.
- * Keyed as the registry keys its rows, `trim().toUpperCase()`.
- */
-const isT8L02 = (ctx: { model?: string }): boolean => (ctx.model ?? "").trim().toUpperCase() === "T8L02";
-
 /** Largest segment count representable by `[count, ...positions]` in a one-byte-length DP field. */
 const MAX_COLOR_SEGMENTS = 254;
 
@@ -373,7 +366,7 @@ export const SMART_LIGHT_MEMBERS = {
   },
 
   /**
-   * Offered on the T8L02 only. Its id names an entry in a catalog
+   * Offered where the description lists `light_effect_id`. Its id names an entry in a catalog
    * that only exists at runtime, so a generated control would have no domain to offer; not a property
    * write, so it keeps its own signature.
    */
@@ -382,7 +375,7 @@ export const SMART_LIGHT_MEMBERS = {
       (lightId: number): Promise<void> =>
         sink.dispatch(presetCommand(lightId)),
     "Select a light-effect gallery entry by its catalog id. Colours are an RGBCW approximation, exact on primaries.",
-    isT8L02,
+    (ctx) => !!ctx.things && "light_effect_id" in ctx.things.properties,
   ),
 
   /**
@@ -410,8 +403,8 @@ export const SMART_LIGHT_MEMBERS = {
         }
         return sink.dispatch(colorCommand(color, segmentCount));
       },
-    "Set one plain RGB colour across all reported segments on T8L02 lights. Preserves configured brightness; completion acknowledges publication, not observed colour.",
-    isT8L02,
+    "Set one plain RGB colour across all reported segments. Preserves configured brightness; completion acknowledges publication, not observed colour.",
+    (ctx) => !!ctx.things && "light_length" in ctx.things.properties,
   ),
 } as const satisfies Members;
 
