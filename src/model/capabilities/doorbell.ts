@@ -1,11 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { asBool, coerceEnumValue, enumLabels } from "../../core/util.js";
+import { coerceEnumValue, enumLabels } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
-import { isUntriedDoorbell } from "../device-family.js";
 import { DoorbellPushEvent } from "../push-events.js";
-import { setPayload, setScalar } from "./access.js";
+import { setScalar } from "./access.js";
+import { bundled, wired } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
-import type { AvailabilityContext, CapabilityModule } from "./types.js";
+import type { CapabilityModule } from "./types.js";
 import type { MediaProvider } from "../../core/contracts.js";
 
 /**
@@ -27,66 +27,23 @@ const DOORBELL_TYPES: number[] = [
   DeviceType.LOCK_8530,
 ];
 
-/** No doorbell write has been tried on a C30/C31 or a video lock, so only their ring event binds. */
-const writable = (ctx: AvailabilityContext): boolean => !isUntriedDoorbell(ctx);
-
 /**
  * The P2P **feature-command ids** this doorbell capability drives. Capability-owned wire vocabulary
  * (transport forwards `cmd.param` opaquely; full id→name catalog in the generated
  * `transport/p2p/commands.ts`).
  */
 export const DOORBELL_CMD = {
-  /**
-   * Doorbell "quick response" — make the doorbell PLAY a stored voice reply. Same 136-byte
-   * direct-binary shape as the camera setters: `value` = the `voice_id` to play. Outer cmd 1706,
-   * signCode 8, on the doorbell's `device_channel`; app `PlayQuickResponseParser` (`{cmd:1706,voice_id}`).
-   */
+  /** Play a stored quick response at the visitor: a direct-binary scalar whose value is the `voice_id`. */
   QUICK_RESPONSE: 1706,
-  /**
-   * Mechanical (wired) chime enable/disable — whether the doorbell drives an existing wired chime box,
-   * the app's "existing doorbell chime" (as opposed to / in addition to the HomeBase acting as the chime,
-   * param 1702 `chimeSwitch`). Same
-   * 136-byte direct-binary shape as `QUICK_RESPONSE`/camera on-off: `[u32 channel][u32 value][account_id
-   * ASCII, zero-padded to 128 bytes]`, outer P2P cmd = 1703 itself, signCode 8, on the device's own
-   * channel (NOT a wire constant, always use `ctx.channel`). `value` is a plain boolean, 1=on/0=off.
-   * App `APP_CMD_BAT_DOORBELL_MECHANICAL_CHIME_SWITCH`.
-   */
+  /** Whether the doorbell rings the existing wired chime box, written as the product's settings bundle sends it. */
   MECHANICAL_CHIME_SWITCH: 1703,
-  /**
-   * Whether the HOMEBASE acts as the doorbell's chime — the app's "HomeBase as chime" switch, as opposed
-   * to the wired chime box {@link DOORBELL_CMD.MECHANICAL_CHIME_SWITCH} drives. The app constant reads
-   * `CHIME_SWITCH`, but it is not a plug-in chime. Same 136-byte direct-binary shape as
-   * that sibling: `[u32 channel][u32 value][account_id ASCII, zero-padded to 128 bytes]`, outer P2P cmd
-   * 1702 itself, signCode 8, on the device's own channel (NOT a wire constant, always use `ctx.channel`).
-   * `value` is a plain boolean, 1=on/0=off.
-   * App `APP_CMD_BAT_DOORBELL_CHIME_SWITCH`.
-   */
+  /** Whether the HomeBase plays the doorbell's chime, written as the product's settings bundle sends it. */
   CHIME_SWITCH: 1702,
-  /**
-   * Wide Dynamic Range (WDR) image switch — a video/image tone-mapping setting that widens the
-   * exposure range in high-contrast scenes (bright sky behind a visitor, etc). SAME 136-byte
-   * direct-binary shape/polarity as `MECHANICAL_CHIME_SWITCH` immediately above: outer
-   * P2P cmd 1704, signCode 8, device channel, `value` 1=on/0=off.
-   * App `APP_CMD_BAT_DOORBELL_WDR_SWITCH`.
-   */
+  /** Wide Dynamic Range image switch, written as the product's settings bundle sends it. */
   WDR_SWITCH: 1704,
-  /**
-   * Doorbell chime ("ding-dong") volume — app `APP_CMD_BAT_DOORBELL_SET_DINGDONG_VOLUME`. UNLIKE the 1703/1704 direct-binary switches above, this rides the
-   * `SET_PAYLOAD` (1350) JSON envelope: `{account_id,cmd:1717,mChannel:<deviceCh>,mValue3:0,
-   * payload:{dingdong_volume:N}}`, GCM signCode 8, on the doorbell's `device_channel` (always use
-   * `ctx.channel`, don't hardcode).
-   * A 0-100 loudness level, distinct from the already-shipped `ringtoneVolume` (1708,
-   * direct-binary, `audio.ts`), which is a DIFFERENT control.
-   */
+  /** Chime ("ding-dong") volume 0-100, written as the product's settings bundle sends it. */
   DINGDONG_VOLUME: 1717,
-  /**
-   * Doorbell chime ("ding-dong") RINGTONE SELECTION — app `APP_CMD_BAT_DOORBELL_SET_DINGDONG_RINGTONE`.
-   * SAME `SET_PAYLOAD` (1350) JSON envelope shape as
-   * `DINGDONG_VOLUME` immediately above: `{account_id,cmd:1718,mChannel:<deviceCh>,mValue3:0,
-   * payload:{dingdong_ringtone:N}}`, GCM signCode 8, doorbell `device_channel`, explicit `mValue3:0`.
-   * `N` is an INTEGER INDEX picking one of
-   * several stored chime tones, NOT a boolean.
-   */
+  /** Chime ("ding-dong") tone, an index into {@link DoorbellRingtone}, written as the product's settings bundle sends it. */
   DINGDONG_RINGTONE: 1718,
   /**
    * Doorbell quick-response LIST fetch — the sub-command carried inside a `SET_PAYLOAD` (1350)
@@ -97,6 +54,9 @@ export const DOORBELL_CMD = {
    */
   GET_QUICK_RESPONSE_LIST: 6237,
 } as const;
+
+/** Products `playQuickResponse` is not offered on. */
+const NO_QUICK_RESPONSE_1706: ReadonlySet<string> = new Set(["T8223", "T8224", "T85V0", "T85M0", "T8530"]);
 
 /**
  * Doorbell chime ("ding-dong") ringtone selection, as a 0-indexed list in the app picker's
@@ -184,36 +144,26 @@ export function parseQuickResponses(
  * @internal
  */
 export const DOORBELL_MEMBERS = {
-  /**
-   * The HOMEBASE as the doorbell's chime — the hub plays the ring, not the wired chime box
-   * `mechanicalChimeSwitch` drives. Direct-binary `[ch][value][acct]`, 1=on/0=off, the same shape as its
-   * 1703 sibling.
-   */
+  /** The HomeBase plays the doorbell's chime, not the wired chime box `mechanicalChimeSwitch` drives. */
   chimeSwitch: {
-    param: DOORBELL_CMD.CHIME_SWITCH,
-    available: writable,
     type: "bool",
     kind: "boolean",
-    description: "The HomeBase plays the doorbell's chime (1702; the app's \"HomeBase as chime\" switch).",
-    write: (v, ctx) => setScalar(DOORBELL_CMD.CHIME_SWITCH, asBool(v) ? 1 : 0, ctx),
+    ...bundled(["device_chime_hb_alert_switch"], DOORBELL_CMD.CHIME_SWITCH),
+    description: "The HomeBase plays the doorbell's chime, as the product's settings bundle writes and reads it.",
   },
-  /** Direct-binary `[ch][value][acct]`, 1=on/0=off. */
+  /** The doorbell rings the existing wired chime box. */
   mechanicalChimeSwitch: {
-    param: DOORBELL_CMD.MECHANICAL_CHIME_SWITCH,
-    available: writable,
     type: "bool",
     kind: "boolean",
-    description: 'The existing wired chime box rings (1703; the app\'s "existing doorbell chime" switch).',
-    write: (v, ctx) => setScalar(DOORBELL_CMD.MECHANICAL_CHIME_SWITCH, asBool(v) ? 1 : 0, ctx),
+    ...bundled(["device_indoor_chime_switch"], DOORBELL_CMD.MECHANICAL_CHIME_SWITCH),
+    description: "The existing wired chime box rings, as the product's settings bundle writes and reads it.",
   },
-  /** Same wire shape as {@link DOORBELL_MEMBERS.mechanicalChimeSwitch}. */
+  /** Wide Dynamic Range image switch. */
   wdrSwitch: {
-    param: DOORBELL_CMD.WDR_SWITCH,
-    available: writable,
     type: "bool",
     kind: "boolean",
-    description: "Wide Dynamic Range (WDR) image switch (1704; see DOORBELL_CMD.WDR_SWITCH).",
-    write: (v, ctx) => setScalar(DOORBELL_CMD.WDR_SWITCH, asBool(v) ? 1 : 0, ctx),
+    ...bundled(["video_quality_wdr_switch"], DOORBELL_CMD.WDR_SWITCH),
+    description: "Wide Dynamic Range (WDR) image switch, as the product's settings bundle writes and reads it.",
   },
   /**
    * The READ half of a control whose write lives on `audio` — hence `writtenElsewhere`, which is what
@@ -232,47 +182,39 @@ export const DOORBELL_MEMBERS = {
       "Ringtone volume (1708). The WRITE is `audio`'s " + "setRingtoneVolume — that capability owns every volume wire.",
   },
   /**
-   * A `1350` SET_PAYLOAD envelope (NOT direct-binary) with an explicit `mValue3` 0. Bounded 0-100 like
-   * every sibling volume setter: the write is fire-and-forget, so an out-of-range value would otherwise
-   * be sent as-is and look like it worked.
+   * Chime volume, bounded 0-100 like every sibling volume setter: the write is fire-and-forget, so an
+   * out-of-range value would otherwise be sent as-is and look like it worked.
    */
   dingdongVolume: {
     param: DOORBELL_CMD.DINGDONG_VOLUME,
-    available: writable,
     type: "number",
     unit: "%",
     kind: "percent",
     min: 0,
     max: 100,
     description:
-      "Doorbell chime volume, 0-100 (1717 APP_CMD_BAT_DOORBELL_SET_DINGDONG_VOLUME; SET_PAYLOAD " +
-      "envelope, distinct from the direct-binary ringtoneVolume/1708 — see DOORBELL_CMD.DINGDONG_VOLUME).",
-    write: (v, ctx) => setPayload(DOORBELL_CMD.DINGDONG_VOLUME, { dingdong_volume: Number(v) }, ctx, 0),
+      "Doorbell chime volume 0-100, as the product's settings bundle sends it; distinct from ringtoneVolume.",
+    ...wired("device_chime_hb_ring_volume", (v) => String(Number(v))),
   },
   /**
-   * The same `1350` SET_PAYLOAD shape as {@link DOORBELL_MEMBERS.dingdongVolume},
-   * but an INDEX rather than a level. Clamping a bad index would land on a real-but-wrong tone (garbage
+   * The chime tone, an INDEX rather than a level. Clamping a bad index would land on a real-but-wrong tone (garbage
    * → 0, too-big → 9) instead of failing, so anything outside {@link DoorbellRingtone} is refused.
    */
   dingdongRingtone: {
     param: DOORBELL_CMD.DINGDONG_RINGTONE,
-    available: writable,
     type: "number",
     kind: "enum",
     enumValues: enumLabels(DoorbellRingtone),
     args: [{ name: "ringtone", kind: "enum", description: "A tone INDEX, not a volume." }],
     description:
-      "Doorbell chime ringtone SELECTION INDEX, not a bool (1718 APP_CMD_BAT_DOORBELL_SET_DINGDONG_RINGTONE; " +
-      "SET_PAYLOAD envelope — see DOORBELL_CMD.DINGDONG_RINGTONE). " +
+      "Doorbell chime ringtone SELECTION INDEX, not a bool, as the product's settings bundle sends it. " +
       "Named options: see the {@link DoorbellRingtone} enum. A write outside " +
       "that enum is REJECTED, not clamped into range — this is a " +
       "selection, not a volume, so a bad index would otherwise land on a real-but-wrong tone.",
-    write: (v, ctx) => {
+    ...wired("device_chime_hb_alert_tones", (v) => {
       const tone = coerceEnumValue(DoorbellRingtone, v);
-      return tone === undefined
-        ? undefined
-        : setPayload(DOORBELL_CMD.DINGDONG_RINGTONE, { dingdong_ringtone: tone }, ctx, 0);
-    },
+      return tone === undefined ? undefined : String(tone);
+    }),
   },
   /**
    * A config blob the device reports WHOLE, so it is typed `string` and handed back unparsed — three
@@ -332,7 +274,7 @@ export const DOORBELL_MEMBERS = {
         }
       },
     "Play a quick response at the visitor.",
-    writable,
+    (ctx) => !NO_QUICK_RESPONSE_1706.has(ctx.model ?? ""),
   ),
 
   /**
