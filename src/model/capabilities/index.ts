@@ -46,7 +46,16 @@ export { SirenVolume, type SirenVolumeValue } from "./siren.js";
  * that value reflecting its own setter.
  */
 export { unobservableMembers, unreflectedMembers } from "./members.js";
-export { PowerSource, cameraPowerTier, type PowerSourceName } from "./battery.js";
+export {
+  WorkingMode,
+  PowerSource,
+  resolveWorkingMode,
+  resolveWorkingModeValue,
+  cameraPowerTier,
+  WORKING_MODE_MAPS,
+  type WorkingModeName,
+  type PowerSourceName,
+} from "./battery.js";
 import { LIGHT } from "./light.js";
 import { SMART_LIGHT } from "./smart-light.js";
 import { PTZ } from "./ptz.js";
