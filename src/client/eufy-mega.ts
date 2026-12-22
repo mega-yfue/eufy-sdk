@@ -27,6 +27,7 @@ import { VacuumMapStore } from "../model/index.js";
 import { type P2PSession, type P2PFrame } from "../transport/p2p/p2p-session.js";
 import { P2PCommandRouter } from "../transport/p2p/command-router.js";
 import { RtcCommandRouter, type RtcRoute } from "../transport/rtc/command-router.js";
+import { RtcSilentError } from "../transport/rtc/data-channel.js";
 import { jpegGeometry } from "../transport/p2p/media.js";
 import type { PowerTier } from "../transport/p2p/session-manager.js";
 import { MqttCommandRouter, parseFf09Notify } from "../transport/mqtt/command-router.js";
@@ -307,6 +308,8 @@ export class EufyMega extends EventEmitter {
   private readonly p2p: P2PCommandRouter;
   /** Transport-side owner of the RTC station clients (sibling of {@link p2p}). */
   private readonly rtc: RtcCommandRouter;
+  /** Stations with a P2P session that stayed silent over RTC — see {@link overRtc}. */
+  private readonly rtcSilent = new Set<string>();
   /** Transport-side owner of the secure-MQTT ff09 lock/garage command path (sibling of {@link p2p}). */
   private readonly mqtt: MqttCommandRouter;
   /** Transport-side owner of the legacy Tuya REST command path for non-AIoT vacuums (G-series). */
@@ -1118,7 +1121,11 @@ export class EufyMega extends EventEmitter {
     if (route) {
       if (route.attached && this.registry.serialForFrame(route.stationSn, cmd.channel) !== sn)
         return Promise.reject(new Error("RTC command requires an unambiguous attached-device channel"));
-      return this.rtc.dispatchCommand(route, cmd);
+      return this.overRtc(
+        route,
+        () => this.rtc.dispatchCommand(route, cmd),
+        () => this.p2p.dispatchCommand(sn, cmd),
+      );
     }
     return this.p2p.dispatchCommand(sn, cmd);
   }
@@ -1172,6 +1179,26 @@ export class EufyMega extends EventEmitter {
       version: Number(String(raw.main_sw_version ?? "").replace(/\./g, "")) || 0,
       sdkVersion: text(raw.webrtc_sdk_version),
     };
+  }
+
+  /**
+   * Run `rtc` for a station on an RTC route. One that also keeps its P2P connection (a T8030 or T8025, which has no
+   * {@link rtcRouteFor} route of its own) and sends nothing at all over RTC ({@link RtcSilentError}) is served by
+   * `p2p` instead, from then on without trying RTC again. A station that answered, whatever it answered, is never
+   * asked twice.
+   */
+  private async overRtc<T>(route: RtcRoute, rtc: () => Promise<T>, p2p: () => Promise<T>): Promise<T> {
+    const sn = route.stationSn;
+    if (this.rtcRouteFor(sn)) return rtc();
+    if (this.rtcSilent.has(sn)) return p2p();
+    try {
+      return await rtc();
+    } catch (e) {
+      if (!(e instanceof RtcSilentError)) throw e;
+      this.rtcSilent.add(sn);
+      this.opts.logger?.warn(`[rtc] ${sn} sent nothing over RTC, using its P2P session: ${e.message}`);
+      return p2p();
+    }
   }
 
   /** Whether a station-at-1 sub-device-list command goes RTC — see {@link rtcRouteFor}. */
@@ -1329,7 +1356,11 @@ export class EufyMega extends EventEmitter {
     const route = this.rtcRouteFor(sn, { cmd: 1145, sub: 0, channel });
     if (!route) return this.p2p.readReportedRtspUrl(sn);
     if (route.attached && this.registry.serialForFrame(route.stationSn, channel) !== sn) return undefined;
-    return this.rtc.readRtspUrl(route, channel).catch((e: unknown) => {
+    return this.overRtc(
+      route,
+      (): Promise<string | undefined> => this.rtc.readRtspUrl(route, channel),
+      () => this.p2p.readReportedRtspUrl(sn),
+    ).catch((e: unknown) => {
       this.opts.logger?.debug(`[rtc] ${sn} live RTSP URL read failed`, e);
       return undefined;
     });
@@ -2118,7 +2149,7 @@ export class EufyMega extends EventEmitter {
   /**
    * The rows of one of a station's own tables (`history_record_info`, `person_basic_info`, …), read over
    * the transport the station speaks: the RTC data channel on an RTC route, P2P for any other
-   * station. The query is the table's whole content; the rows are the station's, shaped by it.
+   * station and for one silent over RTC that keeps its P2P session. The query is the table's whole content; the rows are the station's, shaped by it.
    *
    * Resolves with the rows the station returned. Rejects on a serial not in the device list, signed out, on a station that cannot be reached, on a query the station refuses, and
    * on the reply not arriving in time. Assembling the reply is the transport's; this resolves which
@@ -2126,11 +2157,13 @@ export class EufyMega extends EventEmitter {
    */
   async readStationTable(stationSn: string, table: string, opts: StationReadOptions = {}): Promise<unknown[]> {
     const { station, accountId, route } = await this.stationReadTarget("readStationTable", stationSn);
-    if (route) return this.rtc.readTable(route, table, opts);
-    await this.p2p.ensureStation(station, opts.signal);
-    const session = this.p2p.getSessions().get(station);
-    if (!session) throw new Error(`readStationTable: no P2P session for ${station}`);
-    return session.readDatabase(table, { accountId, ...opts });
+    const overP2p = async (): Promise<unknown[]> => {
+      await this.p2p.ensureStation(station, opts.signal);
+      const session = this.p2p.getSessions().get(station);
+      if (!session) throw new Error(`readStationTable: no P2P session for ${station}`);
+      return session.readDatabase(table, { accountId, ...opts });
+    };
+    return route ? this.overRtc(route, () => this.rtc.readTable(route, table, opts), overP2p) : overP2p();
   }
 
   /**

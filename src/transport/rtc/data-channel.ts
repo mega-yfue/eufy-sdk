@@ -163,6 +163,9 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
+/** An RTC send that got nothing at all from the station: no connection, or one it never sent a readable message on. */
+export class RtcSilentError extends Error {}
+
 export interface RtcDataChannelEvents {
   /** A station notify: its command id, (decrypted) body and 16-byte `XZYH` header. */
   notify: [cmd: number, body: Buffer, head: Buffer];
@@ -211,6 +214,11 @@ export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
         if (m) this.onMessage(m);
       }
     }, 1);
+  }
+
+  /** Whether the station has sent a readable message on this channel. */
+  get heard(): boolean {
+    return this.watching !== undefined;
   }
 
   /** One datagram from the ICE pair. */
@@ -267,7 +275,8 @@ export class RtcDataChannel extends EventEmitter<RtcDataChannelEvents> {
     clearInterval(this.timer);
     clearInterval(this.watching);
     clearTimeout(this.detecting);
-    for (const p of [...this.pending]) this.settle(p, new Error("rtc data channel closed"));
+    const reason = "rtc data channel closed";
+    for (const p of [...this.pending]) this.settle(p, this.heard ? new Error(reason) : new RtcSilentError(reason));
     this.emit("close");
   }
 
