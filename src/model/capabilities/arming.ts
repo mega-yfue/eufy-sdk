@@ -538,7 +538,14 @@ export const ARMING: CapabilityModule = {
   properties: propertiesOf(ARMING_MEMBERS),
   // A reported guard-mode param is the proof; every station-codec device also owns an
   // arming surface as part of its baseline.
-  detection: { evidenceParams: [ARMING_CMD.SET_ARMING], codecs: ["station"] },
+  detection: {
+    evidenceParams: [ARMING_CMD.SET_ARMING],
+    codecs: ["station"],
+    detect: (rec) =>
+      rec.things !== undefined &&
+      "arming_selected_mode" in rec.things.properties &&
+      !UNARMED_PREFIXES.some((p) => (rec.model ?? "").startsWith(p)),
+  },
   ownedByStation: true,
   emits: [MODE_CHANGED],
   /**

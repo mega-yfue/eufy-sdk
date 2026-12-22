@@ -1,9 +1,9 @@
-import { CAPABILITY_MODULES, detectCapabilities } from "../index.js";
-import { MODEL_REGISTRY } from "../../registry.js";
+import { CAPABILITY_MODULES } from "../index.js";
 import { CARE_PARAMS, SECURITY_PARAMS, CLEAN_PARAMS, DISPLAY_PARAMS, MOWER_PARAMS } from "../../param-dictionary.js";
 import { namespaceForCodec } from "../../param-namespace.js";
 import { LIFE_PARAMS } from "../../life-params.js";
 import type { CapabilityModule } from "../types.js";
+import type { Codec } from "../../types.js";
 import type { ValueMember } from "../members.js";
 
 /**
@@ -70,6 +70,9 @@ const SHARED_READS = new Set<number>([
 
 type Mod = CapabilityModule & { line?: string };
 
+/** A detect-only module bound to one codec reads that codec's id space; its detection cannot say so. */
+const DETECT_ONLY_CODECS: Record<string, Codec[]> = { mower: ["mower"] };
+
 describe("property id integrity (cross-module)", () => {
   it("every property of every module has a string name + numeric paramType", () => {
     const offenders: string[] = [];
@@ -106,13 +109,7 @@ describe("property id integrity (cross-module)", () => {
     for (const [cap, m] of Object.entries(CAPABILITY_MODULES)) {
       const line = (m as Mod).line ?? "security";
       const detection = (m as Mod).detection;
-      const codecs =
-        detection?.codecs ??
-        (detection?.detect
-          ? Object.entries(MODEL_REGISTRY)
-              .filter(([model, row]) => detectCapabilities({ model }, row.codec).includes(cap as never))
-              .map(([, row]) => row.codec)
-          : []);
+      const codecs = detection?.codecs ?? DETECT_ONLY_CODECS[cap] ?? [];
       const spaces = new Set(codecs.map((c) => namespaceForCodec(c)));
       const space = spaces.size === 1 ? [...spaces][0] : line;
       for (const p of (m as Mod).properties ?? []) {

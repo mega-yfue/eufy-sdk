@@ -5,6 +5,7 @@
 import {
   classify,
   codecForType,
+  codecFromModel,
   resolveDevice,
   Device,
   mergeProperties,
@@ -51,6 +52,10 @@ describe("classify (device_type → codec)", () => {
     expect(codecForType(11)).toBe("keypad");
     expect(codecForType(9)).toBe("camera"); // CAMERA2 → residual camera bucket
     expect(codecForType(27)).toBe("station"); // STATION_9000 (T9000)
+    expect(codecForType(DeviceType.BABYCARE_SOCK)).toBe("care");
+    expect(codecForType(DeviceType.BABYCARE_MONITOR_NO_SCREEN)).toBe("care");
+    expect(classify({ model: "T8340" })).toBe("care");
+    expect(classify({ model: "T8351" })).toBe("care");
   });
 
   /**
@@ -62,6 +67,13 @@ describe("classify (device_type → codec)", () => {
     expect(classify({ model: "T9000" })).toBe("station");
     expect(classify({ model: "T9000P0000000000" })).toBe("station");
     expect(isHomeBase({ deviceType: DeviceType.STATION_9000 })).toBe(true);
+  });
+
+  it("classifies the T90 band by code: T90H1 a station, T90S0 a sensor, the rest unclaimed", () => {
+    expect(classify({ model: "T90H1" })).toBe("station");
+    expect(classify({ model: "T90S0" })).toBe("sensor");
+    expect(classify({ model: "T90S0", deviceType: 120 })).toBe("sensor");
+    expect(codecFromModel("T90M0")).toBeUndefined();
   });
 
   it("falls back to model code, then defaults to camera", () => {
@@ -86,8 +98,8 @@ describe("classify (device_type → codec)", () => {
   );
 
   it("maps the eufy_life T8L0x light line to light — by prefix, incl. suffixed variants", () => {
-    expect(classify({ model: "T8L02" })).toBe("light"); // registry-listed
-    expect(classify({ model: "T8L02X" })).toBe("light"); // suffixed variant, no registry row
+    expect(classify({ model: "T8L02" })).toBe("light");
+    expect(classify({ model: "T8L02X" })).toBe("light"); // suffixed variant
     expect(classify({ model: "T8L023E1" })).toBe("light");
     // Model wins over a colliding security-range device_type (deviceType is namespaced per line).
     expect(classify({ model: "T8L99", deviceType: 9 })).toBe("light");
@@ -97,7 +109,7 @@ describe("classify (device_type → codec)", () => {
   it("maps the S1 (T8L6x) multi-lens CAMERA to camera, NOT the T8L smart-light line", () => {
     // The S1 shares the T8L prefix but is a camera: the T8L6 arm must precede the `/^T8L/` smart-light arm.
     expect(classify({ model: "T8L60" })).toBe("camera");
-    expect(classify({ model: "T8L60P" })).toBe("camera"); // suffixed variant, no registry row
+    expect(classify({ model: "T8L60P" })).toBe("camera"); // suffixed variant
     expect(resolveDevice({ model: "T8L60" }).capabilities).toContain("camera");
     expect(resolveDevice({ model: "T8L60" }).capabilities).not.toContain("smart_light");
   });
@@ -128,7 +140,7 @@ describe("classify (device_type → codec)", () => {
       },
     } as never);
     expect(r.codec).toBe("display");
-    expect(r.name).toBe("Smart Display E10"); // curated registry row
+    expect(r.name).toBe("T87A0");
     // `display` itself, from the codec, plus the universal `info`. No camera-line (or other
     // security-line) capability leaks in — see line-partition.spec.ts for the adversarial case.
     expect(r.capabilities).toEqual(["display", "info"]);
@@ -154,13 +166,13 @@ describe("classify (device_type → codec)", () => {
   });
 });
 
-describe("resolveDevice — 3-tier composition", () => {
-  it("tier 1: a curated model row drives codec, name and extra caps", () => {
-    const r = resolveDevice({ model: "T8423", deviceType: 37 }); // Floodlight Cam
+describe("resolveDevice — codec + detection", () => {
+  it("gives the mains T8423 floodlight its light from the description and no battery", () => {
+    const r = resolveDevice({ model: "T8423", deviceType: 37, things: described("T8423", "spotlight_switch") });
     expect(r.codec).toBe("camera");
-    expect(r.source).toBe("model");
-    expect(r.name).toBe("Floodlight Cam");
-    expect(r.capabilities).toEqual(expect.arrayContaining(["light", "battery", "video", "motion"]));
+    expect(r.name).toBe("T8423");
+    expect(r.capabilities).toEqual(expect.arrayContaining(["light", "video", "motion"]));
+    expect(r.capabilities).not.toContain("battery");
   });
 
   it("grants battery to a cell camera whose description lists battery_value, before it reports 1101", () => {
@@ -171,14 +183,14 @@ describe("resolveDevice — 3-tier composition", () => {
     expect(resolveDevice({ model: "T8162" }).capabilities).not.toContain("battery");
   });
 
-  it("tier 2: an unknown model still classifies by device_type with baseline caps", () => {
+  it("an unknown model still classifies by device_type with baseline caps", () => {
     const r = resolveDevice({ deviceType: 9, model: "T8XYZ" }); // some camera, no row
     expect(r.codec).toBe("camera");
     expect(r.source).toBe("category");
     expect(r.capabilities).toEqual(expect.arrayContaining(["video", "snapshot", "motion"]));
   });
 
-  it("tier 3: a totally unknown device infers capabilities from reported params (read-only)", () => {
+  it("a totally unknown device infers capabilities from reported params (read-only)", () => {
     // No deviceType, no model — only a reported contact param. Should still light up `contact`.
     const r = resolveDevice({ params: { 1550: "1" } });
     expect(r.source).toBe("inferred");
@@ -186,10 +198,15 @@ describe("resolveDevice — 3-tier composition", () => {
     expect(r.properties.some((p) => p.name === "contact")).toBe(true);
   });
 
-  it("tier 3: infers pan_tilt from a SoloCam preset param (registry-independent)", () => {
+  it("grants contact to an entry sensor whose description lists sensor_door_status, before it reports 1550", () => {
+    const things = described("T8900", "sensor_door_status");
+    expect(resolveDevice({ model: "T8900", deviceType: 2, things }).capabilities).toContain("contact");
+  });
+
+  it("infers pan_tilt from a SoloCam preset param", () => {
     // SoloCam (T8170/T8171) report the preset params 6090/6091/6092/6210. A stored pan/tilt
     // preset only exists on a device that pans/tilts, so their presence proves the capability
-    // even with no curated row. Verified on live T8170/T8171 hardware.
+    // with nothing else. Verified on live T8170/T8171 hardware.
     const r = detectCapabilities({ params: { 6090: "0" } }, "camera");
     expect(r).toContain("ptz");
     // A fixed cam that never reports a preset param must NOT gain pan_tilt.
@@ -245,16 +262,28 @@ describe("resolveDevice — 3-tier composition", () => {
   });
 
   it("guard-mode 'arming' on a camera is standalone-only — a HomeBase owns it, not an attached cam", () => {
-    // Standalone: the curated grant applies (SoloCam / Indoor cams own their own guard mode), and an
-    // evidence match (a cam reporting the guard-mode param 1224) grants it too.
-    expect(resolveDevice({ model: "T8170" }).capabilities).toContain("arming");
-    expect(resolveDevice({ model: "T8410", deviceType: 31 }).capabilities).toContain("arming");
+    // Standalone: a description listing arming_selected_mode grants it (SoloCam / Indoor cams own their
+    // own guard mode), and an evidence match (a cam reporting the guard-mode param 1224) grants it too.
+    const armed = described("T8170", "arming_selected_mode");
+    expect(resolveDevice({ model: "T8170", things: armed }).capabilities).toContain("arming");
+    expect(resolveDevice({ model: "T8172", things: armed }).capabilities).toContain("arming");
+    expect(resolveDevice({ model: "T8410", deviceType: 31, things: armed }).capabilities).toContain("arming");
     expect(resolveDevice({ deviceType: 9, params: { 1224: "0" } }).capabilities).toContain("arming");
+    expect(
+      resolveDevice({
+        model: "T8530",
+        deviceType: DeviceType.LOCK_8530,
+        things: described("T8530", "arming_selected_mode"),
+      }).capabilities,
+      "the app never arms a lock",
+    ).not.toContain("arming");
     // Behind a HomeBase (`parentSn` set): the hub owns guard mode and the app shows it there, not per
-    // camera — so the camera must NOT advertise a control it can't answer for. Covers the curated grant
+    // camera — so the camera must NOT advertise a control it can't answer for. Covers the description
     // AND a mirrored guard-mode param that detection would otherwise re-add.
-    expect(resolveDevice({ model: "T8170", parentSn: "T8030P0" }).capabilities).not.toContain("arming");
-    expect(resolveDevice({ model: "T8410", deviceType: 31, parentSn: "T8030P0" }).capabilities).not.toContain("arming");
+    expect(resolveDevice({ model: "T8170", things: armed, parentSn: "T8030P0" }).capabilities).not.toContain("arming");
+    expect(
+      resolveDevice({ model: "T8410", deviceType: 31, things: armed, parentSn: "T8030P0" }).capabilities,
+    ).not.toContain("arming");
     expect(resolveDevice({ deviceType: 9, params: { 1224: "0" }, parentSn: "T8030P0" }).capabilities).not.toContain(
       "arming",
     );
@@ -265,7 +294,7 @@ describe("resolveDevice — 3-tier composition", () => {
 
   it("'light' is a capability, not a class — a floodlight cam is just camera + light", () => {
     const plain = resolveDevice({ deviceType: 9 });
-    const flood = resolveDevice({ model: "T8423", deviceType: 37 });
+    const flood = resolveDevice({ model: "T8423", deviceType: 37, things: described("T8423", "spotlight_switch") });
     expect(plain.codec).toBe(flood.codec); // same class
     expect(plain.capabilities).not.toContain("light");
     expect(flood.capabilities).toContain("light");
@@ -278,9 +307,9 @@ describe("vacuum / clean line (separate Tuya-DP namespace)", () => {
     expect(classify({ category: "eufy_clean" })).toBe("vacuum");
   });
 
-  it("classifies legacy T1xxx RoboVac codes as vacuum (no registry row needed)", () => {
+  it("classifies legacy T1xxx RoboVac codes as vacuum", () => {
     // T1xxx is the pre-T2 RoboVac prefix (e.g. T1250 RoboVac 35C). The classifier must catch
-    // the whole range so dropping or missing a registry row doesn't silently land it as a camera.
+    // the whole range so no T1 code silently lands as a camera.
     expect(classify({ model: "T1250" })).toBe("vacuum");
     expect(classify({ model: "T1999" })).toBe("vacuum"); // any T1xxx → vacuum
   });
@@ -313,9 +342,6 @@ describe("vacuum / clean line (separate Tuya-DP namespace)", () => {
     const r = resolveDevice({ model: "T2801", category: "eufy_clean" });
     expect(r.codec).toBe("mower");
     expect(r.capabilities).not.toContain("vacuum_clean");
-    expect(r.name).toBe("Mower E18");
-    // the …B variant shares its model name (the app groups the pair under one predicate).
-    expect(resolveDevice({ model: "T2880" }).name).toBe("Mower E15");
     // T2881 is in the V6 clean catalog but has NO mower predicate — it stays a vacuum, not a mower.
     expect(classify({ model: "T2881" })).toBe("vacuum");
     // a neighbouring T2 code is still a vacuum.
@@ -358,17 +384,14 @@ describe("doorbell — confirmed against real T8214", () => {
   });
 
   it("types the wired T8200 as a doorbell, not a plain camera, and claims no battery", () => {
-    // Confirmed against a real owned unit. Without its registry row the model fell through to the
-    // camera codec, so `doorbell` never appeared and consumers built no ring event or trigger.
     const r = resolveDevice({ model: "T8200", deviceType: 5, things: described("T8200", "notification_ring_onoff") });
     expect(r.capabilities).toContain("doorbell");
-    // Mains-powered: the row must not hand it a battery it does not have.
+    // Mains-powered: nothing may hand it a battery it does not have.
     expect(r.capabilities).not.toContain("battery");
-    expect(r.name).toBe("Wired Doorbell 2K");
   });
 
   it("types the T90S0 smoke alarm as a smoke sensor, not a camera", () => {
-    const r = resolveDevice({ model: "T90S0", name: "Hallway" });
+    const r = resolveDevice({ model: "T90S0", name: "Hallway", things: described("T90S0", "sensor_smoke_status") });
     expect(r.codec).toBe("sensor");
     expect(r.capabilities).toContain("smoke");
     expect(r.capabilities).not.toContain("camera");
@@ -376,12 +399,13 @@ describe("doorbell — confirmed against real T8214", () => {
   });
 
   it("types the battery T8213 as a doorbell", () => {
-    // Without its registry row the raw T-code missed the doorbell model hint, so a T8213's presses
-    // arrived but the host built no doorbell event or ring trigger.
-    const r = resolveDevice({ model: "T8213", deviceType: 91, things: described("T8213", "notification_ring_onoff") });
+    const r = resolveDevice({
+      model: "T8213",
+      deviceType: 91,
+      things: described("T8213", "notification_ring_onoff", "battery_value"),
+    });
     expect(r.capabilities).toContain("doorbell");
     expect(r.capabilities).toContain("battery");
-    expect(r.name).toBe("Video Doorbell Dual");
   });
 
   it.each([
@@ -426,13 +450,6 @@ describe("doorbell — confirmed against real T8214", () => {
   it("types the T8210C variant as a doorbell, like the T8210", () => {
     const r = resolveDevice({ model: "T8210C", deviceType: 7, things: described("T8210C", "notification_ring_onoff") });
     expect(r.capabilities).toContain("doorbell");
-    expect(r.name).toBe("Video Doorbell");
-  });
-
-  it("names the T8354 Baby Monitor E21", () => {
-    const r = resolveDevice({ model: "T8354", deviceType: 86 });
-    expect(r.source).toBe("model");
-    expect(r.name).toBe("Baby Monitor E21");
   });
 
   it("decodes real doorbell param values (chime on, ringtone vol 80, notification JSON)", () => {
@@ -455,7 +472,8 @@ describe("video lock — confirmed against real T8530", () => {
     expect(r.codec).toBe("lock");
     expect(r.capabilities).toContain("lock");
     expect(r.capabilities).toContain("camera");
-    expect(r.name).toBe("Video Smart Lock S330");
+    // The camera follows the device type, not the model code.
+    expect(resolveDevice({ deviceType: DeviceType.LOCK_8530 }).capabilities).toContain("camera");
   });
 
   it("types the T8530 as a doorbell, whose button press arrives as PRESS_DOORBELL", () => {
@@ -561,12 +579,6 @@ describe("inspectParams — enrichment export", () => {
     const unknown = rep.params.find((p) => p.paramType === 987654);
     expect(unknown?.known).toBe(false);
     expect(rep.counts.unknown).toBe(1);
-  });
-
-  it("emits a paste-ready registry.ts row for the model", () => {
-    expect(rep.registrySnippet).toContain('"T8214"');
-    expect(rep.registrySnippet).toContain('codec: "camera"');
-    expect(rep.suggestedRegistry.exists).toBe(true); // we curated T8214
   });
 
   it("emits dictionary snippets for the unknown params", () => {

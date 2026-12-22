@@ -321,7 +321,7 @@ export interface CommandContext extends AvailabilityContext {
   /** The param_type / DP ids this device has actually reported (evidence for variant selection). */
   paramIds: ReadonlySet<number>;
   /**
-   * The capability set the device was RESOLVED to have (from `resolveDevice`: curated row +
+   * The capability set the device was RESOLVED to have (from `resolveDevice`:
    * codec baseline + per-module detection over the full, fresh record). `buildCommand` gates on
    * this so the authorization matches exactly what `device.has(cap)` / `buildActions` saw — never a
    * weaker re-detection from a partial context. Omit only in unit tests that pass evidence directly.
@@ -456,7 +456,7 @@ export interface CapabilityModule {
   properties: PropertySpec[];
   /** Human description for docs. */
   description?: string;
-  /** How devices are detected as having this capability. Absent = only via codec baseline / registry. */
+  /** How devices are detected as having this capability. Absent = only via codec baseline. */
   detection?: DetectionSpec;
   /**
    * The product line this capability belongs to; defaults to `security` (the bulk of the catalogue).
@@ -470,12 +470,12 @@ export interface CapabilityModule {
   line?: ProductLine;
   /**
    * The capability belongs to whichever device OWNS the group, so a device that hangs off a parent
-   * station must not claim it — even when a curated row grants it or the device mirrors the param.
+   * station must not claim it — even when its description lists it or the device mirrors the param.
    *
    * Guard mode is the case that grounds this: a standalone SoloCam/Indoor cam owns its own mode (`armingMode`
    * answers on it), but behind a HomeBase the hub owns it and the app shows it there, not per camera —
    * an attached camera reports no mode at all. Applied
-   * AFTER the three tiers are unioned (see `resolveDevice`), because the point is to withhold a
+   * AFTER baseline and detection are unioned (see `resolveDevice`), because the point is to withhold a
    * control the device cannot answer for however it was granted.
    */
   ownedByStation?: boolean;

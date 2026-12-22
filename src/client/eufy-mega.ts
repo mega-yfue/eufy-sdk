@@ -1323,8 +1323,8 @@ export class EufyMega extends EventEmitter {
 
   /**
    * Inspect one device by serial: resolve its codec/capabilities, cross-reference every reported
-   * `param_type` against the param dictionary, and emit a paste-ready `registry.ts` row plus
-   * dictionary snippets for anything unknown, from the device-list params.
+   * `param_type` against the param dictionary, and emit dictionary snippets for anything unknown,
+   * from the device-list params.
    */
   async inspectDevice(sn: string): Promise<DeviceInspection> {
     return this.registry.inspectDevice(sn);

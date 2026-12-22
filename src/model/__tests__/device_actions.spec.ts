@@ -126,13 +126,13 @@ describe("device identity — the unit's name vs the product's", () => {
     const dev = Device.fromRecord("T8410P0000000000", { ...rec, name: "Dining room" });
     expect(dev.name).toBe("Dining room");
     expect(dev.model).toBe("T8410");
-    expect(dev.modelName).toBe("Indoor Cam Pan & Tilt");
-    expect(dev.describe()).toMatchObject({ name: "Dining room", model: "T8410", modelName: "Indoor Cam Pan & Tilt" });
+    expect(dev.modelName).toBe("T8410");
+    expect(dev.describe()).toMatchObject({ name: "Dining room", model: "T8410", modelName: "T8410" });
   });
 
-  it("falls back to the model's display name when the record carries no device name", () => {
+  it("falls back to the model code when the record carries no device name", () => {
     const dev = Device.fromRecord("T8410P0000000000", rec);
-    expect(dev.name).toBe("Indoor Cam Pan & Tilt");
-    expect(dev.modelName).toBe("Indoor Cam Pan & Tilt");
+    expect(dev.name).toBe("T8410");
+    expect(dev.modelName).toBe("T8410");
   });
 });

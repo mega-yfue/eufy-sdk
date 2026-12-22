@@ -4,8 +4,7 @@
  * Given a cloud record (model/deviceType/params), this produces:
  *  - the resolved `{ codec, capabilities, name }`,
  *  - a per-param table cross-referenced against the param dictionary (known/unknown, name,
- *    inferred type, live value),
- *  - a **paste-ready `registry.ts` row** for the device's model, and
+ *    inferred type, live value), and
  *  - **paste-ready param-dictionary snippets** for every param we don't yet know.
  *
  * Pure + offline (no network) so it is unit-testable; the live wrapper that fetches a device by
@@ -14,10 +13,9 @@
  * @module model/inspect
  */
 
-import type { CloudRecord, PropertyValueType, RegistryEntry, ResolvedDevice } from "./types.js";
-import { codecBaseline } from "./capabilities/index.js";
+import type { CloudRecord, PropertyValueType, ResolvedDevice } from "./types.js";
 import type { ThingDescription } from "./capabilities/thing-description.js";
-import { resolveDevice, MODEL_REGISTRY } from "./registry.js";
+import { resolveDevice } from "./registry.js";
 import { paramDef, namespaceForCodec, type ParamNamespace } from "./param-namespace.js";
 
 /** One reported param, cross-referenced against our dictionary. */
@@ -42,10 +40,6 @@ export interface DeviceInspection {
   resolved: ResolvedDevice;
   params: ParamInspection[];
   counts: { total: number; known: number; unknown: number };
-  /** Suggested curated registry row (codec + extra caps + name). */
-  suggestedRegistry: { model: string; entry: RegistryEntry; exists: boolean };
-  /** Paste-ready `registry.ts` line. */
-  registrySnippet: string;
   /** Paste-ready param-dictionary lines for the unknown params. */
   dictionarySnippet: string;
   /** The product's thing description, as the record carries it. Absent when the cloud returned none for the product code. */
@@ -61,12 +55,6 @@ function inferType(value: string): PropertyValueType {
 
 function tsString(s: string): string {
   return JSON.stringify(s);
-}
-
-function buildRegistrySnippet(model: string, entry: RegistryEntry): string {
-  const caps = entry.caps?.length ? `, caps: [${entry.caps.map((c) => tsString(c)).join(", ")}]` : "";
-  const name = entry.name ? `, name: ${tsString(entry.name)}` : "";
-  return `  ${tsString(model)}: { codec: ${tsString(entry.codec)}${caps}${name} },`;
 }
 
 function buildDictSnippet(model: string, unknown: ParamInspection[]): string {
@@ -110,16 +98,7 @@ export function inspectParams(rec: CloudRecord, sn?: string): DeviceInspection {
 
   const unknown = params.filter((p) => !p.known);
 
-  // Suggested registry row: the codec + the capabilities beyond the codec baseline (the "extras"
-  // a curated row exists to pin), plus the resolved display name.
-  const baselineCaps = new Set(codecBaseline(resolved.codec));
-  const extraCaps = resolved.capabilities.filter((c) => !baselineCaps.has(c));
   const model = rec.model ?? "UNKNOWN";
-  const entry: RegistryEntry = {
-    codec: resolved.codec,
-    ...(extraCaps.length ? { caps: extraCaps } : {}),
-    name: resolved.name,
-  };
 
   return {
     sn,
@@ -133,8 +112,6 @@ export function inspectParams(rec: CloudRecord, sn?: string): DeviceInspection {
       known: params.length - unknown.length,
       unknown: unknown.length,
     },
-    suggestedRegistry: { model, entry, exists: !!MODEL_REGISTRY[model.toUpperCase()] },
-    registrySnippet: buildRegistrySnippet(model, entry),
     things: rec.things,
     dictionarySnippet: buildDictSnippet(model, unknown),
   };

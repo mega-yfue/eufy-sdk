@@ -28,9 +28,9 @@ See `examples/10-describe-device.ts` for the runnable version, which also reads 
 ```ts
 {
   sn, codec, source,
-  name: "Dining room",             // what the user named it; the model's name when unnamed
+  name: "Dining room",             // what the user named it; the model code when unnamed
   model: "T8410",                  // T-code, when the record states one
-  modelName: "Indoor Cam Pan & Tilt",
+  modelName: "T8410",
   bound: true,                     // false until the device is wired to a live client
   capabilities: ["camera", "motion", "battery", …],
   details: [

@@ -22,7 +22,7 @@ props.softwareVersion?.value; // "2.9.05" — version-shaped; see the warning be
 ```
 
 A typed getter is a recommendation, not just a decoding, and these three do not earn one. `modelName` and
-`modelCode` restate what `dev.info?.()` already answers from the curated registry and the cloud record —
+`modelCode` restate what `dev.info?.()` already answers from the cloud record —
 their whole evidence is that agreement, so a getter beside `info` would offer a second spelling of what
 you just read; being named in the display's param dictionary is enough to keep them readable.
 `softwareVersion` is a guess, and a guess must not reach a surface where a caller cannot see the label —
