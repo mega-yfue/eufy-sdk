@@ -256,9 +256,6 @@ describe("conditionsPass", () => {
     expect(field("device_power_supply_mode", "=", "1", { 6445: "" }), "an empty param is 1").toBe(true);
     expect(field("ai_empower", "=", "", {}), "an unreported param compares an empty value").toBe(true);
     expect(field("unlisted_field", "=", "", { 1299: "1" }), "an identifier with no derivation, the same").toBe(true);
-    expect(field("view_mode", "=", "1", { 6243: "0" }), "wire 0 is single view").toBe(true);
-    expect(field("view_mode", "=", "0", { 6243: "12" }), "wire 12 is dual view").toBe(true);
-    expect(field("view_mode", "=", "", { 6243: "5" }), "a wire value the bundles disagree on").toBe(true);
   });
 
   it("compares an unreported associated field with the property's default, as the app reads it", () => {
@@ -293,7 +290,7 @@ describe("conditionsPass", () => {
           ],
         },
       ],
-    }).T0000!.properties;
+    }).T0000!;
     const field = (propId: string, v: string, params: Record<number, string> = {}) =>
       conditionsPass([[c("associated_field", "=", v, propId)]], { serial: "T0000P0000000000", params }, described);
     expect(field("some_mode", "2"), "an enum's member marked default, not its defaultValue").toBe(true);

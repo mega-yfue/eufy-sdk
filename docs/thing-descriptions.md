@@ -29,11 +29,10 @@ maps onto the device, the wire value `associatedValue`. A property may exist as 
 `__v2`, … each gated on the device's firmware, station, serial, country or another property's value.
 
 Another property's value (`associated_field`) is the one the settings bundle parses from a reported param;
-`resolveThing` derives it for the identifiers the catalogue conditions on most: `is_support_silent_ota_switch`
-(param 6287 reported), `ai_empower` (1299), `device_power_supply_mode` (6445) and `view_mode` (6243, `0` →
-single view `1`, `12` → dual view `0`), which cover 475 of the 520 such conditions in a 201-product corpus.
-Any other, or one whose param is not reported, compares the property's default as the app does: its enum
-member marked default, else its `defaultValue`, else an empty value. `camera_info` compares a reported
+`resolveThing` derives `is_support_silent_ota_switch` (param 6287 reported), `ai_empower` (1299) and
+`device_power_supply_mode` (6445) itself. Any other identifier reads as the product's bundle reads it from
+the reported params (`view_mode`, for one, from 6243). One with no reported param compares the property's
+default as the app does: its enum member marked default, else its `defaultValue`, else an empty value. `camera_info` compares a reported
 param, as a value, a pattern or a JSON object (`json_match`). The catalogue uses no write condition and no `user_domain`,
 `user_permission` or `parent_associated_field` condition; a condition type the SDK does not handle fails.
 
