@@ -157,22 +157,21 @@ describe("audio capability module", () => {
   });
 
   describe("ringtone volume — doorbell-only, folded into the audio capability", () => {
-    const doorbellCtx = ctx(2, { capabilities: new Set(["camera", "audio", "doorbell"]) });
+    const doorbellCtx = ctx(2, { model: "T8214", capabilities: new Set(["camera", "audio", "doorbell"]) });
     const cameraCtx = ctx(0, { capabilities: new Set(["camera", "audio"]) });
 
-    it("setRingtoneVolume is present ONLY on a doorbell, and writes 1708 direct-binary", async () => {
+    it("setRingtoneVolume is present ONLY on a doorbell, and writes its bundle's 1708 scalar", async () => {
       expect(bind<AudioActions>("audio", cameraCtx).acts.setRingtoneVolume).toBeUndefined();
 
       const { acts, sent } = bind<AudioActions>("audio", doorbellCtx);
       expect(acts.setRingtoneVolume).toBeDefined();
       await acts.setRingtoneVolume!(50);
-      expect(sent).toEqual([{ kind: "set-param", stationAccount: true, param: 1708, value: 50, channel: 2 }]);
+      expect(sent).toEqual([{ kind: "set-param", param: 1708, value: 50, channel: 2 }]);
     });
 
     it("buildCommand('ringtoneVolume') is gated on the doorbell capability", () => {
       expect(buildCommand("ringtoneVolume", 90, doorbellCtx)).toMatchObject({
         kind: "set-param",
-        stationAccount: true,
         param: 1708,
         value: 90,
       });
