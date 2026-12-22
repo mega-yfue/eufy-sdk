@@ -239,7 +239,7 @@ See [Devices & capabilities](/devices) for how capability resolution works, and 
 
 ## Mowers
 
-The E15 robot mower (T2880) carries the `mower` capability. It is **read-only**: no write has been
+The robot mowers (E15 T2880, E18 T2801, C15 T280B) carry the `mower` capability. It is **read-only**: no write has been
 captured against a mower, so it exposes no setter.
 
 ```ts
@@ -270,6 +270,8 @@ mower?.network; // "None" | "Wifi" | "Cellular"
 | `edgeDistance`           | 139        | `millimetres` | edge-following distance, signed     |
 | `gpsAntiTheft`           | 140        | `boolean`     | GPS anti-theft on                   |
 | `sparseLawnOptimization` | 141        | `boolean`     | sparse-lawn optimisation on         |
+
+`mapSaveProgress`, `workAngleEnabled`, `workAngle`, `network` and `gpsAntiTheft` are read on the E15 only.
 
 Mowing activity, the map and the mowing session's progress travel in protobuf data points whose layout
 is not yet decoded, so they are not exposed.

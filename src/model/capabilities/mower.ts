@@ -1,6 +1,6 @@
 import { pickDpParams } from "./access.js";
 import { propertiesOf, type Members, type Surface } from "./members.js";
-import type { CapabilityModule } from "./types.js";
+import type { AvailabilityContext, CapabilityModule } from "./types.js";
 
 /**
  * Robot-mower Tuya **DP ids** — the E15's Tuya product schema (`thing.m.device.ref.info.list` v5.4,
@@ -35,6 +35,12 @@ export const MOWER_DP = {
   GPS_ANTI_THEFT: 140,
   SPARSE_LAWN_OPTIMIZATION: 141,
 } as const;
+
+/**
+ * Whether the member's data point is stated for this mower. The E15's Tuya schema is its only source: no
+ * identifier in the C15's (T280B) or E18's (T2801) product description names it.
+ */
+const schemaStated = (ctx: AvailabilityContext): boolean => !/^T2(80B|801B?)$/.test(ctx.model ?? "");
 
 /** The `net_media_type` (DP 134) range, as the schema lists it. */
 const MOWER_NETWORKS = ["None", "Wifi", "Cellular"] as const;
@@ -104,6 +110,7 @@ export const MOWER_MEMBERS = {
   /** Progress of saving the map (DP 118, `save_map_process`). */
   mapSaveProgress: {
     param: MOWER_DP.SAVE_MAP_PROGRESS,
+    readAvailable: schemaStated,
     type: "number",
     unit: "%",
     kind: "percent",
@@ -135,6 +142,7 @@ export const MOWER_MEMBERS = {
   /** Whether a fixed mowing angle is in use (DP 130, `enable_work_angle`); the angle is `workAngle`. */
   workAngleEnabled: {
     param: MOWER_DP.WORK_ANGLE_ENABLED,
+    readAvailable: schemaStated,
     type: "bool",
     kind: "boolean",
     description: "Fixed mowing angle in use (DP 130, enable_work_angle). Read-only.",
@@ -142,6 +150,7 @@ export const MOWER_MEMBERS = {
   /** The mowing angle in degrees, -90 to 90 (DP 131, `work_angle`). */
   workAngle: {
     param: MOWER_DP.WORK_ANGLE,
+    readAvailable: schemaStated,
     type: "number",
     unit: "°",
     kind: "degrees",
@@ -169,6 +178,7 @@ export const MOWER_MEMBERS = {
    */
   network: {
     param: MOWER_DP.NETWORK,
+    readAvailable: schemaStated,
     type: "string",
     decode: (raw): MowerNetwork | undefined =>
       typeof raw === "string" && (MOWER_NETWORKS as readonly string[]).includes(raw)
@@ -198,6 +208,7 @@ export const MOWER_MEMBERS = {
   /** Whether GPS anti-theft is on (DP 140, `gps_location_check`). */
   gpsAntiTheft: {
     param: MOWER_DP.GPS_ANTI_THEFT,
+    readAvailable: schemaStated,
     type: "bool",
     kind: "boolean",
     description: "GPS anti-theft on (DP 140, gps_location_check). Read-only.",
@@ -228,10 +239,11 @@ export const MOWER: CapabilityModule = {
   members: MOWER_MEMBERS,
   properties: propertiesOf(MOWER_MEMBERS),
   /**
-   * The T2880 (E15) only: every member comes from its Tuya product schema.
-   * The E18 and C15 share the `mower` codec but neither has a schema in hand.
+   * Every robot mower. The E15's Tuya product schema states each data point; the C15's and E18's product
+   * descriptions list the same identifiers and their settings bundles read them from the same data points.
+   * The members those do not cover are read on the E15 alone ({@link schemaStated}).
    */
-  detection: { detect: (record, codec) => codec === "mower" && record.model === "T2880" },
+  detection: { codecs: ["mower"] },
   decodeState(signal) {
     const params = pickDpParams(signal.source === "mqtt" ? signal.dpParams : undefined, MOWER_DP_IDS);
     return params ? { params } : null;
