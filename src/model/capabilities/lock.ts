@@ -509,17 +509,19 @@ const speaksFf09Settings = (ctx: CommandContext): boolean =>
  */
 export const LOCK_MEMBERS = {
   /**
-   * The lock's own state, on param 6000: "4" = locked, "3" = unlocked.
+   * The lock's state, "4" = locked, "3" = unlocked: on param 6000 when the lock is its own station, on param 1912
+   * (`APP_CMD_DOORLOCK_GET_STATE`) when it sits behind one.
    * `writtenElsewhere` points at the `lock`/`unlock` methods — a single `write` cannot express two
    * verbs that carry no value.
    */
   locked: {
     param: 6000,
+    readAliases: [{ paramType: 1912, available: (ctx) => ctx.homeBaseAttached ?? ctx.stationSerial !== undefined }],
     type: "bool",
     kind: "boolean",
     writtenElsewhere: true,
     coerce: (raw) => String(raw).trim() === "4",
-    description: "Lock state, true=locked (param 6000, 4=locked, 3=unlocked).",
+    description: "Lock state, true=locked (param 6000 on its own station, 1912 behind one; 4=locked, 3=unlocked).",
   },
   /**
    * Cell charge as a percentage, on param 1101 or smart-lock param 6001. Named `battery`
