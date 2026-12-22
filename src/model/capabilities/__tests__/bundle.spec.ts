@@ -717,6 +717,18 @@ test("reads a hex-encoded data point by the base64 the SDK holds it in", async (
   vi.doUnmock("../bundle-wires.generated.json");
 });
 
+it("reads a raw its table does not list as the table's default, and never writes the default key", async () => {
+  const { bundle } = await over({
+    view_mode: {
+      T0001: { read: { standalone: { order: "6243", map: { 6243: { "12": "0", "0": "1", default: "1" } } } } },
+    },
+  });
+  const c = ctx("T0001", { things: things({ view_mode: ["0", "1"] }) });
+  const read = (raw: string) => bundle.thingRead("view_mode", c, (p) => (p === 6243 ? raw : undefined));
+  expect([read("12"), read("0"), read("5")]).toEqual(["0", "1", "1"]);
+  expect(bundle.thingReadback("view_mode", "1", c)).toEqual({ param: 6243, raw: "0" });
+});
+
 describe("the regenerated data's forms", () => {
   it("picks a quality config's tier as the app does: base64 JSON by cur_mode or mode_0, a bare int as is", () => {
     const b64 = (cfg: unknown) => Buffer.from(JSON.stringify(cfg)).toString("base64");
