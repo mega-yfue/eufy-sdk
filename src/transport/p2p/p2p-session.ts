@@ -68,6 +68,7 @@ import {
 import { CommandType } from "./commands.js";
 import { decodeFrame } from "./frame.js";
 import { renderFrame, setPayloadJson } from "./write-commands.js";
+import { onHostSubnet } from "./lan-ip.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { CMD_DATABASE, CMD_DATABASE_IMAGE, DB_QUERY, DB_TABLE_TIMEOUT_MS, fullTableQuery } from "./database-wire.js";
@@ -421,6 +422,8 @@ export class P2PSession extends EventEmitter {
   /** Whether a short receive buffer has been reported, so a reconnect does not repeat the same warning. */
   private receiveBufferReported = false;
   private connectAddress?: Address;
+  /** The address that answered this connect's local lookup under the station's device id. */
+  private lanHost?: string;
   private seqNumber = 0;
   /**
    * Sequence counter for frames sent on the **video** data-type channel, which the device tracks
@@ -716,6 +719,12 @@ export class P2PSession extends EventEmitter {
     return this.connected;
   }
 
+  /** The path the session connected by, for its live trace; only once {@link isConnected}. */
+  get peerPath(): { route: "lan" | "remote"; peerLocal: boolean } {
+    const { host } = this.connectAddress!;
+    return { route: host === this.lanHost ? "lan" : "remote", peerLocal: onHostSubnet(host) };
+  }
+
   /** Whether {@link close} has run since the last {@link connect}: this session will not connect again on its own. */
   get isClosed(): boolean {
     return this.closed;
@@ -763,6 +772,7 @@ export class P2PSession extends EventEmitter {
     this.closed = false;
     this.connectionGeneration += 1;
     this.ackedAt = undefined;
+    this.lanHost = undefined;
     this.resetInboundSequencing();
     this.resetSlots();
     this.heldNotifies = undefined;
@@ -1028,8 +1038,10 @@ export class P2PSession extends EventEmitter {
     if (hasHeader(msg, ResponseMessageType.LOCAL_LOOKUP_RESP)) {
       // A pre-connect response to the local lookup is "device here, hole-punch it". Every device on the LAN
       // answers the broadcast with its own device id, so only the one naming this session's is followed.
-      if (!this.connected && msg.subarray(4, 24).equals(p2pDidToBuffer(this.cfg.p2pDid)))
+      if (!this.connected && msg.subarray(4, 24).equals(p2pDidToBuffer(this.cfg.p2pDid))) {
+        this.lanHost = rinfo.address;
         this.beginCheckCam({ host: rinfo.address, port: rinfo.port }, socket);
+      }
     } else if (hasHeader(msg, ResponseMessageType.LOOKUP_ADDR)) {
       if (!this.connected) {
         const addr = parseLookupAddr(msg);

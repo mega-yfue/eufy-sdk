@@ -229,7 +229,8 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private connectTimer?: NodeJS.Timeout;
   private readonly onConnected = () => {
     clearTimeout(this.connectTimer);
-    traceLiveStart(this.logger, { phase: "session-connected", waitedMs: Date.now() - this.startedAt });
+    const waitedMs = Date.now() - this.startedAt;
+    traceLiveStart(this.logger, { phase: "session-connected", waitedMs, ...this.agent.peerPath });
     this.sendStart();
   };
   private readonly onClose = () => {

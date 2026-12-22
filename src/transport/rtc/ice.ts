@@ -25,6 +25,7 @@ import { createSocket, type Socket } from "node:dgram";
 import { lookup } from "node:dns/promises";
 import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
+import { onHostSubnet } from "../p2p/lan-ip.js";
 import { crc32 } from "node:zlib";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { traceLiveStart } from "../p2p/live-trace.js";
@@ -56,6 +57,8 @@ export interface TurnServer {
 interface Pair {
   remote: Address;
   relay: boolean;
+  /** The candidate line's `typ`, on a pair made from one. */
+  type?: string;
 }
 
 export interface IceEvents {
@@ -114,6 +117,17 @@ export class IceAgent extends EventEmitter<IceEvents> {
     return this.selected !== undefined;
   }
 
+  /**
+   * The selected pair's type and whether its peer is on a host subnet; only once {@link connected}. A pair relayed at
+   * either end is `relay`, and an address the station named no candidate for (peer reflexive) is `srflx`.
+   */
+  get peerPath(): { route: "host" | "srflx" | "relay"; peerLocal: boolean } {
+    const { remote, relay } = this.selected!;
+    const type = this.pairs.find((p) => p.type && same(p.remote, remote))?.type;
+    const route = relay || type === "relay" ? "relay" : type === "host" ? "host" : "srflx";
+    return { route, peerLocal: onHostSubnet(remote.address) };
+  }
+
   /** A datagram to the selected pair; nothing before one is selected. */
   write(data: Buffer): void {
     if (this.selected) this.sendVia(this.selected, data);
@@ -121,10 +135,10 @@ export class IceAgent extends EventEmitter<IceEvents> {
 
   /** A station candidate line (`candidate:` or `a=candidate:`): component 1, UDP, IPv4. */
   addRemoteCandidate(line: string): void {
-    const m = /candidate:\S+ 1 udp \d+ ([\d.]+) (\d+) typ /i.exec(line);
+    const m = /candidate:\S+ 1 udp \d+ ([\d.]+) (\d+) typ (\w+)/i.exec(line);
     if (!m) return;
     const remote = { address: m[1]!, port: Number(m[2]) };
-    this.pairs.push({ remote, relay: false });
+    this.pairs.push({ remote, relay: false, type: m[3] });
     if (this.relay) this.relayPair(remote);
   }
 
