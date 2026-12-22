@@ -1,5 +1,5 @@
 import { isHomeBase, HOMEBASE_TYPES } from "../device-family.js";
-import { setScalar, setPayload, isCameraCodec, hasCapability } from "./access.js";
+import { setScalar, setPayload, isCameraCodec, hasCapability, percentToLevel } from "./access.js";
 import { described } from "./thing-description.js";
 import { bundled, wired } from "./bundle.js";
 import { propertiesOf, type Members, type Surface } from "./members.js";
@@ -26,7 +26,7 @@ export const AUDIO_CMD = {
    */
   DOORBELL_RINGTONE_VOLUME: 1708,
   /**
-   * HomeBase voice **prompt** volume 0..100 (app `APP_CMD_SET_PROMPT_VOLUME`): the `1350` SET_PAYLOAD wrapper on ch0 with `payload:{value}`. Station-only.
+   * HomeBase voice **prompt** volume (app `APP_CMD_SET_PROMPT_VOLUME`): the `1350` SET_PAYLOAD wrapper on ch0 with `payload:{value}`. Station-only.
    */
   HUB_PROMPT_VOLUME: 1292,
 } as const;
@@ -115,7 +115,10 @@ export const AUDIO_MEMBERS = {
     max: 100,
     description: "Doorbell ring/chime volume 0..100, as the product's settings bundle sends it.",
   },
-  /** HomeBase voice-prompt volume uses the 1350 SET_PAYLOAD wrapper on channel 0 and has no cloud readback. */
+  /**
+   * HomeBase voice-prompt volume: a percentage, sent as a level on the range its description lists
+   * (`prompt_volume_value`), in the 1350 SET_PAYLOAD wrapper on channel 0. It has no cloud readback.
+   */
   promptVolume: {
     param: AUDIO_CMD.HUB_PROMPT_VOLUME,
     type: "number",
@@ -126,7 +129,8 @@ export const AUDIO_MEMBERS = {
     min: 0,
     max: 100,
     description: "HomeBase voice-prompt volume 0..100 (1292 APP_CMD_SET_PROMPT_VOLUME).",
-    write: (v, ctx) => setPayload(AUDIO_CMD.HUB_PROMPT_VOLUME, { value: Number(v) }, ctx),
+    write: (v, ctx) =>
+      setPayload(AUDIO_CMD.HUB_PROMPT_VOLUME, { value: percentToLevel("prompt_volume_value", Number(v), ctx) }, ctx),
   },
 } as const satisfies Members;
 
