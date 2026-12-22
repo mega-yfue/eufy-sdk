@@ -625,7 +625,7 @@ describe("lock capability — keypad passcodes", () => {
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
   });
 
-  it("changes a user's code with one frame under its short id, leaving the cloud as it is", async () => {
+  it("changes a code with one frame under its password id, leaving the cloud as it is", async () => {
     const { acts, ff09Settings, order } = keypad(answer(0));
 
     await acts.changePasscode!("000a", "24681357");
@@ -637,14 +637,13 @@ describe("lock capability — keypad passcodes", () => {
     expect(order).toEqual(["exchange"]);
   });
 
-  it("rejects a change the lock refuses, and sends nothing for a bad short id, the account's own or a bad code", async () => {
+  it("rejects a change the lock refuses, and sends nothing for a bad password id or a bad code", async () => {
     await expect(keypad(answer(5)).acts.changePasscode!("000a", "2468")).rejects.toThrow(
       "lock.changePasscode: device result 5",
     );
 
     const { acts, order } = keypad(answer(0));
     await expect(acts.changePasscode!("0a", "2468")).rejects.toThrow(/4 hex digits/);
-    await expect(acts.changePasscode!(c33Ctx.shortUserId!, "2468")).rejects.toThrow(/account's own user/);
     await expect(acts.changePasscode!("000a", "24a8")).rejects.toThrow(/digits only/);
     expect(order).toEqual([]);
   });

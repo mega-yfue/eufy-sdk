@@ -62,7 +62,7 @@ await dev.lock?.()?.addPasscode?.("Guest", "13572468"); // C33, C30, C220 or Fam
 await dev.lock?.()?.addPasscode?.("Guest", "24681357", { starts: "2026-12-01T15:00", ends: "2026-12-04T11:00" });
 await dev.lock?.()?.addPasscode?.("Staff", "35792468", { starts: "2026-12-01", ends: "2027-02-28", days: ["monday"] });
 await dev.lock?.()?.addPasscode?.("Courier", "86421357", { once: true }); // admits once
-await dev.lock?.()?.changePasscode?.("0007", "97531864"); // same locks — a new code, same user and schedule
+await dev.lock?.()?.changePasscode?.("0007", "97531864"); // same locks — a new code by its passwordId, same user and schedule
 await dev.lock?.()?.deleteUser?.("0007"); // C33, C30, C220 or FamiLock S3 — a keypad user and every code under it
 const [listed] = await eufy.getDevices();
 await eufy.setHouseMode(listed!.houseId!, ArmingMode.home); // arm the stations of a house
