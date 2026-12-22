@@ -60,6 +60,8 @@ await dev.lock?.()?.setAutoLock?.(true, 60); // enable, 60s delay
 await eufy.setProperty(sn, "smart_lock_rain_mode_switch", true); // a described lock setting
 await dev.lock?.()?.addPasscode?.("Guest", "13572468"); // C33, C30, C220 or FamiLock S3 — a permanent keypad code
 await dev.lock?.()?.addPasscode?.("Guest", "24681357", { starts: "2026-12-01T15:00", ends: "2026-12-04T11:00" });
+await dev.lock?.()?.addPasscode?.("Staff", "35792468", { starts: "2026-12-01", ends: "2027-02-28", days: ["monday"] });
+await dev.lock?.()?.addPasscode?.("Courier", "86421357", { once: true }); // admits once
 await dev.lock?.()?.deleteUser?.("0007"); // C33, C30, C220 or FamiLock S3 — a keypad user and every code under it
 const [listed] = await eufy.getDevices();
 await eufy.setHouseMode(listed!.houseId!, ArmingMode.home); // arm the stations of a house
@@ -76,8 +78,9 @@ permanent-outdoor-light line: on/off/brightness/custom colour/effect — see the
 `arming`, `lock` (lock/unlock/setAutoLock on both the P2P video lock and the MQTT garage door; lock/unlock
 also on the classic Wi-Fi lock over its own keyed envelope, both directions hardware-confirmed, where
 `setAutoLock` is absent — optional accessor, `?.()`; addPasscode on the Smart Lock C33, C30 and C220 and the
-FamiLock S3, permanent or within a time span on its own clock, and deleteUser on the same models; `unlock()` alone
-opens a standalone SmartDrop lid), and `siren` (volume, alarm duration, and test/stop triggers — see below).
+FamiLock S3, permanent, within a time span or on repeated weekdays on its own clock, or once, and deleteUser on the
+same models; `unlock()` alone opens a standalone SmartDrop lid), and `siren` (volume, alarm duration, and
+test/stop triggers — see below).
 
 > **Unverified writes are absent, they don't guess.** A write method present on a `dev.<cap>()` object
 > means its wire is verified — so you know at compile time what's settable. Where a write isn't yet
