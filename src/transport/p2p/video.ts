@@ -29,7 +29,8 @@ export const VIDEO_GCM_AAD = Buffer.from("eufy security");
 /** Fixed byte offsets within the frame payload (after the 16-byte XZYH header). */
 const HEADER_LEN = 0x16; // 22-byte frame header
 const ENVELOPE_OFFSET = 0x16; // ECIES envelope (keyframes only)
-const ENVELOPE_LEN = 0x81; // 129 bytes
+/** The ECIES envelope's length: ephPub(33) ‖ iv(16) ‖ ct(48) ‖ HMAC(32). A v8 image carries the same envelope. */
+export const ENVELOPE_LEN = 0x81; // 129 bytes
 const GCM_TAG_OFFSET = 0x97; // 16-byte GCM tag
 const GCM_TAG_LEN = 16;
 const GCM_NONCE_OFFSET = 0xa7; // 12-byte GCM nonce

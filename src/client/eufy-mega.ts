@@ -35,6 +35,7 @@ import { TuyaCommandRouter } from "../transport/tuya/command-router.js";
 import { TuyaDpRouter } from "../transport/tuya/dp-codec.js";
 import { rawDpCodec } from "../transport/raw-dp.js";
 import { resolveLightEffect as resolveLightEffectHttp } from "../transport/http/light-catalog.js";
+import { createV8VaultDecoder, type V8VaultOutcome } from "../transport/http/decodeImageV8Vault.js";
 import {
   buildCommand as buildCapabilityCommand,
   decodeEvent as decodeCapabilityEvent,
@@ -976,6 +977,32 @@ export class EufyMega extends EventEmitter {
   /** Raw mega HTTP client, for endpoints not yet wrapped. */
   get api(): MegaHttpClient {
     return this.mega;
+  }
+
+  /** The v8 decoder of this client's vault password, made on the first {@link decodeV8Image}. */
+  private v8Decoder?: (blob: Buffer) => Promise<V8VaultOutcome>;
+
+  /**
+   * Decode a v8 (`v8_eufysecurity:`) thumbnail or cover with the owner's vault password
+   * ({@link EufyMegaOptions.vaultPassword}), using the vault of the image's station admin. The server's settled answer
+   * to each vault-key request is kept for the client's life. Answers the JPEG, or the step it stopped at: `no-password`
+   * without the option, `locked` at the app's attempt limit (110001), which is never asked again.
+   */
+  decodeV8Image(blob: Buffer): Promise<V8VaultOutcome> {
+    const vaultPassword = this.opts.vaultPassword;
+    if (!vaultPassword) return Promise.resolve({ phase: "no-password" });
+    this.v8Decoder ??= createV8VaultDecoder({
+      post: (path, body) => this.mega.securityAppPost(path, body),
+      vaultPassword,
+      // The app's `SecureDecoderHelper.decryptV8AesKey`: the first device whose serial or parent serial is the station's.
+      adminUserOf: (serial) => {
+        const dev = this.registry
+          .list()
+          .find((d) => d.sn === serial || (d.raw as { parent_sn?: unknown } | undefined)?.parent_sn === serial);
+        return adminUserIdOf(dev?.raw) || undefined;
+      },
+    });
+    return this.v8Decoder(blob);
   }
 
   /** The per-user secure-MQTT certificate for one of the app's stacks (see `MegaHttpClient.getUserMqttInfo`). */
