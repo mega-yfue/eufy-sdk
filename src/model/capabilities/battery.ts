@@ -1,9 +1,9 @@
 import { CusPushEvent } from "../push-events.js";
 import { asBool } from "../../core/util.js";
-import { setStationScalar, setScalar, hasCapability } from "./access.js";
+import { setStationScalar, hasCapability } from "./access.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
-import { bundleEntry, thingRead, thingWrite } from "./bundle.js";
+import { bundled, bundleEntry, thingRead, thingWrite } from "./bundle.js";
 import { described } from "./thing-description.js";
 import type { Command } from "../../core/contracts.js";
 
@@ -63,19 +63,8 @@ export const BATTERY_PARAM = {
  * `batteryPowerStats` (3100) is only in the P2P param dump on some devices — read it via the live P2P
  * param query (the owner-gated cloud call can't return it).
  */
-/**
- * The working modes the app offers (names shared across models). Use `WorkingMode.CustomizeRecording`
- * etc. with `setWorkingMode` / `setProperty` — each is resolved to that model's raw index via
- * {@link WORKING_MODE_MAPS} (models number them differently; a mode a model lacks is a safe no-op).
- */
-export const WorkingMode = {
-  OptimalBatteryLife: "Optimal Battery Life",
-  OptimalSurveillance: "Optimal Surveillance",
-  CustomizeRecording: "Customize Recording",
-  BalanceSurveillance: "Balance Surveillance",
-} as const;
-/** A working-mode name — the value side of {@link WorkingMode}. */
-export type WorkingModeName = (typeof WorkingMode)[keyof typeof WorkingMode];
+/** `power_manager_mode` as each product's settings bundle writes and reads it. */
+const WORKING_MODE = bundled(["power_manager_mode"], BATTERY_PARAM.WORKING_MODE, true);
 
 /** Power source options — pass `PowerSource.Battery` / `PowerSource.ExternalSolarPanel` to `setPowerSource`. */
 export const PowerSource = {
@@ -331,44 +320,17 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
       thingWrite("power_charge_mode", v === "external" ? "1" : v === "battery" ? "0" : asBool(v) ? "1" : "0", ctx),
   },
   /**
-   * A DEVICE-SPECIFIC mode index: the app maps value→mode through a per-model config (Hermes
-   * `doValueConvertToUIIndex` + a per-device `mappingConfigObject`), NOT a universal enum. The domain
-   * is resolved per device by {@link publishedWorkingModeDomain}: a confirmed model publishes its
-   * {index → label} set (the 3-mode identity map for battery cameras, the 4-mode map for the T8214
-   * doorbell), and a model with no confirmed set publishes none. Name a value with {@link
-   * resolveWorkingMode}.
-   *
-   * The static `kind` stays `"scalar"`: a member with no static `enumValues` cannot declare `kind:
-   * "enum"` (the value-kinds guard). `enumValuesFor` supplies the per-device domain, and the resolver
-   * stamps the RESOLVED spec/read as an enum so the published surface is self-consistent.
-   *
-   * The write is DIRECT-BINARY, outer-cmd 1246, `[channel][value=mode][account_id]`. A mode NAME the
-   * model does not offer resolves to nothing, which is what makes the setter refuse rather than send a
-   * wrong index.
+   * The power working mode as the app's own value for the product, its description naming each
+   * (`power_manager_mode`), written on 1246 and read as the product's settings bundle does. Absent where
+   * the description lists no `power_manager_mode`.
    */
   workingMode: {
-    param: BATTERY_PARAM.WORKING_MODE,
-    type: "number",
+    type: "enum",
     kind: "scalar",
-    enumValuesFor: publishedWorkingModeDomain,
-    requires: [BATTERY_PARAM.WORKING_MODE],
-    min: 0,
-    args: [
-      {
-        name: "mode",
-        kind: "scalar",
-        min: 0,
-        description: "A mode index, or its name. The set is per-model — name one with resolveWorkingMode.",
-      },
-    ],
-    ...accepts<WorkingModeName>(),
+    ...WORKING_MODE,
     description:
-      "Power working mode (1246 SET_INDOOR_POWER_MODE) — a device-specific mode index the app maps per " +
-      "model (not a universal enum). Write: direct-binary cmd 1246, the raw value.",
-    write: (v, ctx) => {
-      const mode = typeof v === "string" && !/^\d+$/.test(v.trim()) ? resolveWorkingModeValue(ctx.model, v) : Number(v);
-      return mode == null || Number.isNaN(mode) ? undefined : setScalar(BATTERY_PARAM.WORKING_MODE, mode, ctx);
-    },
+      "Power working mode (power_manager_mode) as the app's own value for the product, written on 1246 " +
+      "and read as the product's settings bundle does.",
   },
   /**
    * One of the three Customize-Recording settings, and the pair to `recordInterval`: this bounds how
@@ -556,67 +518,3 @@ export const BATTERY: CapabilityModule = {
     { source: "push", match: CusPushEvent.BATTERY_FULL, emit: "batteryAlert", payload: { state: "full" } },
   ],
 };
-
-/**
- * Working-mode value → label maps, keyed by device model T-code. Models number the same mode
- * differently and the mapping is per-device, so the maps are kept here and resolved by model.
- * **Expand as new models are confirmed** — most battery cameras use the 3-mode identity map
- * (`DEFAULT`); a model with a different set (e.g. a doorbell's extra "Balance Surveillance") gets its
- * own entry, matched by model T-code prefix.
- */
-export const WORKING_MODE_MAPS: Readonly<Record<string, Readonly<Record<number, string>>>> = {
-  /** 3-mode battery cameras — identity map. */
-  DEFAULT: { 0: "Optimal Battery Life", 1: "Optimal Surveillance", 2: "Customize Recording" },
-  /** 4-mode video doorbell — adds "Balance Surveillance"; Optimal Battery Life shifts to 3. */
-  T8214: { 0: "Balance Surveillance", 1: "Optimal Surveillance", 2: "Customize Recording", 3: "Optimal Battery Life" },
-};
-
-/**
- * Resolve a `workingMode` raw value to its human mode label for a device model — or `undefined`
- * if the value isn't in that model's map. Matches the model against the {@link WORKING_MODE_MAPS} keys
- * by T-code prefix, falling back to the 3-mode camera `DEFAULT`.
- */
-export function resolveWorkingMode(model: string | undefined, value: number): string | undefined {
-  return workingModeMap(model)[value];
-}
-
-/**
- * Return the working-mode {index → label} map for a device model — its own {@link WORKING_MODE_MAPS}
- * entry when one matches by T-code prefix, otherwise the 3-mode `DEFAULT`. Always returns a map (used
- * for name↔index resolution), unlike {@link publishedWorkingModeDomain} which may return `undefined`.
- */
-export function workingModeMap(model: string | undefined): Readonly<Record<number, string>> {
-  const m = (model ?? "").toUpperCase();
-  const key = Object.keys(WORKING_MODE_MAPS).find((k) => k !== "DEFAULT" && m.startsWith(k));
-  return (key && WORKING_MODE_MAPS[key]) || WORKING_MODE_MAPS.DEFAULT;
-}
-
-/**
- * Battery-camera models that use the 3-mode `DEFAULT` working-mode domain,
- * matched by T-code prefix: the eufyCam (T8114) and SoloCam (T8124/T8170/T8171) families.
- */
-const WORKING_MODE_DEFAULT_MODELS = ["T8114", "T8124", "T8170", "T8171"] as const;
-
-/**
- * Return the working-mode {index → label} domain to publish for a device, or `undefined` when the
- * device has no confirmed domain. Returns a model's own {@link WORKING_MODE_MAPS} entry when one
- * matches by T-code prefix, else the 3-mode `DEFAULT` for a {@link WORKING_MODE_DEFAULT_MODELS} model,
- * else `undefined` — so a camera that merely reports the param without a confirmed set (e.g. the mains
- * Indoor Cam T8419) publishes no domain rather than an unverified one.
- */
-function publishedWorkingModeDomain(ctx: AvailabilityContext): Readonly<Record<number, string>> | undefined {
-  const m = (ctx.model ?? "").toUpperCase();
-  const key = Object.keys(WORKING_MODE_MAPS).find((k) => k !== "DEFAULT" && m.startsWith(k));
-  if (key) return WORKING_MODE_MAPS[key];
-  return WORKING_MODE_DEFAULT_MODELS.some((p) => m.startsWith(p)) ? WORKING_MODE_MAPS.DEFAULT : undefined;
-}
-
-/**
- * Inverse of {@link resolveWorkingMode}: the raw index for a mode NAME on a device model — or
- * `undefined` if that model doesn't offer the named mode. Used to let `setWorkingMode` take names.
- */
-export function resolveWorkingModeValue(model: string | undefined, name: string): number | undefined {
-  const map = workingModeMap(model);
-  const hit = Object.entries(map).find(([, label]) => label.toLowerCase() === name.trim().toLowerCase());
-  return hit ? Number(hit[0]) : undefined;
-}
