@@ -126,10 +126,10 @@ function recordSetting(param: number, value: number, ctx: CommandContext): Comma
 const POWER_SUPPLY_MODE = 6445;
 
 /**
- * Power tier of a camera for its live-media budget and standalone P2P session, as the app's settings decide
+ * Power tier of a camera for its live-media budget and standalone P2P session, as the app's live view decides
  * it: `"battery"` when it resolved the `battery` capability and has a cell, unless the description lists
- * `device_power_supply_mode` and the device reports it on 6445: then a doorbell runs on its battery unless the
- * mode is 5, any other camera only when it is 1. Without a description, the capability alone decides.
+ * `device_power_supply_mode` and the device reports it on 6445 as 2 (wired) or 5 (charger), its long-power
+ * modes, or lists only `power_source_mode` and it reads 3 (AC). Without a description, the capability alone decides.
  * A budget on a mains camera kills a continuous stream once it runs out (45 s plus 10 s grace).
  */
 export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
@@ -137,8 +137,10 @@ export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
   const raw = (p: number) => ctx.paramValue?.(p);
   const reported = raw(POWER_SUPPLY_MODE) !== undefined && ctx.things?.properties.device_power_supply_mode;
   const mode = reported ? thingRead("device_power_supply_mode", ctx, raw) : undefined;
-  const battery = mode === undefined ? hasCell(ctx) : ctx.capabilities.has("doorbell") ? mode !== "5" : mode === "1";
-  return battery ? "battery" : "wired";
+  const longPower = ctx.things?.properties.device_power_supply_mode
+    ? mode === "2" || mode === "5"
+    : !!ctx.things?.properties.power_source_mode && thingRead("power_source_mode", ctx, raw) === "3";
+  return hasCell(ctx) && !longPower ? "battery" : "wired";
 }
 
 /**
