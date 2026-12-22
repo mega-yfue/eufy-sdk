@@ -18,8 +18,7 @@ import { asBool, clamp } from "../../core/util.js";
  *    mixing engine (EXACT on pure primaries, a small mean error on mixed colours). The catalog fetch +
  *    frame serialization happen in the transport (via an injected resolver), keeping this module
  *    transport-neutral.
- *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED, offered where the product
- *    lists `light_length`. This plain custom-colour path is distinct from gallery effects and preserves
+ *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED, offered on the T8L02 only. This plain custom-colour path is distinct from gallery effects and preserves
  *    configured brightness. The device does not report authoritative RGB state, so no current-colour
  *    getter is exposed.
  *
@@ -202,6 +201,13 @@ function presetCommand(lightId: number): Command {
   };
 }
 
+/**
+ * The one model whose `0x020D` effect and `0x0206` colour frames are reverse-engineered: across the `T8L0x`
+ * line the layer blobs and RGBCW constants differ per family. on/off/brightness are the shared frame, not gated.
+ * Keyed as the registry keys its rows, `trim().toUpperCase()`.
+ */
+const isT8L02 = (ctx: { model?: string }): boolean => (ctx.model ?? "").trim().toUpperCase() === "T8L02";
+
 /** Largest segment count representable by `[count, ...positions]` in a one-byte-length DP field. */
 const MAX_COLOR_SEGMENTS = 254;
 
@@ -303,7 +309,7 @@ export const SMART_LIGHT_MEMBERS = {
   /**
    * The gallery effect SELECTED — an `identifier`, not an enum, because it names an entry in a catalog
    * that only exists at runtime, so there is no option set to publish. Distinct from `cloudEffectId`,
-   * which is the one actually running. Written by `setEffect`, whose gate is the description rather
+   * which is the one actually running. Written by `setEffect`, whose gate is the model rather
    * than a value. `realtime`, so `undefined` until the first report.
    */
   effectId: {
@@ -367,7 +373,7 @@ export const SMART_LIGHT_MEMBERS = {
   },
 
   /**
-   * Present where the product's description lists `light_effect_id`. Its id names an entry in a catalog
+   * Offered on the T8L02 only. Its id names an entry in a catalog
    * that only exists at runtime, so a generated control would have no domain to offer; not a property
    * write, so it keeps its own signature.
    */
@@ -376,7 +382,7 @@ export const SMART_LIGHT_MEMBERS = {
       (lightId: number): Promise<void> =>
         sink.dispatch(presetCommand(lightId)),
     "Select a light-effect gallery entry by its catalog id. Colours are an RGBCW approximation, exact on primaries.",
-    (ctx) => !!ctx.things?.properties.light_effect_id,
+    isT8L02,
   ),
 
   /**
@@ -404,8 +410,8 @@ export const SMART_LIGHT_MEMBERS = {
         }
         return sink.dispatch(colorCommand(color, segmentCount));
       },
-    "Set one plain RGB colour across all reported segments. Preserves configured brightness; completion acknowledges publication, not observed colour.",
-    (ctx) => !!ctx.things?.properties.light_length,
+    "Set one plain RGB colour across all reported segments on T8L02 lights. Preserves configured brightness; completion acknowledges publication, not observed colour.",
+    isT8L02,
   ),
 } as const satisfies Members;
 

@@ -77,6 +77,7 @@ describe.each([
   ["T85V0", 203, "camera"],
   ["T85M0", undefined, "camera"],
   ["T8530", 55, "lock"],
+  ["T8531", undefined, "lock"],
 ] as const)("%s: gets doorbell, no doorbell write tried", (model, deviceType, codec) => {
   const dev: CommandContext = {
     channel: 0,

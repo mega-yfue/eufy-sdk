@@ -1,6 +1,5 @@
 import { SMART_LIGHT, type RgbColor, type SmartLightActions } from "../smart-light.js";
 import { bind } from "./bind.js";
-import { parseThingsList } from "../thing-description.js";
 import type { InboundSignal, CommandContext } from "../types.js";
 import type { Command, DpInboundFrame } from "../../../core/contracts.js";
 
@@ -239,17 +238,10 @@ describe("smart_light capability module", () => {
 describe("smart_light write path", () => {
   /** The bound object: a member's setter is derived in the barrel, not returned by `actions()`. */
   const spy = (over: Partial<CommandContext> = {}) => bind<SmartLightActions>("smart_light", { ...ctx, ...over });
-  /** A light product's description listing only the given identifiers. */
-  const lists = (...identifiers: string[]) =>
-    parseThingsList({
-      things_list: [
-        { profile: { product_code: "T0000" }, properties: identifiers.map((identifier) => ({ identifier })) },
-      ],
-    }).T0000!;
-  const colorSpy = (things: ReturnType<typeof lists> | undefined, lightLength?: unknown) =>
+  const colorSpy = (model: string | undefined, lightLength?: unknown) =>
     bind<SmartLightActions>(
       "smart_light",
-      { ...ctx, model: "T0000", things },
+      { ...ctx, model },
       {
         read: (name) => (name === "lightLength" && lightLength !== undefined ? { value: lightLength } : undefined),
       },
@@ -307,7 +299,7 @@ describe("smart_light write path", () => {
   });
 
   it("setEffect emits the transport-neutral preset intent, carrying both feature ids", async () => {
-    const { acts, sent } = spy({ model: "T8L02", things: lists("light_effect_id") });
+    const { acts, sent } = spy({ model: "T8L02" });
     await acts.setEffect!(10474);
     expect(sent[0]).toEqual({
       kind: "mqtt-dp-preset",
@@ -318,18 +310,17 @@ describe("smart_light write path", () => {
     });
   });
 
-  it("setEffect sends on any light whose description lists light_effect_id, and is absent on one that does not", async () => {
-    const listed = spy({ model: "T0000", things: lists("light_effect_id") });
-    await listed.acts.setEffect!(10474);
-    expect(listed.sent).toHaveLength(1);
-    expect(spy({ model: "T0000", things: lists("light_length") }).acts.setEffect).toBeUndefined();
+  it("setEffect is absent on a family member whose effect encoding isn't captured", () => {
+    const { acts, sent } = spy({ model: "T8L20" });
+    expect(acts.setEffect).toBeUndefined();
+    expect(sent).toHaveLength(0);
   });
 
   it("setColor emits one color-only intent from RGB and reported segment evidence", async () => {
     const state = { value: 10 };
     const { acts, sent } = bind<SmartLightActions>(
       "smart_light",
-      { ...ctx, model: "T0000", things: lists("light_length") },
+      { ...ctx, model: " t8l02 " },
       {
         read: (name) => (name === "lightLength" ? state : undefined),
       },
@@ -352,22 +343,19 @@ describe("smart_light write path", () => {
     expect(acts).not.toHaveProperty("color");
   });
 
-  it("setColor is present wherever the description lists light_length, absent where it does not", () => {
-    expect(colorSpy(lists("light_length"), 10).acts.setColor).toBeDefined();
-    const { acts, sent } = colorSpy(lists("light_effect_id"), 10);
-    expect(acts.setColor).toBeUndefined();
-    expect(sent).toHaveLength(0);
-  });
-
-  it("offers neither light write on a light whose description was not fetched", () => {
-    expect(colorSpy(undefined, 10).acts.setColor).toBeUndefined();
-    expect(spy({ model: "T0000", things: undefined }).acts.setEffect).toBeUndefined();
-  });
+  it.each(["T8L01", "T8L02X", "T8L20", undefined])(
+    "setColor is absent without dispatch on unsupported model %s",
+    (model) => {
+      const { acts, sent } = colorSpy(model, 10);
+      expect(acts.setColor).toBeUndefined();
+      expect(sent).toHaveLength(0);
+    },
+  );
 
   it.each([undefined, 0, -1, 1.5, 255])(
     "setColor rejects without dispatch when segment evidence is %s",
     async (lightLength) => {
-      const { acts, sent } = colorSpy(lists("light_length"), lightLength);
+      const { acts, sent } = colorSpy("T8L02", lightLength);
       await expect(acts.setColor!({ red: 1, green: 2, blue: 3 })).rejects.toThrow(/segment count/i);
       expect(sent).toHaveLength(0);
     },
@@ -380,7 +368,7 @@ describe("smart_light write path", () => {
     { red: Number.NaN, green: 0, blue: 0 },
     { red: 0, green: Number.POSITIVE_INFINITY, blue: 0 },
   ])("setColor rejects malformed channels without dispatch: $red/$green/$blue", async (color) => {
-    const { acts, sent } = colorSpy(lists("light_length"), 10);
+    const { acts, sent } = colorSpy("T8L02", 10);
     await expect(acts.setColor!(color)).rejects.toThrow(/RGB channels/i);
     expect(sent).toHaveLength(0);
   });
@@ -413,7 +401,7 @@ const _setBrightness: Exact<Parameters<typeof light.setBrightness>[0], number> =
 // A momentary action takes nothing and answers nothing.
 const _refresh: Exact<typeof light.refreshState, () => Promise<void>> = true;
 
-// The described writes are methods, so they keep their own signatures rather than a value setter's.
+// The T8L02 writes are methods, so they keep their own signatures rather than a value setter's.
 const _setEffect: Exact<typeof light.setEffect, ((lightId: number) => Promise<void>) | undefined> = true;
 const _setColor: Exact<typeof light.setColor, ((color: RgbColor) => Promise<void>) | undefined> = true;
 const _rgb: Exact<RgbColor, { red: number; green: number; blue: number }> = true;

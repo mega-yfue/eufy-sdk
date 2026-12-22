@@ -84,6 +84,13 @@ const DEVICE_NOTIFY_FLAG = 0x08;
 export type DeviceNotificationMode = "home" | "away" | "custom1";
 
 /**
+ * The standalone cameras that take their own Device Control write: cmd 1255 to the camera itself with only
+ * its own entry `{mode_id, devices:[{device_channel, action}]}`, the new flags reported back after it.
+ * A T8400, T8442 and T8410 do not acknowledge it and keep their flags, so they are read only.
+ */
+const STANDALONE_ACTION_MODELS: ReadonlySet<string> = new Set(["T8170", "T8171"]);
+
+/**
  * The serial prefixes the app counts as platform V2: a guard-mode write to one of them is the `1350`
  * set-payload envelope, to any other device the direct frame (see {@link armingCommand}).
  */
@@ -468,7 +475,7 @@ export const ARMING_MEMBERS = {
   /**
    * Turn the push notification of the device on `channel` on or off in `mode` (cmd
    * {@link ARMING_CMD.SET_ALL_ACTION}): the station's reported table written back with that one flag
-   * changed. A standalone device, not a station, whose description lists the `arming_config` action is sent a one-entry
+   * changed. A T8170 or T8171 is sent a one-entry
    * `{mode_id, devices}` table built from its own flags, for its own channel only. Rejects, sending
    * nothing, where the table does not list `channel`. A write builds on the last one sent for that mode
    * until the device reports a table (`${mode}Action` on a standalone device) 15 s after it, so a second
@@ -504,7 +511,7 @@ export const ARMING_MEMBERS = {
       };
     },
     "Turn the push notification of the device on a channel on or off in a guard mode (home/away/custom1).",
-    (ctx) => ctx.model === "T8010" || (!isStationSerial(ctx.serial ?? "") && !!ctx.things?.actions.arming_config),
+    (ctx) => ctx.model === "T8010" || STANDALONE_ACTION_MODELS.has(ctx.model ?? ""),
   ),
 } as const satisfies Members;
 
