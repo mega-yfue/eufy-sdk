@@ -170,6 +170,25 @@ describe("ptz capability module", () => {
         channel: 3,
       });
     });
+
+    it.each([
+      ["left", 1],
+      ["right", 2],
+      ["up", 3],
+      ["down", 4],
+    ] as const)(
+      "sends a standalone T8423 %s in the app's 1350 body, and one on a HomeBase the 1700 one",
+      (direction, type) => {
+        const t8423 = { ...ctx(), model: "T8423" };
+        expect(rotateCommand(direction, t8423)).toEqual({
+          kind: "set-json-raw",
+          cmd: 1350,
+          data: { cmd: 6030, payload: { cmd_type: 1, rotate_type: type }, account_id: "$userId" },
+          channel: 0,
+        });
+        expect(rotateCommand(direction, { ...t8423, homeBaseAttached: true })).toMatchObject({ kind: "set-json" });
+      },
+    );
   });
 
   describe("zoomCommand", () => {

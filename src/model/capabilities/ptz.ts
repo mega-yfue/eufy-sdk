@@ -1,5 +1,5 @@
 import { DeviceType } from "../device-types.js";
-import { setJson, setPayload } from "./access.js";
+import { setJson, setJsonRaw, setPayload } from "./access.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import { bundled, bundleEntry, thingWrite } from "./bundle.js";
 import type { CapabilityModule, InboundSignal, CapabilityEvent, CommandContext } from "./types.js";
@@ -17,7 +17,8 @@ import type { Command } from "../../core/contracts.js";
  * span-cruise preview).
  */
 export const PTZ_CMD = {
-  /** Rotate. App `SetPtz…`/`INDOOR_ROTATE`: 1700 wrapper, `{cmd_type,rotate_type,zoom}`. */
+  /** Rotate. App `SetPtz…`/`INDOOR_ROTATE`: 1700 wrapper, `{cmd_type,rotate_type,zoom}`; a standalone
+   * T8423 takes it in a 1350 body instead, see {@link rotateCommand}. */
   PTZ_ROTATE: 6030,
   /** Digital zoom. App `SetPictureZoomParser` (`COMMAND_DUAL_CAMERA_ZOOM`): 1350 SET_PAYLOAD sub-command,
    * payload `{x,y,w,h,offset,orgZoom,dstZoom}`. Also the inbound `1351` zoom-notify `cmd`. */
@@ -206,9 +207,17 @@ const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"
  * Emitted as a `set-json` intent — the capability names only the param + payload; the transport
  * resolver picks the encryption level by topology (standalone → L1, HomeBase → L2). A PT cam can be
  * either, so the level is NOT fixed here.
+ *
+ * A standalone T8423 refuses that with -103. The app sends it a `1350` body holding only
+ * `{cmd, payload:{cmd_type, rotate_type}, account_id}`: no `zoom`, and none of the `mChannel` and `mValue3`
+ * that {@link setPayload} adds.
  */
 export function rotateCommand(direction: keyof typeof PTZ_ROTATE, ctx: CommandContext, zoom = 1.0): Command {
-  return setJson(PTZ_CMD.PTZ_ROTATE, { cmd_type: 1, rotate_type: PTZ_ROTATE[direction], zoom }, ctx);
+  const move = { cmd_type: 1, rotate_type: PTZ_ROTATE[direction] };
+  if (ctx.model === "T8423" && !ctx.homeBaseAttached) {
+    return setJsonRaw(1350, { cmd: PTZ_CMD.PTZ_ROTATE, payload: move, account_id: "$userId" }, ctx);
+  }
+  return setJson(PTZ_CMD.PTZ_ROTATE, { ...move, zoom }, ctx);
 }
 
 /**
@@ -392,7 +401,7 @@ export const PTZ_MEMBERS = {
     description: "Whether the camera turns to follow a moving subject, independent of motion detection.",
   },
 
-  /** Rotate a step in a direction; `zoom` scales the step size (1.0 = the default step). */
+  /** Rotate a step in a direction; `zoom` scales the step size (1.0 = the default step), except on a standalone T8423. */
   rotate: method(
     ({ ctx, sink }) =>
       (direction: PtzDirection, zoom = 1.0): Promise<void> =>
