@@ -163,8 +163,25 @@ const LED = bundled(["led_on_off"], CAMERA_CMD.DEV_LED_SWITCH);
 /** `notification_type` as each product's settings bundle writes and reads it. */
 const NOTIFICATION = bundled(["notification_type"], CAMERA_CMD.PUSH_NOTIFY_TYPE, true);
 
+/**
+ * `nightvision_type_new`'s modes as the app titles them (`RN_SEC_SETTING` `nightModeListNew`, matched on the value):
+ * the description's `desc` is a key the app never shows, and some products list the wrong one. T8217 has its own
+ * strings there, so it keeps `desc`.
+ */
+const NIGHT_VISION_NAMES = {
+  100: "Off",
+  101: "Infrared On",
+  102: "Infrared",
+  103: "Spotlights",
+  104: "Standard",
+  105: "Daylike",
+  106: "Ultra Daylike",
+};
+
 /** `nightvision_type_new`, else `nightvision_type`, as each product's settings bundle writes and reads it. */
-const NIGHT_VISION = bundled(["nightvision_type_new", "nightvision_type"], CAMERA_CMD.NIGHT_VISION_TYPE, true);
+const NIGHT_VISION = bundled(["nightvision_type_new", "nightvision_type"], CAMERA_CMD.NIGHT_VISION_TYPE, true, (ctx) =>
+  ctx.model === "T8217" ? {} : NIGHT_VISION_NAMES,
+);
 
 /**
  * A camera-codec device whose product description, when fetched, lists one of `identifiers`: a video
@@ -345,7 +362,7 @@ export const CAMERA_MEMBERS = {
     kind: "scalar",
     ...NIGHT_VISION,
     description:
-      "Night-vision mode as the app's own value for the product (its description names each), written and " +
+      "Night-vision mode as the app's own value for the product, named as the app titles it, written and " +
       "read as the product's settings bundle does.",
   },
   /**

@@ -1450,6 +1450,10 @@ const CONSUMABLE_FIELD = {
   DIRTY_WATERFILTER: 11,
   ROB_DIRTY_WATER_BASIN: 41,
   STA_FILTER_TRAY: 43,
+  /** `robDirtyWaterBasin` in the schema that has no field 41. */
+  ROB_DIRTY_WATER_BASIN_ALT: 12,
+  /** `staFilterTray` in the schema that has no field 43. */
+  STA_FILTER_TRAY_ALT: 13,
   /** `duration` within a `Duration`, in hours. */
   DURATION: 1,
   /** `durMins` within a `Duration`, in minutes. */
@@ -2420,7 +2424,8 @@ export const VACUUM_CLEAN_MEMBERS = {
     unit: "h",
     kind: "hours",
     decode: (raw, codec) =>
-      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.ROB_DIRTY_WATER_BASIN),
+      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.ROB_DIRTY_WATER_BASIN) ??
+      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.ROB_DIRTY_WATER_BASIN_ALT),
     decodedKind: "hours",
     description: "Robot dirty-water-basin hours — ConsumableRuntime.rob_dirty_water_basin (DP 168, Raw protobuf).",
   },
@@ -2433,7 +2438,8 @@ export const VACUUM_CLEAN_MEMBERS = {
     unit: "h",
     kind: "hours",
     decode: (raw, codec) =>
-      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.STA_FILTER_TRAY),
+      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.STA_FILTER_TRAY) ??
+      decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.STA_FILTER_TRAY_ALT),
     decodedKind: "hours",
     description: "Station filter-tray hours — ConsumableRuntime.sta_filter_tray (DP 168, Raw protobuf).",
   },

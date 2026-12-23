@@ -1964,6 +1964,7 @@ export class EufyMega extends EventEmitter {
         keepaliveS: 300,
         backoff: { minS: 4, maxS: 64, attempts: 10 },
         resubscribeMs: 5000,
+        downlinkWatchdog: scope === "eufy_security",
       });
     if (scope !== "eufy_security") return await connect(creds);
     // The security certificate may be the cached one: refused, it is asked again, as the app's force refresh does.
@@ -1985,7 +1986,7 @@ export class EufyMega extends EventEmitter {
    */
   private async connectMqtt(
     creds: SecureMqttCredentials,
-    opts: Pick<SecureMqttOptions, "clientId" | "keepaliveS" | "backoff" | "resubscribeMs">,
+    opts: Pick<SecureMqttOptions, "clientId" | "keepaliveS" | "backoff" | "resubscribeMs" | "downlinkWatchdog">,
   ): Promise<SecureMqtt> {
     const transport = new SecureMqtt({ credentials: creds, ...opts, logger: this.opts.logger });
 
