@@ -282,6 +282,27 @@ describe("battery capability module", () => {
     expect(sent).toEqual([]);
   });
 
+  it("reads a powerSource outside Battery/External Solar Panel as undefined", () => {
+    const read = (value: number) => bind<BatteryActions>("battery", evidenced(), { read: () => ({ value }) }).acts;
+    expect(read(1).powerSource).toBe(1);
+    expect(read(5).powerSource).toBeUndefined();
+  });
+
+  it("offers powerSource where the description lists power_charge_mode and the bundle sends a frame for it", () => {
+    const described = (...ids: string[]) =>
+      parseThingsList({
+        things_list: [{ profile: { product_code: "T8140" }, properties: ids.map((identifier) => ({ identifier })) }],
+      }).T8140!;
+    const acts = (over: Partial<CommandContext>) =>
+      Object.keys(bind<BatteryActions>("battery", evidenced(over)).acts as object);
+    expect(acts({ things: described("power_charge_mode") })).toContain("setPowerSource");
+    expect(acts({ things: described("power_source_mode") }), "reports 1293, lists none").not.toContain(
+      "setPowerSource",
+    );
+    expect(acts({ model: "T8140" }), "no description").toContain("setPowerSource");
+    expect(acts({ model: "T9000" }), "no description, no bundle frame").not.toContain("setPowerSource");
+  });
+
   it("writes powerSource as the frame the product's bundle sends on its topology", () => {
     const at = (model: string, homeBaseAttached: boolean) =>
       evidenced({
