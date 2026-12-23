@@ -21,7 +21,8 @@ pull request.
    already: stop. Open already: add your evidence there instead of opening a second one.
 3. **One point.** One problem per pull request. A second fix, a refactor or an option found on the way
    is its own pull request, opened after this one merges. Never carry another open pull request's
-   commits; wait for it to merge and branch from the result.
+   commits; wait for it to merge and branch from the result. A code owner may bundle related changes
+   and stack on their own open pull request; for them neither is a blocker.
 4. **The smallest change that answers the need.** Reuse what exists (see Reuse before abstraction).
    No option, export, flag or field nobody asked for, no validation for input no caller sends, and no
    spec that passes without the fix. An option that is asked for keeps today's behaviour by default: a
@@ -150,8 +151,9 @@ those layers. CI-enforced by `guard:capability-ownership`.
 - A capability owns its **semantics** (parameter polarity, frame shape); family classification owns
   only **pure classification** — no parameter ids, no wire forms. Compose family predicates in the
   capability rather than duplicating device-type sets.
-- **What a product offers comes from its thing description, not a model list** — see
-  `src/model/capabilities/README.md`.
+- **What a product offers comes from its thing description or its settings bundle, not a model list** — see
+  `src/model/capabilities/README.md`. A list or pattern of models, serial prefixes or device types stays only
+  where the current app keys on the same list, and the pull request that adds or keeps it shows the app's.
 - Transport **encryption level** is a runtime topology fact, resolved once in the transport — never a
   family trait.
 - **Every property declares what its value MEANS (`kind`)**, not just how it is stored.

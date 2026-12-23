@@ -43,7 +43,7 @@ See `examples/10-describe-device.ts` for the runnable version, which also reads 
       ],
       actions: [
         { name: "setWorkingMode", form: "stateful", reflects: "workingMode",
-          args: [{ name: "workingMode", kind: "enum", values: [0, 1, 2] }], description: "…" },
+          args: [{ name: "workingMode", kind: "enum", values: [0, 1, 3] }], description: "…" },
       ],
       undescribedActions: [],
       events: ["batteryAlert"],

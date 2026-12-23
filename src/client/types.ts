@@ -62,6 +62,13 @@ export interface EufyMegaOptions extends MegaClientConfig {
   /** Eagerly retain validated push thumbnails in memory for `camera.snapshotStored()` (default `true`). */
   storedSnapshotCache?: boolean;
   /**
+   * The owner's Local Advanced Encryption vault password, for {@link EufyMega.decodeV8Image}: an account with it on
+   * seals its thumbnails and covers as `v8_eufysecurity:` images to a vault key escrowed under this password. The
+   * server's settled answer to each vault-key request is kept for the client's life; the password itself is never
+   * logged.
+   */
+  vaultPassword?: string;
+  /**
    * LAN address overrides for direct P2P, keyed by **parent-station serial** → `host` or `host:port`.
    * The SDK normally derives a station's LAN address from its device record; an entry here overrides it
    * where the record's IP is wrong/blocked (AP isolation, a stale `ip_addr`).

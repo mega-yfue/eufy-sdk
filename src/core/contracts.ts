@@ -512,6 +512,27 @@ export function commandObservation(command: Command): CommandObservation | undef
   return (command as Command & { [COMMAND_OBSERVATION]?: CommandObservation })[COMMAND_OBSERVATION];
 }
 
+const COMMAND_COMPLETION = Symbol("command-completion");
+
+/**
+ * The cloud read the app makes before it sends a write: given the client's cloud call (answering the reply's data,
+ * rejecting on any failure), answers the command sent in its place, the command itself where the read gives nothing
+ * usable. @internal
+ */
+export type CommandCompletion = (
+  cloud: (req: Extract<Command, { kind: "cloud-request" }>) => Promise<unknown>,
+) => Promise<Command>;
+
+/** Attach the cloud completion a write needs, without changing its enumerable transport intent. @internal */
+export function completeCommand(command: Command, complete: CommandCompletion): Command {
+  return Object.defineProperty(command, COMMAND_COMPLETION, { configurable: true, value: complete });
+}
+
+/** Read the cloud completion a write carries at the client boundary. @internal */
+export function commandCompletion(command: Command): CommandCompletion | undefined {
+  return (command as Command & { [COMMAND_COMPLETION]?: CommandCompletion })[COMMAND_COMPLETION];
+}
+
 /**
  * The raw value a write leaves under the param its member reads, which is what that param holds once the
  * device answers the write with success. @internal
@@ -624,7 +645,9 @@ export type VideoCodec = "h264" | "h265" | "av1";
  * headers promise decodes to no picture at all.
  */
 export interface LiveVideoFrame {
-  /** Source-reported unsigned 32-bit timestamp; unit and clock origin are unspecified. */
+  /**
+   * The device's clock in Unix ms (u64), as it stamped the unit and unchecked; absent when the transport carries none.
+   */
   sourceTimestamp?: number;
   /** True on an IDR — a unit a consumer may begin decoding at, never a continuation of an earlier one. */
   keyframe: boolean;
@@ -718,7 +741,7 @@ export type LiveAudioFrame =
       /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`. */
       data: Buffer;
       config?: undefined;
-      /** Source-reported unsigned 32-bit timestamp, when supplied by the transport. */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
       sourceTimestamp?: number;
     }
   | {
@@ -728,7 +751,7 @@ export type LiveAudioFrame =
       data: Buffer;
       /** AudioSpecificConfig (ISO/IEC 14496-3) that decodes `data`. */
       config: Buffer;
-      /** Source-reported unsigned 32-bit timestamp, when supplied by the transport. */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
       sourceTimestamp?: number;
     };
 

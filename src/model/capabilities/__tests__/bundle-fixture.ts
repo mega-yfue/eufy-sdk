@@ -51,6 +51,12 @@ export const nightVision = (param = 1277) => ({
   read: { [ALL]: { order: String(param), map: { [param]: { "0": "100", "1": "102", "2": "103" } } } },
 });
 
+/** Working modes 0/1/3 written on 1246 as 0/1/2, read back the same way. */
+export const workingMode = () => ({
+  write: { [ALL]: { "0": scalar(1246, 0), "1": scalar(1246, 1), "3": scalar(1246, 2) } },
+  read: { [ALL]: { order: "1246", map: { 1246: { "0": "0", "1": "1", "2": "3" } } } },
+});
+
 /** The data module's shape: each identifier's entry under the space-joined `models`. */
 export const bundleData = (models: string, entries: Record<string, object>) => ({
   default: { wires: Object.fromEntries(Object.entries(entries).map(([id, e]) => [id, { [models]: e }])) },

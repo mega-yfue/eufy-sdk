@@ -23,6 +23,7 @@ import {
   createDecipheriv,
   generateKeyPairSync,
   privateDecrypt,
+  randomInt,
   type KeyObject,
 } from "node:crypto";
 import {
@@ -1425,9 +1426,9 @@ export class P2PSession extends EventEmitter {
   }
 
   /**
-   * Send one frame of a product's bundle as {@link renderFrame} builds it, with `$entryType` and the media `$key`:
-   * the app's `getCrypto`, the session's P-256 point once a gateway info came as version 8 or for an `ability` of 128
-   * up, else the RSA modulus. Header byte 14 is the frame's `counter` ({@link headerCounter}). Sealed by the session,
+   * Send one frame of a product's bundle as {@link renderFrame} builds it, with `$entryType`, the media `$key` (the
+   * app's `getCrypto`: the session's P-256 point once a gateway info came as version 8 or for an `ability` of 128
+   * up, else the RSA modulus) and `$msgId`, the legacy player's `Random.nextInt(1, 256)` (`CountLiveTimeHelper.start`). Header byte 14 is the frame's `counter` ({@link headerCounter}). Sealed by the session,
    * sent once and resent by DRW ({@link sendCommandDatagram}).
    */
   sendFrame(frame: SessionFrame, channel: number, userId = "", ability = 0, entryType = 0): void {
@@ -1437,6 +1438,7 @@ export class P2PSession extends EventEmitter {
     const { cmd, body, header } = renderFrame(frame, channel, userId, {
       $entryType: () => entryType,
       $key: () => ((keyed = true), ecc ? this.mediaEccPair().point : this.rsaModulus()),
+      $msgId: () => randomInt(1, 256),
     });
     const streamId = this.headerCounter(
       frame.counter === "bump" || frame.counter === "current" ? frame.counter : undefined,

@@ -2370,19 +2370,21 @@ export class P2PCommandRouter {
     });
   }
 
+  /** `sn`'s next `seq_num` from its {@link eslSeq} (`ESLSeqNumManager`), unseen the clock in seconds plus one. */
+  private nextEslSeq(sn: string): number {
+    const seqNum = (this.eslSeq.get(sn) ?? Math.trunc(Date.now() / 1000)) + 1;
+    this.eslSeq.set(sn, seqNum);
+    return seqNum;
+  }
+
   /**
-   * Sends `send` under the next `seq_num` of `sn`'s {@link eslSeq} (`ESLSeqNumManager`), unseen the clock in
-   * seconds plus one, and keeps it as `sn`'s pending `lockCmd`, sent again under the next number on every `P2P_SEQ`
-   * notify naming it ({@link onStationFrame}). The app keeps it until its lock screen closes (`recycle`); the SDK has
-   * no screen and keeps it for the command's overtime ({@link KEYED_REPLY_MS}) from the first send, or until a
-   * newer `lockCmd` for `sn` replaces it.
+   * Sends `send` under `sn`'s next `seq_num` ({@link nextEslSeq}) and keeps it as `sn`'s pending `lockCmd`, sent
+   * again under the next number on every `P2P_SEQ` notify naming it ({@link onStationFrame}). The app keeps it until
+   * its lock screen closes (`recycle`); the SDK has no screen and keeps it for the command's overtime
+   * ({@link KEYED_REPLY_MS}) from the first send, or until a newer `lockCmd` for `sn` replaces it.
    */
   private async sendSequenced(sn: string, lockCmd: number, send: (seqNum: number) => Promise<void>): Promise<void> {
-    const next = async () => {
-      const seqNum = (this.eslSeq.get(sn) ?? Math.trunc(Date.now() / 1000)) + 1;
-      this.eslSeq.set(sn, seqNum);
-      await send(seqNum);
-    };
+    const next = () => send(this.nextEslSeq(sn));
     const sent = this.eslSent.get(sn) ?? new Map<number, { send: () => Promise<void>; at: number }>();
     this.eslSent.set(sn, sent.set(lockCmd, { send: next, at: Date.now() }));
     await next();
@@ -2417,7 +2419,7 @@ export class P2PCommandRouter {
    *  2+3. Decrypt the reply, preserve the current delay (`a2`) + `A7`/`A8` passthrough values (`a4`/
    *     `a5`), and build the SET frame — the decrypt→read→rebuild shared with the MQTT sibling as
    *     `transport/ff09.ts`'s {@link buildFf09AutolockSetFrame} — then send it as `sendFf09Actuate` does,
-   *     resolving once sent ({@link sendAnswered}).
+   *     under the lock's next `seq_num` ({@link nextEslSeq}), resolving once sent ({@link sendAnswered}).
    */
   private async sendFf09Autolock(
     sn: string,
@@ -2446,7 +2448,7 @@ export class P2PCommandRouter {
     await this.sendSetPayloadEnvelope(
       sn,
       CMD_TRANSFER_PAYLOAD,
-      ff09TransferPayload(setFrame),
+      { ...ff09TransferPayload(setFrame), seq_num: this.nextEslSeq(sn) },
       resolved.channel,
       0,
       resolved,
@@ -2457,7 +2459,8 @@ export class P2PCommandRouter {
    * Shared send-and-wait step behind {@link sendFf09Autolock} (which reads to preserve A7/A8 across
    * a write), {@link getAutoLockState} (which reads for its own sake) and {@link exchangeFf09} — extracted so
    * they don't drift on the arm-before-send / listener-leak / keyTime-matching machinery. Sends `query`, the
-   * settings GET unless given another frame, named `what` in the timeout error. Arms a
+   * settings GET unless given another frame, under the lock's next `seq_num` ({@link nextEslSeq}), named `what` in
+   * the timeout error. Arms a
    * `session.on("data", …)` listener BEFORE sending (same ordering as {@link p2pQuery}); the
    * `cleanup`/`onData`/`timer` are hoisted out of the Promise executor so the try/catch can tear the
    * listener down if the send itself throws (without it a send failure would leak `onData` on the
@@ -2501,7 +2504,7 @@ export class P2PCommandRouter {
       await this.sendSetPayloadEnvelope(
         sn,
         CMD_TRANSFER_PAYLOAD,
-        ff09TransferPayload(query),
+        { ...ff09TransferPayload(query), seq_num: this.nextEslSeq(sn) },
         resolved.channel,
         0,
         resolved,

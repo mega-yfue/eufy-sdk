@@ -22,7 +22,7 @@ import type { Command } from "../../core/contracts.js";
  */
 const LEGACY_SENDER = new Set([
   1011, 1145, 1207, 1210, 1230, 1235, 1246, 1249, 1250, 1251, 1255, 1271, 1276, 1401, 1403, 1410, 1507, 1609, 1610,
-  1702, 1703, 1704, 1706, 1708,
+  1706,
 ]);
 const legacy = (id: number) => LEGACY_SENDER.has(id) && { stationAccount: true as const };
 
@@ -76,6 +76,16 @@ export function setPayload(
  */
 export function setStationScalar(cmd: number, value: number, channel: number, answerMs?: number): Command {
   return { kind: "p2p-station-scalar", cmd, value, channel, answerMs, ...legacy(cmd) };
+}
+
+/**
+ * A 0..100 percentage as the device level it is on the range the product's description gives `identifier` (a
+ * T9000's `alarm_volume_value` is 1..10), never below the range's minimum: 0 is the quietest level, not silence.
+ * The percentage itself where the description gives no range.
+ */
+export function percentToLevel(identifier: string, percent: number, ctx: CommandContext): number {
+  const { min, max } = ctx.things?.properties[identifier] ?? {};
+  return min === undefined || max === undefined ? percent : Math.max(min, Math.round((percent * max) / 100));
 }
 
 /**

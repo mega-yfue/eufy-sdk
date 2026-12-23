@@ -48,6 +48,7 @@ export const MODEL_REGISTRY: Readonly<Record<string, RegistryEntry>> = {
   T8030: { codec: "station", name: "HomeBase 3" },
   T8010: { codec: "station", name: "HomeBase" },
   T8002: { codec: "station", name: "HomeBase E" },
+  T8023: { codec: "station", name: "MiniBase Chime" },
 
   // Cameras with curated extras that aren't always provable from a fresh device's params.
   T8423: { codec: "camera", caps: ["light", "battery"], name: "Floodlight Cam" },
@@ -81,6 +82,7 @@ export const MODEL_REGISTRY: Readonly<Record<string, RegistryEntry>> = {
   T8351: { codec: "care", name: "Sock Base" },
   T8400: { codec: "camera", caps: ["arming"], name: "Indoor Cam" },
   T8410: { codec: "camera", caps: ["arming"], name: "Indoor Cam Pan & Tilt" },
+  T8416: { codec: "camera", name: "Indoor Cam S350" },
   T8442: { codec: "camera", caps: ["arming"], name: "Indoor/Outdoor Cam 1080p" },
   T84A1: { codec: "camera", name: "Wall Light Cam S100" },
 

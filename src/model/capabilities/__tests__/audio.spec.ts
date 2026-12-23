@@ -129,6 +129,26 @@ describe("audio capability module", () => {
       expect(sent).toEqual([{ kind: "set-payload", cmd: 1292, payload: { value: 70 }, channel: 0 }]);
     });
 
+    it("setPromptVolume sends a level on the range the description lists", async () => {
+      const described = parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: "T9000" },
+            properties: [
+              { identifier: "prompt_volume_value", data_type: { type: "int", specs: { min: 1, max: 26, step: 1 } } },
+            ],
+          },
+        ],
+      }).T9000!;
+      const { acts, sent } = bind<AudioActions>("audio", { ...hubCtx, model: "T9000", things: described });
+      for (const percent of [0, 50, 100]) await acts.setPromptVolume!(percent);
+      expect(sent.map((c) => (c as { payload: unknown }).payload)).toEqual([
+        { value: 1 },
+        { value: 13 },
+        { value: 26 },
+      ]);
+    });
+
     it("a camera does NOT get the station actions", () => {
       const { acts } = bind<AudioActions>("audio", ctx(2));
       expect("setAlarmVolume" in acts).toBe(false);
@@ -137,22 +157,21 @@ describe("audio capability module", () => {
   });
 
   describe("ringtone volume — doorbell-only, folded into the audio capability", () => {
-    const doorbellCtx = ctx(2, { capabilities: new Set(["camera", "audio", "doorbell"]) });
+    const doorbellCtx = ctx(2, { model: "T8214", capabilities: new Set(["camera", "audio", "doorbell"]) });
     const cameraCtx = ctx(0, { capabilities: new Set(["camera", "audio"]) });
 
-    it("setRingtoneVolume is present ONLY on a doorbell, and writes 1708 direct-binary", async () => {
+    it("setRingtoneVolume is present ONLY on a doorbell, and writes its bundle's 1708 scalar", async () => {
       expect(bind<AudioActions>("audio", cameraCtx).acts.setRingtoneVolume).toBeUndefined();
 
       const { acts, sent } = bind<AudioActions>("audio", doorbellCtx);
       expect(acts.setRingtoneVolume).toBeDefined();
       await acts.setRingtoneVolume!(50);
-      expect(sent).toEqual([{ kind: "set-param", stationAccount: true, param: 1708, value: 50, channel: 2 }]);
+      expect(sent).toEqual([{ kind: "set-param", param: 1708, value: 50, channel: 2 }]);
     });
 
     it("buildCommand('ringtoneVolume') is gated on the doorbell capability", () => {
       expect(buildCommand("ringtoneVolume", 90, doorbellCtx)).toMatchObject({
         kind: "set-param",
-        stationAccount: true,
         param: 1708,
         value: 90,
       });

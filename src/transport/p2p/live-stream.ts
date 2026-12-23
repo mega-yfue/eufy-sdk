@@ -231,7 +231,7 @@ export class LiveStream extends EventEmitter {
           if (!codec) {
             this.logger.debug(`[live] dropping audio frame: unknown codec id ${codecId ?? "missing"}`);
           } else {
-            const sourceTimestamp = f.data.readUInt32LE(AUDIO_TIMESTAMP_OFFSET);
+            const sourceTimestamp = Number(f.data.readBigUInt64LE(AUDIO_TIMESTAMP_OFFSET));
             this.emit(
               "audio",
               codec === "aac-eld"
