@@ -27,7 +27,7 @@ await light.setBrightness(80); // 0–100
 
 ## Custom colour
 
-On a light whose description lists `light_length`, and once it has reported its segment count, select one plain RGB colour independently from the
+Once the light has reported its segment count, select one plain RGB colour independently from the
 gallery-effect catalogue:
 
 ```ts
@@ -58,7 +58,7 @@ const effects = await listLightEffects(eufy.api);
 // → [{ lightId: 10474, name: "Presidents Day", colors: "ff0000|…", buildable: true }, …]
 
 const usable = effects.filter((e) => e.buildable);
-await light.setEffect?.(usable[0].lightId); // absent where the description lists no light_effect_id
+await light.setEffect(usable[0].lightId);
 ```
 
 `listLightEffects(eufy.api)` returns one entry per catalogue effect across the app's category tabs
@@ -141,8 +141,8 @@ new value without fetching the device again.
 - **Some effects aren't buildable yet.** A few effects (certain nature/moods scenes) use a parameter
   shape that isn't fully mapped; `listLightEffects` marks them `buildable: false` and `setEffect`
   rejects them without sending anything to the light. This shrinks as coverage grows.
-- **`setEffect` and `setColor` follow the product's description.** They are offered where it lists
-  `light_effect_id` and `light_length`. `setColor` also requires a current reported `lightLength`, because
+- **`setEffect` and `setColor` are on every T8L.** The eight T8L bundles build the same effect and colour
+  frames. `setColor` requires a current reported `lightLength`, because
   the frame addresses every segment explicitly, and rejects before publication without one.
 - **Current RGB is not reported.** A successful `setColor` is a publication acknowledgement, not a
   readable state update, so no `color` getter or synthetic event is exposed.

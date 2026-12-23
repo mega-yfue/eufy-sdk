@@ -12,13 +12,13 @@ import { asBool, clamp } from "../../core/util.js";
  * **Write path (cmd `0x0201` / `0x0206` / `0x020D`):**
  *  - `on`/`off`/`setBrightness` (`setDeviceInfoPayloadData`) — WIRE-CONFIRMED, toggled and dimmed a
  *    real device, and the device's own status report echoes back the brightness that was written.
- *  - `setEffect(lightId)` (`setLightEffectParamsV2PayloadData`) — WIRED, offered where the description lists `light_effect_id`. The frame is built from the
+ *  - `setEffect(lightId)` (`setLightEffectParamsV2PayloadData`) — WIRED, on every T8L. The frame is built from the
  *    fetched gallery-effect catalog entry (layer header/trailer byte-exact vs. real captures); its
  *    per-layer **colours** run through an RGBCW 5-channel approximation of the device's on-device
  *    mixing engine (EXACT on pure primaries, a small mean error on mixed colours). The catalog fetch +
  *    frame serialization happen in the transport (via an injected resolver), keeping this module
  *    transport-neutral.
- *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED, offered where the description lists `light_length`. This plain custom-colour path is distinct from gallery effects and preserves
+ *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED, on every T8L. This plain custom-colour path is distinct from gallery effects and preserves
  *    configured brightness. The device does not report authoritative RGB state, so no current-colour
  *    getter is exposed.
  *
@@ -366,8 +366,7 @@ export const SMART_LIGHT_MEMBERS = {
   },
 
   /**
-   * Offered where the description lists `light_effect_id`. Its id names an entry in a catalog
-   * that only exists at runtime, so a generated control would have no domain to offer; not a property
+   * Its id names an entry in a catalog that only exists at runtime, so a generated control would have no domain to offer; not a property
    * write, so it keeps its own signature.
    */
   setEffect: method(
@@ -375,7 +374,6 @@ export const SMART_LIGHT_MEMBERS = {
       (lightId: number): Promise<void> =>
         sink.dispatch(presetCommand(lightId)),
     "Select a light-effect gallery entry by its catalog id. Colours are an RGBCW approximation, exact on primaries.",
-    (ctx) => !!ctx.things && "light_effect_id" in ctx.things.properties,
   ),
 
   /**
@@ -404,7 +402,6 @@ export const SMART_LIGHT_MEMBERS = {
         return sink.dispatch(colorCommand(color, segmentCount));
       },
     "Set one plain RGB colour across all reported segments. Preserves configured brightness; completion acknowledges publication, not observed colour.",
-    (ctx) => !!ctx.things && "light_length" in ctx.things.properties,
   ),
 } as const satisfies Members;
 

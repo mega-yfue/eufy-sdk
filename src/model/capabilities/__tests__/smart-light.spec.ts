@@ -317,11 +317,15 @@ describe("smart_light write path", () => {
     });
   });
 
-  it("setEffect is absent where the description lists no light_effect_id", () => {
-    const { acts, sent } = spy({ model: "T8L60", things: things("light_length") });
-    expect(acts.setEffect).toBeUndefined();
-    expect(sent).toHaveLength(0);
-  });
+  it.each([undefined, things()])(
+    "offers setEffect and setColor on a T8L whatever its description lists (%#)",
+    (description) => {
+      const { acts, sent } = spy({ model: "T8L20", things: description });
+      expect(acts.setEffect).toBeTypeOf("function");
+      expect(acts.setColor).toBeTypeOf("function");
+      expect(sent).toHaveLength(0);
+    },
+  );
 
   it("setColor emits one color-only intent from RGB and reported segment evidence", async () => {
     const state = { value: 10 };
@@ -349,15 +353,6 @@ describe("smart_light write path", () => {
     expect(state.value).toBe(10);
     expect(acts).not.toHaveProperty("color");
   });
-
-  it.each([undefined, things("light_effect_id")])(
-    "setColor is absent without dispatch where the description lists no light_length (%#)",
-    (description) => {
-      const { acts, sent } = bind<SmartLightActions>("smart_light", { ...ctx, model: "T8L60", things: description });
-      expect(acts.setColor).toBeUndefined();
-      expect(sent).toHaveLength(0);
-    },
-  );
 
   it.each([undefined, 0, -1, 1.5, 255])(
     "setColor rejects without dispatch when segment evidence is %s",
@@ -408,9 +403,9 @@ const _setBrightness: Exact<Parameters<typeof light.setBrightness>[0], number> =
 // A momentary action takes nothing and answers nothing.
 const _refresh: Exact<typeof light.refreshState, () => Promise<void>> = true;
 
-// The T8L02 writes are methods, so they keep their own signatures rather than a value setter's.
-const _setEffect: Exact<typeof light.setEffect, ((lightId: number) => Promise<void>) | undefined> = true;
-const _setColor: Exact<typeof light.setColor, ((color: RgbColor) => Promise<void>) | undefined> = true;
+// The effect and colour writes are methods, so they keep their own signatures rather than a value setter's.
+const _setEffect: Exact<typeof light.setEffect, (lightId: number) => Promise<void>> = true;
+const _setColor: Exact<typeof light.setColor, (color: RgbColor) => Promise<void>> = true;
 const _rgb: Exact<RgbColor, { red: number; green: number; blue: number }> = true;
 
 // Reported but unexposed: no getter, and no setter either, since it declares no write.
