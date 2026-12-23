@@ -55,20 +55,29 @@ const things = (props: Record<string, readonly string[] | "bool">): ThingDescrip
     ],
   }).T0000!;
 const AUTO_NIGHT_VISION = things({ nightvision_type: "bool" });
-/** A description listing every identifier a camera member is written and read by from its product's bundle. */
+/** `nightvision_type_new` as descriptions list it: the app's key in `desc` (T8180 spells 103 `spolight`). */
+const NIGHT_VISION_KEYS = {
+  100: "night_vision_off",
+  101: "night_vision_infrared",
+  102: "night_vision_infrared",
+  103: "night_vision_spolight",
+  104: "night_vision_standard",
+  105: "night_vision_daylike",
+};
 const NIGHT_VISION_UI = {
   100: "Off",
   101: "Infrared On",
   102: "Infrared",
-  103: "Color",
+  103: "Spotlights",
   104: "Standard",
   105: "Daylike",
 };
+/** A description listing every identifier a camera member is written and read by from its product's bundle. */
 const DESCRIBED = things({
   camera_on_off: "bool",
   led_on_off: "bool",
   notification_type: ["0=Most Efficient", "1=Full Effect", "2=Include Thumbnail"],
-  nightvision_type_new: Object.entries(NIGHT_VISION_UI).map(([v, label]) => `${v}=${label}`),
+  nightvision_type_new: Object.entries(NIGHT_VISION_KEYS).map(([v, key]) => `${v}=${key}`),
   watermark_set: ["0=Off", "1=Timestamp", "2=Timestamp and logo"],
   live_streaming_resolution: ["0=Auto", "1=Max", "2=Full HD", "6=HD", "8=Low", "9=Middle", "10=High"],
   record_resolution: ["2=Full HD", "5=2K HD"],
@@ -195,6 +204,15 @@ describe("camera capability module", () => {
           (p) => p.name === "nightVision",
         );
       expect(spec("T8170", DESCRIBED)?.enumValues).toEqual(NIGHT_VISION_UI);
+      expect(
+        spec("T8144", things({ nightvision_type_new: ["100=night_vision_off", "102=night_vision_off"] }))?.enumValues,
+        "named by value, whatever the desc says",
+      ).toEqual({ 100: "Off", 102: "Infrared" });
+      expect(
+        spec("T8217", things({ nightvision_type_new: ["101=night_vision_infrared", "103=night_vision_spolight"] }))
+          ?.enumValues,
+        "T8217 has its own strings: desc stays",
+      ).toEqual({ 101: "night_vision_infrared", 103: "night_vision_spolight" });
       expect(
         spec("T8162", things({ nightvision_type: ["7=Spotlights", "8=Daylike", "10=Infrared", "11=Standard"] })),
       ).toMatchObject({ enumValues: { 7: "Spotlights", 8: "Daylike", 10: "Infrared", 11: "Standard" } });
