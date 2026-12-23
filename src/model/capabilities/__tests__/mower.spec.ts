@@ -21,10 +21,9 @@ describe("mower capability module", () => {
     expect(detectCapabilities({ model: "T2880", category: "eufy_home_tuya" }, "mower")).toContain("mower");
   });
 
-  it("is not attached to a mower model with no schema or report in hand (E18, C15)", () => {
-    for (const model of ["T2801", "T280B"]) {
-      expect(detectCapabilities({ model, category: "eufy_home_tuya" }, "mower"), model).not.toContain("mower");
-    }
+  it("is attached to the E18 and C15 as well", () => {
+    for (const model of ["T2801", "T280B"])
+      expect(detectCapabilities({ model, category: "eufy_home_tuya" }, "mower"), model).toContain("mower");
   });
 
   it("is not attached to a vacuum", () => {
