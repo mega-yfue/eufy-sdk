@@ -113,8 +113,8 @@ export type PropertyValueType = "bool" | "number" | "string" | "enum";
  * one as the other is wrong in a way no type check catches.
  *
  *  - `boolean` — an on/off state (always paired with `type: "bool"`).
- *  - `percent` / `celsius` / `dbm` / `seconds` / `hours` / `minutes` / `millimetres` / `megabytes` /
- *    `degrees` — a measured quantity in the unit the device reports it in; each pairs with the
+ *  - `percent` / `celsius` / `dbm` / `seconds` / `hours` / `minutes` / `millimetres` / `megabytes`
+ *    — a measured quantity in the unit the device reports it in; each pairs with the
  *    matching `unit`. Values are never converted on the way out — a converted reading is an invented
  *    one. `seconds`, `minutes` and `hours` are separate kinds for exactly that reason: a robot reports
  *    a run in seconds, a mower its blade wear in minutes and a vacuum's consumable wear in hours, and
@@ -155,7 +155,6 @@ export const KNOWN_VALUE_KINDS = [
   "minutes",
   "millimetres",
   "megabytes",
-  "degrees",
   "scalar",
   "bitfield",
   "enum",

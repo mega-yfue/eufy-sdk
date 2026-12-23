@@ -25,14 +25,11 @@ export const MOWER_DP = {
   STATION_USED_TIME: 125,
   BLADE_USED_TIME: 126,
   EDGE_TRIM: 128,
-  WORK_ANGLE_ENABLED: 130,
-  WORK_ANGLE: 131,
   SMART_NO_GO_ZONES: 132,
   BIRD_VIEW_CAPTURE: 133,
   NETWORK: 134,
   CELLULAR_ENABLED: 137,
   EDGE_DISTANCE: 139,
-  GPS_ANTI_THEFT: 140,
   SPARSE_LAWN_OPTIMIZATION: 141,
 } as const;
 
@@ -132,23 +129,6 @@ export const MOWER_MEMBERS = {
     kind: "boolean",
     description: "Edge trimming on (DP 128, edge_trim). Read-only.",
   },
-  /** Whether a fixed mowing angle is in use (DP 130, `enable_work_angle`); the angle is `workAngle`. */
-  workAngleEnabled: {
-    param: MOWER_DP.WORK_ANGLE_ENABLED,
-    type: "bool",
-    kind: "boolean",
-    description: "Fixed mowing angle in use (DP 130, enable_work_angle). Read-only.",
-  },
-  /** The mowing angle in degrees, -90 to 90 (DP 131, `work_angle`). */
-  workAngle: {
-    param: MOWER_DP.WORK_ANGLE,
-    type: "number",
-    unit: "°",
-    kind: "degrees",
-    min: -90,
-    max: 90,
-    description: "Mowing angle -90 to 90 degrees (DP 131, work_angle). Read-only.",
-  },
   /** Whether smart no-go zones are on (DP 132, `enable_smart_forbid_zone`). */
   smartNoGoZones: {
     param: MOWER_DP.SMART_NO_GO_ZONES,
@@ -194,13 +174,6 @@ export const MOWER_MEMBERS = {
     min: -10000,
     max: 10000,
     description: "Edge-following distance in mm, signed (DP 139, follow_edge_distance). Read-only.",
-  },
-  /** Whether GPS anti-theft is on (DP 140, `gps_location_check`). */
-  gpsAntiTheft: {
-    param: MOWER_DP.GPS_ANTI_THEFT,
-    type: "bool",
-    kind: "boolean",
-    description: "GPS anti-theft on (DP 140, gps_location_check). Read-only.",
   },
   /** Whether sparse-lawn optimisation is on (DP 141, `sparse_lawn_optimization`). */
   sparseLawnOptimization: {

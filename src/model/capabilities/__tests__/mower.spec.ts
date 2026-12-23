@@ -45,6 +45,13 @@ describe("mower — reads", () => {
     expect(acts.cutHeight).toBeUndefined();
   });
 
+  it("installs nothing for DPs 130, 131 and 140, which no mower bundle reads", () => {
+    const { acts } = bind<MowerActions>("mower", mowerCtx(new Set([130, 131, 140])), {
+      read: reader({ workAngleEnabled: true, workAngle: -30, gpsAntiTheft: true }),
+    });
+    expect(Object.keys(acts)).toEqual([]);
+  });
+
   it("reads the scalar data points by their schema meaning", () => {
     const ids = new Set<number>(Object.values(MOWER_DP));
     const { acts } = bind<MowerActions>("mower", mowerCtx(ids), {
@@ -54,7 +61,6 @@ describe("mower — reads", () => {
         childLock: true,
         rainAutoReturn: false,
         bladeUsedTime: 1200,
-        workAngle: -30,
         edgeDistance: -50,
       }),
     });
@@ -63,7 +69,6 @@ describe("mower — reads", () => {
     expect(acts.childLock).toBe(true);
     expect(acts.rainAutoReturn).toBe(false);
     expect(acts.bladeUsedTime).toBe(1200);
-    expect(acts.workAngle).toBe(-30);
     expect(acts.edgeDistance).toBe(-50);
   });
 

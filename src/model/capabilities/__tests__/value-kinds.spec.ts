@@ -32,7 +32,6 @@ const UNIT_FOR_KIND: Record<string, string> = {
   minutes: "min",
   millimetres: "mm",
   megabytes: "MB",
-  degrees: "°",
 };
 
 /** Kinds whose value is a number, so the stored value has to be one (unless a `decode` produces it). */
@@ -45,7 +44,6 @@ const NUMERIC_KINDS = new Set<ValueKind>([
   "minutes",
   "millimetres",
   "megabytes",
-  "degrees",
   "scalar",
   "bitfield",
   "timestamp",
