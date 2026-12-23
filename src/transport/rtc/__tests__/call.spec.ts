@@ -233,7 +233,7 @@ describe("RtcSignalClient call", () => {
       expect(lines.filter((l) => l.includes(secret))).toEqual([]);
   });
 
-  it("486 is busy and ends the repeat, socket open until the 5 s without Trying; an unanswered 480 hangs up after the 5 s; byte 13 outside 4..8 deletes only the session", () => {
+  it("486 is busy and ends the repeat, socket open until the 5 s without Trying; byte 13 outside 4..8 deletes only the session", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(TS * 1000);
     const busy = vi.fn();
@@ -249,12 +249,8 @@ describe("RtcSignalClient call", () => {
     vi.advanceTimersByTime(4999);
     expect([busy.mock.calls, count(pm), close.mock.calls.length]).toEqual([[[a]], 1, 0]);
 
-    const b = client.call(5).uuid;
-    const priv1 = sent.at(-1)!.socket;
-    station(priv1, 2, 480, b);
-    vi.advanceTimersByTime(5000);
-    expect([hangup.mock.calls, count(priv1), close.mock.calls.length]).toEqual([[[a], [b]], 1, 1]);
-    station(priv1, 1, 200, b);
+    vi.advanceTimersByTime(1);
+    expect([hangup.mock.calls, close.mock.calls.length]).toEqual([[[a]], 1]);
 
     const c = client.call(6).uuid;
     const pm2 = sent.at(-1)!.socket;
@@ -265,50 +261,26 @@ describe("RtcSignalClient call", () => {
     expect([busy.mock.calls.length, trying.mock.calls.length, count(pm2) - before > 5]).toEqual([1, 0, true]);
   });
 
-  it("logs in again on a 480 and places the call once more under the new login, then hangs up on a second 480", () => {
+  it("a 480 while logged in hangs that call up and logs in again; while logged out it is ignored", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(TS * 1000);
-    const hangup = vi.fn();
+    const hangup = vi.fn(() => client.loggedIn);
     client.on("hangup", hangup);
-    const { uuid } = client.call(6);
-    const call = sent.at(-1)!;
-    const kinds = () => sent.map((s) => s.p.header.readUInt16LE(4));
-    station(call.socket, 2, 480, uuid);
-    expect(hangup).not.toHaveBeenCalled();
-    expect(kinds().slice(-1)).toEqual([1]);
-    vi.advanceTimersByTime(2_000);
-    expect(kinds().filter((k) => k === 2)).toHaveLength(1);
-    station(call.socket, 1, 200, uuid);
-    const again = sent.at(-1)!;
-    expect([again.socket, again.p.header.readUInt16LE(4), strip(again.p.body.subarray(6, 42))]).toEqual([
-      call.socket,
-      2,
-      uuid,
-    ]);
-    expect(again.p.body).not.toEqual(call.p.body);
-    station(call.socket, 2, 480, uuid);
-    expect(hangup.mock.calls).toEqual([[uuid, 480]]);
-  });
-
-  it("a 480 soon after a new login hangs that call up and arms no reset of the other calls", () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    vi.setSystemTime(TS * 1000);
-    const hangup = vi.fn();
-    client.on("hangup", hangup);
+    const regs = () => sent.filter((s) => s.p.header.readUInt16LE(4) === 1).length;
     const a = client.call(5).uuid;
     const priv1 = sent.at(-1)!.socket;
-    station(priv1, 2, 480, a);
     station(priv1, 1, 200, a);
-    station(priv1, 2, 100, a, {});
     const b = client.call(6).uuid;
     const pm = sent.at(-1)!.socket;
-    vi.advanceTimersByTime(2_000);
-    const regs = sent.filter((s) => s.p.header.readUInt16LE(4) === 1).length;
+    expect([client.loggedIn, regs()]).toEqual([true, 0]);
+
     station(pm, 2, 480, b);
-    expect(hangup.mock.calls).toEqual([[b, 480]]);
+    station(priv1, 2, 480, a);
+    expect([hangup.mock.calls, hangup.mock.results[0]!.value, regs()]).toEqual([[[b]], false, 1]);
+    station(priv1, 1, 200, a);
+    expect(client.loggedIn).toBe(true);
     vi.advanceTimersByTime(20_000);
-    expect(hangup.mock.calls).toEqual([[b, 480]]);
-    expect(sent.filter((s) => s.p.header.readUInt16LE(4) === 1)).toHaveLength(regs);
+    expect([hangup.mock.calls, regs()]).toEqual([[[b], [a]], 1]);
   });
 
   it("repeats the CALL unchanged every 500 ms in its first second, then every second, until 14 s, Trying or not", () => {

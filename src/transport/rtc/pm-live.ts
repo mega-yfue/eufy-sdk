@@ -190,6 +190,8 @@ export interface RtcPmLiveOptions {
   start: () => RtcLiveCommand;
   stop: () => RtcLiveCommand;
   counter?: RtcCommandCounter;
+  /** A new call and its ICE for a view whose call was hung up before it connected; `undefined` when the view ends. */
+  redial?: () => Promise<{ call: RtcCallSdp; agent: IceAgent }> | undefined;
   logger?: Logger;
 }
 
@@ -197,7 +199,8 @@ export interface RtcPmLiveOptions {
  * One live view on a PM call's media ICE. `start()` sends the start once ICE is connected and then checks for its
  * answer at once and every second, ten times: a queued reply above 0 or a first video unit is success, any other
  * answer or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs` ends
- * it with a {@link StationUnreachableError}. `stop()` sends the stop.
+ * it with a {@link StationUnreachableError}, unless `redial` gives a new call to go on with inside the same `connectMs`.
+ * `stop()` sends the stop.
  *
  * Video is the RTP of payload type 97 (H.265) or 99 (H.264). With `gcm`, a parameter-set packet (H.264 SPS/PPS
  * over 18 bytes, H.265 VPS/SPS/PPS over 16) is opened from its third byte; a packet that does not open is kept. Each
@@ -209,13 +212,14 @@ export interface RtcPmLiveOptions {
  * audio packet whose RTP seq is not past the last one emitted is a repeat, and dropped.
  */
 export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
-  private readonly anke: Anke;
+  private anke!: Anke;
   private readonly logger: Logger;
   private audioLogged = 0;
   private audioSeq?: number;
   /** Video units delivered, and dropped after depacketising: channel trailer, key frame tag, waiting for a key frame. */
   private readonly video = { units: 0, channel: 0, tag: 0, waitKey: 0, logged: false };
-  private readonly seal?: { key: Buffer; counter: RtcCommandCounter };
+  private call!: RtcCallSdp;
+  private seal?: { key: Buffer; counter: RtcCommandCounter };
   private readonly units = new Map<number, RtpDepacketizer>();
   private running = false;
   private closed = false;
@@ -234,6 +238,18 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   };
   private readonly onClose = () => {
     this.closed = true;
+    const again = this.running && !this.agent.connected ? this.opts.redial?.() : undefined;
+    if (again) {
+      this.anke.close();
+      again.then(
+        ({ agent, call }) => {
+          this.use(agent, call);
+          agent.once("connected", this.onConnected);
+        },
+        () => undefined,
+      );
+      return;
+    }
     this.logVideo();
     this.anke.close();
     if (this.agent.connected) this.fail(new Error("rtc pm live: session closed"));
@@ -241,16 +257,24 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   };
 
   constructor(
-    private readonly agent: IceAgent,
+    private agent: IceAgent,
     private readonly opts: RtcPmLiveOptions,
   ) {
     super();
     this.logger = opts.logger ?? noopLogger;
-    this.anke = new Anke(opts.call.audio, (p) => agent.write(p));
-    if (opts.cmdGcm)
+    this.use(agent, opts.call);
+  }
+
+  /** Run the view on `call` and its ICE. */
+  private use(agent: IceAgent, call: RtcCallSdp): void {
+    this.agent = agent;
+    this.call = call;
+    this.closed = false;
+    this.anke = new Anke(call.audio, (p) => agent.write(p));
+    if (this.opts.cmdGcm)
       this.seal = {
-        key: Buffer.from(opts.call.key, "latin1").subarray(0, 16),
-        counter: opts.counter ?? { word: 0x01020304 },
+        key: Buffer.from(call.key, "latin1").subarray(0, 16),
+        counter: this.opts.counter ?? { word: 0x01020304 },
       };
     agent.on("data", (d) => this.onDatagram(d));
     agent.once("close", this.onClose);
@@ -298,8 +322,8 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     this.talkTs = ((this.talkTs ?? randomInt(2 ** 32)) + (isAdts(unit) ? 1024 : 480)) >>> 0;
     h.writeUInt16BE(this.talkSeq, 2);
     h.writeUInt32BE(this.talkTs, 4);
-    h.writeUInt32BE(this.opts.call.audio >>> 0, 8);
-    const { key, iv } = this.opts.call;
+    h.writeUInt32BE(this.call.audio >>> 0, 8);
+    const { key, iv } = this.call;
     this.agent.write(Buffer.concat([h, this.opts.gcm ? mediaSeal(key, iv, unit) : unit]));
   }
 
@@ -359,7 +383,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
       codec === "h265"
         ? [32, 33, 34].includes((nal[0]! >> 1) & 0x3f) && nal.length > 16
         : [7, 8].includes(nal[0]! & 0x1f) && nal.length > 18;
-    return (set && mediaOpen(this.opts.call.key, this.opts.call.iv, nal, 2)) || nal;
+    return (set && mediaOpen(this.call.key, this.call.iv, nal, 2)) || nal;
   }
 
   /**
@@ -378,7 +402,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private onAudio(packet: Buffer): void {
     const payload = rtpPayload(packet);
     const data = payload && this.untrail(payload)?.data;
-    const plain = data && (this.opts.gcm ? mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0, true) : data);
+    const plain = data && (this.opts.gcm ? mediaOpen(this.call.key, this.call.iv, data, 0, true) : data);
     if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
     const seq = packet.readUInt16BE(2);
     const ahead = this.audioSeq === undefined ? 1 : (seq - this.audioSeq) & 0xffff;
@@ -394,8 +418,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
    */
   private logAudio(packet: Buffer, payload: Buffer, data: Buffer | undefined, plain: Buffer | undefined): void {
     this.audioLogged++;
-    const tag =
-      !data || !this.opts.gcm ? "off" : mediaOpen(this.opts.call.key, this.opts.call.iv, data, 0) ? "ok" : "failed";
+    const tag = !data || !this.opts.gcm ? "off" : mediaOpen(this.call.key, this.call.iv, data, 0) ? "ok" : "failed";
     const trailer = data ? payload.length - data.length : "channel-mismatch";
     this.logger.debug(
       `[rtc-pm] audio #${this.audioLogged} seq=${packet.readUInt16BE(2)} ts=${packet.readUInt32BE(4)} payload=${payload.length} trailer=${trailer} gcm=${tag} head=${plain?.subarray(0, 4).toString("hex") ?? "-"}`,
@@ -421,7 +444,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     let data = trailed.data;
     const idr = keyframe && this.opts.gcm && data.length >= 17 ? idrAt(data, codec) : -1;
     if (idr >= 1) {
-      const plain = mediaOpen(this.opts.call.key, this.opts.call.iv, data, idr + 2);
+      const plain = mediaOpen(this.call.key, this.call.iv, data, idr + 2);
       if (!plain) return void ((this.waitKey = true), this.video.tag++);
       data = plain;
     }

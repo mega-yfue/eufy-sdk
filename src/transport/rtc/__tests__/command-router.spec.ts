@@ -86,6 +86,7 @@ function layers(onFrame?: RtcCommandRouterDeps["onFrame"], sessionPerCamera?: bo
     call: vi.fn(() => ({ uuid: "pm-call", ...CALL })),
     hangup: vi.fn(),
     close: vi.fn(),
+    loggedIn: true,
   });
   const data = Object.assign(new EventEmitter(), {
     connected: true,
@@ -308,6 +309,78 @@ describe("RtcCommandRouter on the native layers", () => {
     vi.useRealTimers();
     expect(errors).toEqual([expect.any(LiveStreamStartError)]);
     expect((errors[0] as LiveStreamStartError).cause).toBeInstanceOf(StationUnreachableError);
+    router.close();
+  });
+
+  it("goes on with a new PM call when its call is hung up under a login since lost, not when the login still holds", async () => {
+    const { router, signal, agent, pmIce } = layers();
+    const calls = ["first", "second", "third"].map((uuid, i) => ({ uuid, ...CALL, audio: 10 + i }));
+    const agents = calls.map(() =>
+      Object.assign(new EventEmitter(), { connected: false, write: vi.fn(), close: vi.fn() }),
+    );
+    calls.forEach((c, i) => {
+      signal.call.mockReturnValueOnce(c);
+      pmIce.mockReturnValueOnce(agents[i] as unknown as IceAgent);
+    });
+    const errors: Error[] = [];
+    const consumer = await router.mediaProviderFor(ROUTE).live();
+    consumer.on("error", (e) => errors.push(e));
+
+    signal.loggedIn = false;
+    agents[0]!.emit("close");
+    await new Promise((r) => setImmediate(r));
+    expect(signal.call).toHaveBeenCalledTimes(1);
+    signal.loggedIn = true;
+    signal.emit("login", "contact");
+    await vi.waitFor(() => expect(signal.call).toHaveBeenCalledTimes(2));
+
+    signal.emit("login", "contact");
+    agents[1]!.emit("close");
+    await vi.waitFor(() => expect(signal.call).toHaveBeenCalledTimes(3));
+    agents[2]!.connected = true;
+    agents[2]!.emit("connected");
+    expect(agents[2]!.write.mock.calls[0]![0].readUInt32BE(4)).toBe(12);
+    showView(agents[2]!);
+    expect(errors).toEqual([]);
+    consumer.stop();
+    router.close();
+    expect(signal.hangup).toHaveBeenLastCalledWith("third");
+
+    const held = layers();
+    held.agent.connected = false;
+    const refused = await held.router.mediaProviderFor(ROUTE).live();
+    refused.on("error", (e) => errors.push(e));
+    held.agent.emit("close");
+    expect([held.signal.call.mock.calls.length, errors.length]).toEqual([1, 1]);
+    held.router.close();
+
+    const ended = layers();
+    ended.agent.connected = false;
+    await ended.router.mediaProviderFor(ROUTE).live();
+    ended.signal.loggedIn = false;
+    ended.agent.emit("close");
+    ended.router.close();
+    ended.signal.loggedIn = true;
+    ended.signal.emit("login", "contact");
+    await new Promise((r) => setImmediate(r));
+    expect(ended.signal.call).toHaveBeenCalledTimes(1);
+    expect(agent.write).not.toHaveBeenCalled();
+  });
+
+  it("sends a command over a new PRIV1 call when its call is hung up under a login since lost", async () => {
+    const { router, signal, data, priv1 } = layers();
+    const refused = Object.assign(new EventEmitter(), { connected: false, close: vi.fn() });
+    priv1.mockReturnValueOnce(refused as unknown as RtcDataChannel);
+    const sent = router.dispatchCommand(ROUTE, { kind: "set-param", param: 1035, value: 1, channel: 3 });
+    await vi.waitFor(() => expect(priv1).toHaveBeenCalledTimes(1));
+    signal.loggedIn = false;
+    refused.emit("close");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(priv1).toHaveBeenCalledTimes(1);
+    signal.loggedIn = true;
+    signal.emit("login", "contact");
+    await expect(sent).resolves.toBe(true);
+    expect([priv1.mock.calls.length, data.command.mock.calls.length]).toEqual([2, 1]);
     router.close();
   });
 
