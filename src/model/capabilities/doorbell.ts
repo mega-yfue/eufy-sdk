@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { coerceEnumValue, enumLabels } from "../../core/util.js";
+import { DeviceType } from "../device-types.js";
 import { DoorbellPushEvent } from "../push-events.js";
 import { setScalar } from "./access.js";
 import { bundled, wired } from "./bundle.js";
@@ -287,13 +288,12 @@ export const DOORBELL: CapabilityModule = {
   /**
    * Doorbells self-report no param of their own (the 1702-1719 settings also arrive from eufyCams), so a
    * doorbell is a product whose description lists the ring notification switch `notification_ring_onoff`,
-   * or the quick-response list `quickresponse_show_config` a video lock rings through. Never the device's
-   * name: that is what its owner typed.
+   * as the app's settings decide it, or the video lock T8530, whose description lists no bell but whose
+   * button press arrives as `PRESS_DOORBELL`. Never the device's name: that is what its owner typed.
    */
   detection: {
-    detect: (rec) =>
-      rec.things !== undefined &&
-      ("notification_ring_onoff" in rec.things.properties || "quickresponse_show_config" in rec.things.properties),
+    deviceTypes: [DeviceType.LOCK_8530],
+    detect: (rec) => rec.things !== undefined && "notification_ring_onoff" in rec.things.properties,
   },
   /**
    * Inbound FCM doorbell events (`DoorbellPushEvent`): ring press and the package trio.

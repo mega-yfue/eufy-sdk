@@ -483,6 +483,11 @@ describe("video lock — confirmed against real T8530", () => {
     const r = resolveDevice({ model: "T8530", deviceType: DeviceType.LOCK_8530, parentSn: "T8030P0000000000", things });
     expect(r.capabilities).toContain("doorbell");
   });
+
+  it("does not type the T8531 as a doorbell from its quick-response list", () => {
+    const things = described("T8531", "quickresponse_show_config");
+    expect(resolveDevice({ model: "T8531", deviceType: 0, things }).capabilities).not.toContain("doorbell");
+  });
 });
 
 describe("Device — state + graceful unknown params", () => {
