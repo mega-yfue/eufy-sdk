@@ -302,8 +302,8 @@ export const SMART_LIGHT_MEMBERS = {
   /**
    * The gallery effect SELECTED — an `identifier`, not an enum, because it names an entry in a catalog
    * that only exists at runtime, so there is no option set to publish. Distinct from `cloudEffectId`,
-   * which is the one actually running. Written by `setEffect`, whose gate is the model rather
-   * than a value. `realtime`, so `undefined` until the first report.
+   * which is the one actually running. Written by `setEffect`, which takes a catalog id
+   * rather than this property's value. `realtime`, so `undefined` until the first report.
    */
   effectId: {
     param: LIGHT_PARAM.EFFECT_ID,
