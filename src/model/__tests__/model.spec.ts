@@ -30,6 +30,7 @@ vi.mock("../../model/capabilities/bundle-wires.generated.json", async () => {
   const f = await import("../../model/capabilities/__tests__/bundle-fixture.js");
   return f.bundleData("T8124R T8114 T8214", {
     led_on_off: f.toggle(1045),
+    power_manager_mode: f.workingMode(),
     microphone_on_off: f.toggle(1240),
     speaker_on_off: f.toggle(1241),
     audio_recording_on_off: f.toggle(1288),
@@ -638,63 +639,68 @@ describe("mergeProperties — shared props dedupe across capabilities", () => {
     }
   });
 
-  const workingModeSpec = (model: string) =>
-    resolveDevice({ deviceType: 9, model, params: { 1246: "0", 1101: "50" } }).properties.find(
+  /** A product whose description lists `power_manager_mode` with `modes` as `[value, desc, associatedValue]`. */
+  const describedModes = (model: string, modes: [string, string, string][]) =>
+    parseThingsList({
+      things_list: [
+        {
+          profile: { product_code: model },
+          properties: [
+            {
+              identifier: "power_manager_mode",
+              access_mode: "RW",
+              data_type: {
+                type: "ienum",
+                specs: { eunmList: modes.map(([value, desc, associatedValue]) => ({ value, desc, associatedValue })) },
+              },
+            },
+          ],
+        },
+      ],
+    })[model];
+  const THREE_MODE: [string, string, string][] = [
+    ["0", "OPTIMAL_BATTERY_LIFE", "0"],
+    ["1", "OPTIMAL_SURVEILLANCE", "1"],
+    ["3", "CUSTOMIZE_RECORDING", "2"],
+  ];
+  const workingModeSpec = (model: string, things = describedModes(model, THREE_MODE)) =>
+    resolveDevice({ deviceType: 9, model, params: { 1246: "0", 1101: "50" }, things }).properties.find(
       (p) => p.name === "workingMode",
     );
-  const workingModeRead = (model: string) => {
-    const dev = Device.fromRecord(`${model}P0000000000`, { model, params: { 1246: "0", 1101: "50" } });
-    // describe()'s read descriptors come from the BOUND capability objects — bind so battery's reads exist.
+
+  it("stamps the workingMode domain the product's description lists, labelled as it names them", () => {
+    expect(workingModeSpec("T8114")?.enumValues).toEqual({
+      0: "OPTIMAL_BATTERY_LIFE",
+      1: "OPTIMAL_SURVEILLANCE",
+      3: "CUSTOMIZE_RECORDING",
+    });
+    expect(workingModeSpec("T8114")?.kind).toBe("enum");
+    const doorbell = describedModes("T8214", [...THREE_MODE, ["2", "BALANCE_SURVEILLANCE", "0"]]);
+    expect(Object.keys(workingModeSpec("T8214", doorbell)?.enumValues ?? {})).toEqual(["0", "1", "2", "3"]);
+  });
+
+  it("publishes no workingMode where the description lists no power_manager_mode", () => {
+    const things = parseThingsList({ things_list: [{ profile: { product_code: "T8419" }, properties: [] }] }).T8419;
+    expect(workingModeSpec("T8419", things)).toBeUndefined();
+  });
+
+  it("describe() reports the same workingMode domain as the property schema", () => {
+    const things = describedModes("T8114", THREE_MODE);
+    const dev = Device.fromRecord("T8114P0000000000", { model: "T8114", params: { 1246: "0", 1101: "50" }, things });
     dev.bindActions(
-      { channel: 0, codec: "camera", model, deviceType: 9, paramIds: new Set([1246, 1101]) },
-      {
-        dispatch: async () => {},
-      },
+      { channel: 0, codec: "camera", model: "T8114", deviceType: 9, paramIds: new Set([1246, 1101]), things },
+      { dispatch: async () => {} },
     );
-    return dev
+    const read = dev
       .describe()
       .details.flatMap((c) => c.reads)
       .find((r) => r.accessor === "workingMode");
-  };
-
-  const THREE_MODE = { 0: "Optimal Battery Life", 1: "Optimal Surveillance", 2: "Customize Recording" };
-
-  it("stamps the 3-mode battery-camera domain for a confirmed model (T8114)", () => {
-    expect(workingModeSpec("T8114")?.enumValues).toEqual(THREE_MODE);
-    expect(workingModeSpec("T8114")?.kind).toBe("enum");
-  });
-
-  it("stamps the 4-mode doorbell domain, which numbers its modes differently (T8214)", () => {
-    expect(workingModeSpec("T8214")?.enumValues).toEqual({
-      0: "Balance Surveillance",
-      1: "Optimal Surveillance",
-      2: "Customize Recording",
-      3: "Optimal Battery Life",
-    });
-  });
-
-  it("publishes no workingMode domain for a model with no confirmed set (mains T8419)", () => {
-    const spec = workingModeSpec("T8419");
-    expect(spec).toBeDefined();
-    expect(spec?.enumValues).toBeUndefined();
-    expect(spec?.kind).not.toBe("enum");
-  });
-
-  it("describe() reports the same per-model workingMode domain as the property schema", () => {
-    const read = workingModeRead("T8114");
     expect(read?.kind).toBe("enum");
     expect(read?.labels).toEqual({
-      "0": "Optimal Battery Life",
-      "1": "Optimal Surveillance",
-      "2": "Customize Recording",
+      "0": "OPTIMAL_BATTERY_LIFE",
+      "1": "OPTIMAL_SURVEILLANCE",
+      "3": "CUSTOMIZE_RECORDING",
     });
-  });
-
-  it("describe() publishes no workingMode domain for an unverified model (T8419)", () => {
-    const read = workingModeRead("T8419");
-    expect(read).toBeDefined();
-    expect(read?.kind).not.toBe("enum");
-    expect(read?.labels).toBeUndefined();
   });
 
   it("reresolve adopts a changed manifest even when no capability was gained", () => {
