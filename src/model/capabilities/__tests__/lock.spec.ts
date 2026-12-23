@@ -334,6 +334,16 @@ describe("lock capability module", () => {
       expect(behind.getProperties().battery.value).toBe(21);
     });
 
+    it("ignores stale 1101 after a standalone lock first reports 6001 over realtime", () => {
+      const record = { model: "T85L0", params: { 6000: "3", 1101: "10" } };
+      const dev = Device.fromRecord("T85L0K0000000000", record);
+      const dpParams = { 6001: "94" };
+      dev.reresolve({ ...record, dpParams });
+      dev.applyParams(dpParams);
+      dev.applyParams(record.params);
+      expect(dev.getProperties().battery.value).toBe(94);
+    });
+
     it("detects lock capability when a device reports param 6000", () => {
       const dev = Device.fromRecord("T8500K0000000000", {
         model: "T8500",

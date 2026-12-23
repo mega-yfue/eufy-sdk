@@ -453,7 +453,7 @@ export const LOCK_MEMBERS = {
    */
   battery: {
     param: 1101,
-    readAvailable: (ctx) => readsStandardBattery(ctx),
+    readAvailable: readsStandardBattery,
     readAliases: [{ paramType: 6001 }],
     type: "number",
     unit: "%",
