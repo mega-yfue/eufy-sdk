@@ -54,14 +54,7 @@ import { SharedLiveSource, attachUnlessAborted, type Consumer } from "../p2p/sha
 import { Talkback } from "../p2p/talkback.js";
 import { buildDirectBinaryBody, buildStringBody, renderFrame, setPayloadJson } from "../p2p/write-commands.js";
 import { RtcCallType } from "./call.js";
-import {
-  cmdGcm,
-  kcpMulti,
-  priv1,
-  RtcSilentError,
-  type RtcCommandCounter,
-  type RtcDataChannel,
-} from "./data-channel.js";
+import { cmdGcm, kcpMulti, priv1, type RtcCommandCounter, type RtcDataChannel } from "./data-channel.js";
 import { pmIce } from "./ice.js";
 import { RtcPmLiveStream, mediaGcm, type RtcLiveCommand } from "./pm-live.js";
 import { RtcSignalClient, type RtcSignalOptions, type RtcToken } from "./signal-client.js";
@@ -516,7 +509,7 @@ export class RtcCommandRouter {
     } catch (e) {
       if (signal?.aborted) throw signal.reason;
       if (!deadline.aborted) throw e;
-      throw new RtcSilentError(
+      throw new Error(
         `rtc: ${sn} signalling did not log in within ${CONNECT_TIMEOUT_MS} ms (last answer: ${st.signal.heard})`,
         { cause: e },
       );
@@ -568,7 +561,7 @@ export class RtcCommandRouter {
         st.data.close();
         st.data = undefined;
       }
-      throw new RtcSilentError(`rtc: ${sn} data channel did not connect within ${CONNECT_TIMEOUT_MS} ms`, { cause: e });
+      throw new Error(`rtc: ${sn} data channel did not connect within ${CONNECT_TIMEOUT_MS} ms`, { cause: e });
     }
   }
 
@@ -646,10 +639,8 @@ export class RtcCommandRouter {
           settle(() => reject(e));
         }
       };
-      const onClose = () => {
-        const reason = `rtc: ${route.stationSn} data channel closed before cmd ${cmd} answered`;
-        settle(() => reject(data.heard ? new Error(reason) : new RtcSilentError(reason)));
-      };
+      const onClose = () =>
+        settle(() => reject(new Error(`rtc: ${route.stationSn} data channel closed before cmd ${cmd} answered`)));
       const onAbort = () =>
         settle(() =>
           reject(

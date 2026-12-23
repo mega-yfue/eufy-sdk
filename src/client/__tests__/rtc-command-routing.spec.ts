@@ -5,7 +5,6 @@ import type { ThingDescription, ThingProperty } from "../../model/capabilities/t
 import { DeviceType } from "../../model/device-types.js";
 import { rtcLiveFrames } from "../../model/capabilities/bundle.js";
 import type { RtcLiveRoute, RtcRoute } from "../../transport/rtc/command-router.js";
-import { RtcSilentError } from "../../transport/rtc/data-channel.js";
 import { EufyMega } from "../eufy-mega.js";
 
 /** Synthetic serials, did, license and documentation-range addresses throughout; no network. */
@@ -196,52 +195,6 @@ describe("native RTC routing off is_connect_webrtc", () => {
       internals.registry.devices[1]!.model = "T8223";
       await readRtsp.reportedRtspUrl(CAMERA);
       expect(p2p).toHaveBeenCalledExactlyOnceWith(CAMERA);
-    });
-
-    it("serves a station silent over RTC on the P2P session it keeps, without trying RTC again", async () => {
-      const { internals, rtc, p2p } = fixture("T8030", sub('["T8425"]'));
-      rtc.mockRejectedValue(new RtcSilentError("closed"));
-      await internals.routeCommand(CAMERA, command);
-      await internals.routeCommand(CAMERA, command);
-      expect(rtc).toHaveBeenCalledOnce();
-      expect(p2p.mock.calls).toEqual([
-        [CAMERA, command],
-        [CAMERA, command],
-      ]);
-    });
-
-    it("reads a silent station's RTSP URL and tables over P2P", async () => {
-      const { internals } = fixture("T8030", sub('["T8425"]'));
-      const client = internals as unknown as {
-        rtc: { readRtspUrl(): Promise<string>; readTable(): Promise<unknown[]> };
-        p2p: {
-          readReportedRtspUrl(sn: string): Promise<string | undefined>;
-          ensureStation(sn: string): Promise<void>;
-          getSessions(): Map<string, unknown>;
-        };
-        rtcSilent: Set<string>;
-        reportedRtspUrl(sn: string): Promise<string | undefined>;
-        readStationTable(sn: string, table: string): Promise<unknown[]>;
-      };
-      vi.spyOn(client.rtc, "readRtspUrl").mockRejectedValue(new RtcSilentError("closed"));
-      vi.spyOn(client.rtc, "readTable").mockRejectedValue(new RtcSilentError("closed"));
-      vi.spyOn(client.p2p, "readReportedRtspUrl").mockResolvedValue("rtsp://u:p@192.0.2.9/live0");
-      vi.spyOn(client.p2p, "ensureStation").mockResolvedValue();
-      vi.spyOn(client.p2p, "getSessions").mockReturnValue(new Map([[HUB, { readDatabase: async () => [{ id: 1 }] }]]));
-      await expect(client.reportedRtspUrl(CAMERA)).resolves.toBe("rtsp://u:p@192.0.2.9/live0");
-      client.rtcSilent.clear();
-      await expect(client.readStationTable(HUB, "history_record_info")).resolves.toEqual([{ id: 1 }]);
-    });
-
-    it("does not repeat over P2P a command the station refused, nor one to a station on RTC alone", async () => {
-      const refused = fixture("T8030", sub('["T8425"]'));
-      refused.rtc.mockRejectedValue(new Error("refused"));
-      await expect(refused.internals.routeCommand(CAMERA, command)).rejects.toThrow("refused");
-      expect(refused.p2p).not.toHaveBeenCalled();
-      const alone = fixture("T9000", { is_connect_webrtc: "2" });
-      alone.rtc.mockRejectedValue(new RtcSilentError("closed"));
-      await expect(alone.internals.routeCommand(CAMERA, command)).rejects.toThrow("closed");
-      expect(alone.p2p).not.toHaveBeenCalled();
     });
 
     it("keeps every command on P2P when no child model is listed", async () => {
