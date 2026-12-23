@@ -84,6 +84,12 @@ const DEVICE_NOTIFY_FLAG = 0x08;
 export type DeviceNotificationMode = "home" | "away" | "custom1";
 
 /**
+ * Standalone cameras that did not acknowledge their own one-entry Device Control write and kept their
+ * flags, so they stay read only until a run shows otherwise.
+ */
+const READ_ONLY_ACTION_MODELS: ReadonlySet<string> = new Set(["T8400", "T8442", "T8410"]);
+
+/**
  * The serial prefixes the app counts as platform V2: a guard-mode write to one of them is the `1350`
  * set-payload envelope, to any other device the direct frame (see {@link armingCommand}).
  */
@@ -469,7 +475,7 @@ export const ARMING_MEMBERS = {
    * Turn the push notification of the device on `channel` on or off in `mode` (cmd
    * {@link ARMING_CMD.SET_ALL_ACTION}): the station's reported table written back with that one flag
    * changed. A standalone device whose description lists the `arming_config` action, outside the
-   * {@link UNARMED_PREFIXES}, is sent a one-entry
+   * {@link UNARMED_PREFIXES} and not a T8400, T8442 or T8410, is sent a one-entry
    * `{mode_id, devices}` table built from its own flags, for its own channel only. Rejects, sending
    * nothing, where the table does not list `channel`. A write builds on the last one sent for that mode
    * until the device reports a table (`${mode}Action` on a standalone device) 15 s after it, so a second
@@ -510,6 +516,7 @@ export const ARMING_MEMBERS = {
       (!isStationSerial(ctx.serial ?? "") &&
         !!ctx.things &&
         "arming_config" in ctx.things.actions &&
+        !READ_ONLY_ACTION_MODELS.has(ctx.model ?? "") &&
         !UNARMED_PREFIXES.some((p) => (ctx.serial ?? "").startsWith(p))),
   ),
 } as const satisfies Members;

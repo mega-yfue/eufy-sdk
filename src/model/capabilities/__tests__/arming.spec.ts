@@ -309,14 +309,18 @@ describe("arming capability module", () => {
       expect(sent).toEqual([]);
     });
 
-    it("writes where the description lists arming_config, except on a device the app never arms", () => {
+    it("writes where the description lists arming_config, except on the read-only and never-armed devices", () => {
       for (const model of ["T8400", "T8442", "T8410"]) {
         const { acts } = bind<ArmingActions>("arming", { ...t8170, model, things: described(true) }, { read });
         expect(acts.deviceNotification!("home", 0), model).toBe(true);
-        expect(acts.setDeviceNotification, model).toBeDefined();
-        const readOnly = bind<ArmingActions>("arming", { ...t8170, model, things: described(false) }, { read });
-        expect(readOnly.acts.setDeviceNotification, model).toBeUndefined();
+        expect(acts.setDeviceNotification, model).toBeUndefined();
       }
+      expect(
+        bind<ArmingActions>("arming", { ...t8170, things: described(true) }, { read }).acts.setDeviceNotification,
+      ).toBeDefined();
+      expect(
+        bind<ArmingActions>("arming", { ...t8170, things: described(false) }, { read }).acts.setDeviceNotification,
+      ).toBeUndefined();
       const chime = { ...t8170, model: "T8026", serial: "T8026P0000000000", things: described(true) };
       expect(bind<ArmingActions>("arming", chime, { read }).acts.setDeviceNotification).toBeUndefined();
       const bare = bind<ArmingActions>("arming", { ...t8170, things: undefined }, { read }).acts;
