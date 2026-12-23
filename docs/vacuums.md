@@ -271,7 +271,5 @@ mower?.network; // "None" | "Wifi" | "Cellular"
 | `gpsAntiTheft`           | 140        | `boolean`     | GPS anti-theft on                   |
 | `sparseLawnOptimization` | 141        | `boolean`     | sparse-lawn optimisation on         |
 
-`mapSaveProgress`, `workAngleEnabled`, `workAngle`, `network` and `gpsAntiTheft` are read on the E15 only.
-
 Mowing activity, the map and the mowing session's progress travel in protobuf data points whose layout
 is not yet decoded, so they are not exposed.

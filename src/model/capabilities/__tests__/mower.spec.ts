@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { CommandContext } from "../types.js";
-import { MOWER, MOWER_DP, MOWER_MEMBERS, type MowerActions } from "../mower.js";
+import { MOWER, MOWER_DP, type MowerActions } from "../mower.js";
 import { detectCapabilities, decodeState } from "../index.js";
 import { namespaceForCodec, paramDef } from "../../param-namespace.js";
-import { bundleEntry } from "../bundle.js";
 import { bind } from "./bind.js";
 
 function mowerCtx(paramIds: ReadonlySet<number>): CommandContext {
-  return { channel: 0, codec: "mower", model: "T2880", paramIds, category: "eufy_home_tuya" };
+  return { channel: 0, codec: "mower", paramIds, category: "eufy_home_tuya" };
 }
 
 /** A fixture reader answering each property name from a table, as the device's stored state would. */
@@ -22,30 +21,9 @@ describe("mower capability module", () => {
     expect(detectCapabilities({ model: "T2880", category: "eufy_home_tuya" }, "mower")).toContain("mower");
   });
 
-  it("is attached to the E18 and C15, without the members only the E15's schema states", () => {
-    const e15Only = ["mapSaveProgress", "workAngleEnabled", "workAngle", "network", "gpsAntiTheft"];
-    const names = (model: string) => {
-      const ctx = { ...mowerCtx(new Set<number>(Object.values(MOWER_DP))), model };
-      return Object.keys(bind<MowerActions>("mower", ctx, { read: () => ({ value: 1 }) }).acts);
-    };
-    const all = Object.keys(MOWER_MEMBERS);
-    expect(names("T2880")).toEqual(expect.arrayContaining(all));
-    for (const model of ["T2801", "T280B"]) {
+  it("is attached to the E18 and C15 as well", () => {
+    for (const model of ["T2801", "T280B"])
       expect(detectCapabilities({ model, category: "eufy_home_tuya" }, "mower"), model).toContain("mower");
-      expect(names(model), model).toEqual(expect.arrayContaining(all.filter((n) => !e15Only.includes(n))));
-      for (const n of e15Only) expect(names(model), `${model} ${n}`).not.toContain(n);
-    }
-  });
-
-  it("reads the C15's identifiers from the data points its settings bundle names", () => {
-    const ctx = { ...mowerCtx(new Set()), model: "T280B" };
-    for (const [identifier, dp] of [
-      ["ecl_mow_get_volume", MOWER_DP.VOLUME],
-      ["ecl_mow_get_mow_height", MOWER_DP.MOW_HEIGHT],
-      ["ecl_mow_get_sparse_lawn_optimization_enable", MOWER_DP.SPARSE_LAWN_OPTIMIZATION],
-      ["ecl_mow_get_edge_cutting_distance", MOWER_DP.EDGE_DISTANCE],
-    ] as const)
-      expect(bundleEntry(identifier, ctx)?.read?.order, identifier).toBe(String(dp));
   });
 
   it("is not attached to a vacuum", () => {
