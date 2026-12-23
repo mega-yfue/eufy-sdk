@@ -270,7 +270,7 @@ describe("priv1", () => {
     } as never);
     const client = new RtcSignalClient({ sn: SN, did: "XXXXXXX-000000-XXXXX", lic: "AAAAAA", host: "127.0.0.1" });
     client.sessionKey = KEY;
-    const channel = priv1(client, { sn: SN, version: 1, flag: 3 });
+    const channel = priv1(client, { sn: SN, version: 1, flag: 1 });
     const uuid = sent[0]!.p.body.toString("latin1", 6, 42);
     const station = (kind: number, json: object, status = 0) => {
       const h = rtcHeader({ kind, sn: SN, seq: 42, route: 9, ts: TS });

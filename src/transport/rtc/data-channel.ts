@@ -354,7 +354,7 @@ const RESEND: [type: string, ms: number, below: number, after: number][] = [
 ];
 
 /**
- * Place a PRIV1 call and run its data channel as the app does. `flag` is the call's `sdp_info` byte 2 (3 with the
+ * Place a PRIV1 call and run its data channel as the app does. `flag` is the call's `sdp_info` byte 2 (1 with the
  * Multi KCP type of {@link kcpMulti}, else 0); `version` the firmware with its dots removed; `counter` the device's
  * command counter; `answered` runs on the call's 200. The call's 100 or 200 `turn` is the TURN server (port 3478 when it has none); on the 200 the libjuice agent ({@link IceAgent} `juice`) gathers with the
  * call's own ufrag and pwd on both sides. Each local candidate of slot `n − 1` (n < 9) goes out as INFO
