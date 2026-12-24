@@ -72,8 +72,18 @@ describe("audio capability module", () => {
     expect(sent).toEqual([
       buildCommand("microphone", false, c),
       buildCommand("speaker", true, c),
-      { kind: "set-param", stationAccount: true, param: 1230, value: 40, channel: 3 },
+      { kind: "set-param", param: 1230, value: 40, channel: 3 },
     ]);
+  });
+
+  it("keeps the member account on 1230 where the product's bundle writes the volume another way", () => {
+    expect(buildCommand("volume", 40, at(3, "T84A1", { things: things("speaker_volume") }))).toEqual({
+      kind: "set-param",
+      stationAccount: true,
+      param: 1230,
+      value: 40,
+      channel: 3,
+    });
   });
 
   it("offers each camera control only where the product's description lists it", () => {

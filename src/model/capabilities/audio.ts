@@ -1,7 +1,7 @@
 import { isHomeBase, HOMEBASE_TYPES } from "../device-family.js";
-import { setScalar, setPayload, isCameraCodec, hasCapability, percentToLevel } from "./access.js";
+import { setPayload, isCameraCodec, hasCapability, percentToLevel } from "./access.js";
 import { described } from "./thing-description.js";
-import { bundled, wired } from "./bundle.js";
+import { bundled, scalarAsBundled, wired } from "./bundle.js";
 import { propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule } from "./types.js";
 
@@ -88,7 +88,7 @@ export const AUDIO_MEMBERS = {
     max: 100,
     intentNames: ["volume"],
     description: "Speaker volume 0..100 (1230 DOORBELL_AUDIO_VOLUME).",
-    write: (v, ctx) => setScalar(AUDIO_CMD.SPEAKER_VOLUME, Number(v), ctx),
+    write: (v, ctx) => scalarAsBundled("speaker_volume", AUDIO_CMD.SPEAKER_VOLUME, Number(v), ctx),
   },
   /** Record audio with video, written and read with each param's polarity as the product's bundle states it. */
   audioRecording: {

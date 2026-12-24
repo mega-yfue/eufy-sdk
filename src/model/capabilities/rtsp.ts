@@ -1,6 +1,7 @@
 import type { Command } from "../../core/contracts.js";
 import { asBool, enumLabels } from "../../core/util.js";
-import { setJson, setPayload, setScalar } from "./access.js";
+import { setJson, setPayload } from "./access.js";
+import { scalarAsBundled } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { CapabilityModule, CommandContext, DecodedState, InboundSignal } from "./types.js";
 
@@ -106,7 +107,7 @@ export type RtspActions = Surface<typeof RTSP_MEMBERS>;
 
 /** The RTSP publish switch, both directions — a plain scalar on both topologies, settled on the device's answer. */
 function publishCommand(on: boolean, ctx: CommandContext): Command {
-  return setScalar(RTSP_PARAM.STREAM_SWITCH, on ? 1 : 0, ctx);
+  return scalarAsBundled("nas_stream_switch", RTSP_PARAM.STREAM_SWITCH, on ? 1 : 0, ctx);
 }
 
 /**

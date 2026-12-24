@@ -81,6 +81,17 @@ describe("rtsp capability module", () => {
     );
   });
 
+  it("sends the publish switch under the admin account only where the product's bundle sends 1145", async () => {
+    const switched = async (model: string) => {
+      const { acts, sent } = bind<RtspActions>("rtsp", { ...ctx, model });
+      await acts.publish!();
+      return sent[0];
+    };
+    const frame = { kind: "set-param", param: RTSP_PARAM.STREAM_SWITCH, value: 1, channel: 2 };
+    expect(await switched("T8140")).toEqual(frame);
+    expect(await switched("T8213")).toEqual({ ...frame, stationAccount: true });
+  });
+
   it("builds the auth setting for a HomeBase-attached camera; enforcement belongs to the RTSP endpoint", async () => {
     const attached = { ...ctx, homeBaseAttached: true } as CommandContext;
     const { acts: actions, sent } = bind<RtspActions>("rtsp", attached);
