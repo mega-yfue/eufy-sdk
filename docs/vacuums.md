@@ -261,14 +261,11 @@ mower?.network; // "None" | "Wifi" | "Cellular"
 | `stationUsedTime`        | 125        | `minutes`     | total base-station use              |
 | `bladeUsedTime`          | 126        | `minutes`     | total cutting-blade use             |
 | `edgeTrim`               | 128        | `boolean`     | edge trimming on                    |
-| `workAngleEnabled`       | 130        | `boolean`     | a fixed mowing angle is in use      |
-| `workAngle`              | 131        | `degrees`     | the mowing angle, -90 to 90         |
 | `smartNoGoZones`         | 132        | `boolean`     | smart no-go zones on                |
 | `birdViewCapture`        | 133        | `boolean`     | bird's-eye-view capture on          |
 | `network`                | 134        | `enum`        | the network link in use             |
 | `cellularEnabled`        | 137        | `boolean`     | cellular link enabled               |
 | `edgeDistance`           | 139        | `millimetres` | edge-following distance, signed     |
-| `gpsAntiTheft`           | 140        | `boolean`     | GPS anti-theft on                   |
 | `sparseLawnOptimization` | 141        | `boolean`     | sparse-lawn optimisation on         |
 
 Mowing activity, the map and the mowing session's progress travel in protobuf data points whose layout
