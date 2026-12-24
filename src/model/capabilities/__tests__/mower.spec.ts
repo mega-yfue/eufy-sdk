@@ -54,7 +54,6 @@ describe("mower — reads", () => {
         childLock: true,
         rainAutoReturn: false,
         bladeUsedTime: 1200,
-        workAngle: -30,
         edgeDistance: -50,
       }),
     });
@@ -63,8 +62,17 @@ describe("mower — reads", () => {
     expect(acts.childLock).toBe(true);
     expect(acts.rainAutoReturn).toBe(false);
     expect(acts.bladeUsedTime).toBe(1200);
-    expect(acts.workAngle).toBe(-30);
     expect(acts.edgeDistance).toBe(-50);
+  });
+
+  it("exposes no data point the products' settings bundles leave unread", () => {
+    for (const dp of [130, 131, 140]) {
+      expect(
+        MOWER.properties.some((p) => p.paramType === dp),
+        String(dp),
+      ).toBe(false);
+      expect(paramDef("mower", dp), String(dp)).toBeUndefined();
+    }
   });
 
   it("decodes the network link, and answers undefined outside the schema's range", () => {
