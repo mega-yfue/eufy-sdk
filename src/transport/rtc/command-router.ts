@@ -547,7 +547,7 @@ export class RtcCommandRouter {
     await this.loggedIn(sn, st, deadline, signal);
     let data: RtcDataChannel;
     try {
-      const flag = kcpMulti(sn, route.sdkVersion) ? 3 : 0;
+      const flag = kcpMulti(sn, route.sdkVersion) ? 1 : 0;
       if (!st.data) await sleep(Math.max(0, st.sleepUntil - Date.now()), undefined, { signal: deadline });
       data = st.data!;
       if (!data) {
