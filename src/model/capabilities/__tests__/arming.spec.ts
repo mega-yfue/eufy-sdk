@@ -250,7 +250,18 @@ describe("arming capability module", () => {
    * captured: Home 9 (notification + recording), Light Alarm 0x20, custom1 on mode_id 3.
    */
   describe("device notification (captured on a standalone T8170)", () => {
-    const t8170: CommandContext = { ...ctx, model: "T8170", channel: 0 };
+    /** A description listing the Device Control read, and the write where `write` is set. */
+    const described = (write: boolean) =>
+      parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: "T8170" },
+            properties: [{ identifier: "arming_modedetail_devices_rules", access_mode: "R" }],
+            actions: write ? [{ identifier: "arming_config" }] : [],
+          },
+        ],
+      })["T8170"];
+    const t8170: CommandContext = { ...ctx, model: "T8170", channel: 0, things: described(true) };
     const params: Record<string, string> = { homeAction: "41", awayAction: "9", custom1Action: "1" };
     const read = (name: string) => (name in params ? { value: params[name] } : undefined);
 
@@ -260,6 +271,13 @@ describe("arming capability module", () => {
       expect(acts.deviceNotification!("custom1", 0)).toBe(false);
       expect(acts.deviceNotification!("home", 1), "a standalone camera answers only for itself").toBeUndefined();
       expect(bind<ArmingActions>("arming", t8170).acts.deviceNotification!("away", 0)).toBeUndefined();
+    });
+
+    it("offers neither on a station whose description lists them, the T8010 aside", () => {
+      const station: CommandContext = { ...ctx, model: "T8030", serial: "T8030P0000000000", things: described(true) };
+      const { acts } = bind<ArmingActions>("arming", station, { read });
+      expect(acts.deviceNotification).toBeUndefined();
+      expect(acts.setDeviceNotification).toBeUndefined();
     });
 
     it("writes its one entry with only flag 0x08 changed, keeping the Light Alarm bit", async () => {
@@ -291,13 +309,22 @@ describe("arming capability module", () => {
       expect(sent).toEqual([]);
     });
 
-    it("is read only on a standalone model whose write is not confirmed", () => {
-      const { acts } = bind<ArmingActions>("arming", { ...t8170, model: "T8400" }, { read });
-      expect(acts.deviceNotification!("home", 0)).toBe(true);
-      expect(acts.setDeviceNotification).toBeUndefined();
+    it("writes where the description lists arming_config, except on the read-only and never-armed devices", () => {
+      for (const model of ["T8400", "T8442", "T8410"]) {
+        const { acts } = bind<ArmingActions>("arming", { ...t8170, model, things: described(true) }, { read });
+        expect(acts.deviceNotification!("home", 0), model).toBe(true);
+        expect(acts.setDeviceNotification, model).toBeUndefined();
+      }
       expect(
-        bind<ArmingActions>("arming", { ...t8170, model: "T8171" }, { read }).acts.setDeviceNotification,
+        bind<ArmingActions>("arming", { ...t8170, things: described(true) }, { read }).acts.setDeviceNotification,
       ).toBeDefined();
+      expect(
+        bind<ArmingActions>("arming", { ...t8170, things: described(false) }, { read }).acts.setDeviceNotification,
+      ).toBeUndefined();
+      const chime = { ...t8170, model: "T8026", serial: "T8026P0000000000", things: described(true) };
+      expect(bind<ArmingActions>("arming", chime, { read }).acts.setDeviceNotification).toBeUndefined();
+      const bare = bind<ArmingActions>("arming", { ...t8170, things: undefined }, { read }).acts;
+      expect(bare.deviceNotification, "no description, no Device Control read").toBeUndefined();
     });
   });
 

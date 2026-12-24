@@ -23,7 +23,7 @@ const RESOLVED: ResolvedDevice = {
     { name: "battery", paramType: 163, type: "number", writable: false },
   ],
   name: "vac",
-  source: "model",
+  source: "category",
 };
 
 const spy = (): { logger: Logger; warn: ReturnType<typeof vi.fn> } => {

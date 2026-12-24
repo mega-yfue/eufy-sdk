@@ -84,11 +84,10 @@ const DEVICE_NOTIFY_FLAG = 0x08;
 export type DeviceNotificationMode = "home" | "away" | "custom1";
 
 /**
- * The standalone cameras that take their own Device Control write: cmd 1255 to the camera itself with only
- * its own entry `{mode_id, devices:[{device_channel, action}]}`, the new flags reported back after it.
- * A T8400, T8442 and T8410 do not acknowledge it and keep their flags, so they are read only.
+ * Standalone cameras that did not acknowledge their own one-entry Device Control write and kept their
+ * flags, so they stay read only until a run shows otherwise.
  */
-const STANDALONE_ACTION_MODELS: ReadonlySet<string> = new Set(["T8170", "T8171"]);
+const READ_ONLY_ACTION_MODELS: ReadonlySet<string> = new Set(["T8400", "T8442", "T8410"]);
 
 /**
  * The serial prefixes the app counts as platform V2: a guard-mode write to one of them is the `1350`
@@ -123,9 +122,6 @@ function isPlatformV2(ctx: CommandContext): boolean {
     ctx.deviceType === DeviceType.INDOOR_8W11
   );
 }
-
-/** The standalone cameras whose own flags are read: the two above plus the three that stay read only. */
-const STANDALONE_READ_MODELS: ReadonlySet<string> = new Set([...STANDALONE_ACTION_MODELS, "T8400", "T8442", "T8410"]);
 
 /**
  * A device's own flags for `mode`, as its params report them: Home on 1225, Away on 1239, custom1 on 1148,
@@ -454,8 +450,9 @@ export const ARMING_MEMBERS = {
   /**
    * Whether the device on `channel` sends a push notification in `mode`: its {@link DEVICE_NOTIFY_FLAG}
    * in the action table the station reports for that mode. `undefined` where the station reports no table
-   * or the table does not list `channel`. A standalone camera answers from its own 1225/1239/1148 flags,
-   * for its own channel only. A device's channel is `EufyDevice.channel`.
+   * or the table does not list `channel`. A standalone device, not a station, whose description lists
+   * `arming_modedetail_devices_rules` answers from its own 1225/1239/1148 flags, for its own channel only.
+   * A device's channel is `EufyDevice.channel`.
    */
   deviceNotification: method(
     ({ ctx, read }) =>
@@ -469,17 +466,20 @@ export const ARMING_MEMBERS = {
         return typeof action === "number" ? (action & DEVICE_NOTIFY_FLAG) !== 0 : undefined;
       },
     "Whether the device on a channel sends a push notification in a guard mode (home/away/custom1).",
-    (ctx) => ctx.model === "T8010" || STANDALONE_READ_MODELS.has(ctx.model ?? ""),
+    (ctx) =>
+      ctx.model === "T8010" ||
+      (!isStationSerial(ctx.serial ?? "") && !!ctx.things?.properties.arming_modedetail_devices_rules),
   ),
 
   /**
    * Turn the push notification of the device on `channel` on or off in `mode` (cmd
    * {@link ARMING_CMD.SET_ALL_ACTION}): the station's reported table written back with that one flag
-   * changed. A standalone camera is sent a one-entry `{mode_id, devices}` table built from its own flags,
-   * for its own channel only. Rejects, sending nothing, where the table does not list `channel`. A write
-   * builds on the last one sent for that mode until the device reports a table (`${mode}Action` on a
-   * standalone camera) 15 s after it, so a second write does not revert it; a write whose dispatch
-   * rejects is not built on.
+   * changed. A standalone device whose description lists the `arming_config` action, outside the
+   * {@link UNARMED_PREFIXES} and not a T8400, T8442 or T8410, is sent a one-entry
+   * `{mode_id, devices}` table built from its own flags, for its own channel only. Rejects, sending
+   * nothing, where the table does not list `channel`. A write builds on the last one sent for that mode
+   * until the device reports a table (`${mode}Action` on a standalone device) 15 s after it, so a second
+   * write does not revert it; a write whose dispatch rejects is not built on.
    */
   setDeviceNotification: method(
     ({ ctx, sink, read }) => {
@@ -511,7 +511,13 @@ export const ARMING_MEMBERS = {
       };
     },
     "Turn the push notification of the device on a channel on or off in a guard mode (home/away/custom1).",
-    (ctx) => ctx.model === "T8010" || STANDALONE_ACTION_MODELS.has(ctx.model ?? ""),
+    (ctx) =>
+      ctx.model === "T8010" ||
+      (!isStationSerial(ctx.serial ?? "") &&
+        !!ctx.things &&
+        "arming_config" in ctx.things.actions &&
+        !READ_ONLY_ACTION_MODELS.has(ctx.model ?? "") &&
+        !UNARMED_PREFIXES.some((p) => (ctx.serial ?? "").startsWith(p))),
   ),
 } as const satisfies Members;
 
@@ -532,7 +538,14 @@ export const ARMING: CapabilityModule = {
   properties: propertiesOf(ARMING_MEMBERS),
   // A reported guard-mode param is the proof; every station-codec device also owns an
   // arming surface as part of its baseline.
-  detection: { evidenceParams: [ARMING_CMD.SET_ARMING], codecs: ["station"] },
+  detection: {
+    evidenceParams: [ARMING_CMD.SET_ARMING],
+    codecs: ["station"],
+    detect: (rec) =>
+      rec.things !== undefined &&
+      "arming_selected_mode" in rec.things.properties &&
+      !UNARMED_PREFIXES.some((p) => (rec.model ?? "").startsWith(p)),
+  },
   ownedByStation: true,
   emits: [MODE_CHANGED],
   /**

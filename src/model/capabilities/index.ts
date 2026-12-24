@@ -822,7 +822,7 @@ export interface DeviceActionMap {
   ptz: PtzActions;
   /** Floodlight/spotlight: `on`/`off`/`set`, `setBrightness`/`setColorTemp`/`setEnabled`, `setAutoSpotlight`. */
   light: LightActions;
-  /** eufy_life smart light (T8L0x): `on`/`off`, `setBrightness`, T8L02 `setColor`, `setEffect(lightId)`. */
+  /** eufy_life smart light (T8L0x): `on`/`off`, `setBrightness`, `setColor`, `setEffect(lightId)`. */
   smartLight: SmartLightActions;
   /** Camera: `on`/`off`, privacy, status LED; `snapshot`/`live`/`record` when bound to a live client. */
   camera: CameraActions;

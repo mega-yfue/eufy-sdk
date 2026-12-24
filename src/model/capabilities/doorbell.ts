@@ -9,25 +9,6 @@ import type { CapabilityModule } from "./types.js";
 import type { MediaProvider } from "../../core/contracts.js";
 
 /**
- * The app's doorbell device types (`TYPE_DEVICE_DOORBELL` 5, `TYPE_DEVICE_BATTERY_DOORBELL` 7,
- * `TYPE_DEVICE_BATTERY_DOORBELL_SMALL` 16, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8213` 91,
- * `TYPE_DEVICE_DOORBELL_DUAL_8203` 93, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8214` 94, and the C30/C31
- * `BATTERY_DOORBELL_C30` 95 / `BATTERY_DOORBELL_C31` 96, whose ring arrives as `PRESS_DOORBELL`), and the Video
- * Smart Lock S330 (`LOCK_8530`), whose button press arrives as `PRESS_DOORBELL`.
- */
-const DOORBELL_TYPES: number[] = [
-  DeviceType.DOORBELL,
-  DeviceType.BATTERY_DOORBELL,
-  DeviceType.BATTERY_DOORBELL_2,
-  DeviceType.BATTERY_DOORBELL_PLUS,
-  DeviceType.DOORBELL_SOLO,
-  DeviceType.BATTERY_DOORBELL_PLUS_E340,
-  DeviceType.BATTERY_DOORBELL_C30,
-  DeviceType.BATTERY_DOORBELL_C31,
-  DeviceType.LOCK_8530,
-];
-
-/**
  * The P2P **feature-command ids** this doorbell capability drives. Capability-owned wire vocabulary
  * (transport forwards `cmd.param` opaquely; full id→name catalog in the generated
  * `transport/p2p/commands.ts`).
@@ -306,11 +287,12 @@ export const DOORBELL: CapabilityModule = {
   properties: propertiesOf(DOORBELL_MEMBERS),
   /**
    * Doorbells self-report no param of their own (the 1702-1719 settings also arrive from eufyCams), so a
-   * doorbell is one of {@link DOORBELL_TYPES} or a product whose description lists the ring notification
-   * switch `notification_ring_onoff`. Never the device's name: that is what its owner typed.
+   * doorbell is a product whose description lists the ring notification switch `notification_ring_onoff`,
+   * as the app's settings decide it, or the video lock T8530, whose description lists no bell but whose
+   * button press arrives as `PRESS_DOORBELL`. Never the device's name: that is what its owner typed.
    */
   detection: {
-    deviceTypes: DOORBELL_TYPES,
+    deviceTypes: [DeviceType.LOCK_8530],
     detect: (rec) => rec.things !== undefined && "notification_ring_onoff" in rec.things.properties,
   },
   /**

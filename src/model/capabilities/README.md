@@ -46,8 +46,8 @@ detection: {
 },
 ```
 
-Static and dynamic **coexist**: `ptz` detects SoloCam dynamically (preset params) and
-Indoor-PT statically (`deviceTypes`). All hardcoded id/type assignments live in the capability
+Static and dynamic **coexist**: `motion` detects a camera dynamically and the motion sensors
+statically (`deviceTypes`). All hardcoded id/type assignments live in the capability
 files — not in `classify.ts`/`registry.ts`. (`classify.ts` keeps only codec _routing_ — which
 wire protocol a `deviceType` speaks — a separate axis.)
 

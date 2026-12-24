@@ -543,7 +543,7 @@ export const CAMERA: CapabilityModule = {
   members: CAMERA_MEMBERS,
   properties: propertiesOf(CAMERA_MEMBERS),
   /** Every camera-codec device has the power/privacy surface. */
-  detection: { codecs: ["camera"] },
+  detection: { codecs: ["camera"], detect: (rec) => isVideoSmartLock(rec) },
   /** The sound (3105) and crying (3104) pushes, each claimed on the product's thing property for it. */
   events: [
     {

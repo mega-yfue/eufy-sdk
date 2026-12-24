@@ -317,7 +317,7 @@ describe("Device.describe — the manifest a caller renders from", () => {
     expect(m.bound).toBe(false);
     expect(m.details).toEqual([]);
     expect(m.capabilities).toEqual(dev.capabilities);
-    expect(m).toMatchObject({ sn: "T8000P0000000000", codec: "camera", source: "model" });
+    expect(m).toMatchObject({ sn: "T8000P0000000000", codec: "camera", source: "category" });
   });
 
   it("describes what the device installed once it is bound", () => {

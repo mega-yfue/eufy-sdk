@@ -1,6 +1,5 @@
 import { cameraPowerTier } from "../battery.js";
 import { Device } from "../../device.js";
-import { resolveDevice } from "../../registry.js";
 import { bind } from "./bind.js";
 import { EufyMega } from "../../../client/eufy-mega.js";
 import type { CameraActions } from "../camera.js";
@@ -163,9 +162,8 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(seen).toEqual(["wired", "wired"]);
   });
 
-  it("resolves by name and withholds the sentinel battery level", () => {
+  it("withholds the sentinel battery level", () => {
     const record = { deviceType: 30, model: "T84A1", params: { 1101: "100" }, things: described("T84A1") };
-    expect(resolveDevice(record).name).toBe("Wall Light Cam S100");
     const dev = Device.fromRecord(SN, record);
     expect(dev.getProperty("battery")).toBeUndefined();
   });

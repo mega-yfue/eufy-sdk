@@ -291,7 +291,10 @@ export const CONTACT: CapabilityModule = {
   members: CONTACT_MEMBERS,
   properties: propertiesOf(CONTACT_MEMBERS),
   /** A reported entry-sensor contact param (1550) is the proof of a contact sensor. */
-  detection: { evidenceParams: [CONTACT_CMD.STATUS] },
+  detection: {
+    evidenceParams: [CONTACT_CMD.STATUS],
+    detect: (rec) => rec.things !== undefined && "sensor_door_status" in rec.things.properties,
+  },
   /**
    * Inbound `contactState`: the contact param changing on a cloud poll, and the FCM door-sensor push
    * (`CusPushEvent.DOOR_SENSOR`), whose state is the single-letter `e`.

@@ -48,7 +48,7 @@ describe("doorbell actions", () => {
 
   it("installs playQuickResponse on every doorbell except the models with no 1706 frame shown", () => {
     const has = (model: string) => "playQuickResponse" in bind<DoorbellActions>("doorbell", { ...ctx, model }).acts;
-    for (const m of ["T8210", "T8213", "T8214", "T8222"]) expect(has(m)).toBe(true);
+    for (const m of ["T8210", "T8213", "T8214", "T8222", "T8531"]) expect(has(m)).toBe(true);
     for (const m of ["T8223", "T8224", "T85V0", "T85M0", "T8530"]) expect(has(m)).toBe(false);
   });
 
@@ -90,6 +90,7 @@ describe.each([
   ["T85V0", 203, "camera", [], true],
   ["T85M0", undefined, "camera", ["setChimeSwitch", "setDingdongRingtone", "setDingdongVolume"], true],
   ["T8530", 55, "lock", [], false],
+  ["T8531", undefined, "lock", [], true],
 ] as const)("%s: binds the doorbell setting writes its bundle sends", (model, deviceType, codec, setters, ringtone) => {
   const dev: CommandContext = {
     channel: 0,
