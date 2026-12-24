@@ -37,7 +37,7 @@ import {
 import type { Logger } from "../../core/logger.js";
 import { GET_PARAMS_BODY, speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
-import { P2PDataType, parseDataFrameHeader } from "../p2p/codec.js";
+import { P2PDataType, parseDataFrameHeader, readNullTerminatedString } from "../p2p/codec.js";
 import { CommandType } from "../p2p/commands.js";
 import { decodeFrame } from "../p2p/frame.js";
 import type { P2PFrame } from "../p2p/p2p-session.js";
@@ -603,7 +603,7 @@ export class RtcCommandRouter {
     const send = (data: RtcDataChannel) => data.command(1350, json, STATION_CHANNEL).catch(() => undefined);
     return this.read(route, [cmd], send, opts, (body) => {
       try {
-        return pick(JSON.parse(body.toString()) as Record<string, unknown>);
+        return pick(JSON.parse(readNullTerminatedString(body)) as Record<string, unknown>);
       } catch (e) {
         if (e instanceof SyntaxError) return undefined;
         throw e;

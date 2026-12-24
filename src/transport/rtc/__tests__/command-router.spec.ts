@@ -174,6 +174,18 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("reads a table from a 1306 notify whose JSON ends in a NUL", async () => {
+    const { router, data } = layers();
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction } = JSON.parse(body as string).payload;
+      const reply = Buffer.from(JSON.stringify({ transaction, data: [{ id: 1 }] }) + "\0");
+      queueMicrotask(() => data.emit("notify", 1306, reply, head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readTable(ROUTE, "synthetic_table", { timeoutMs: 100 })).resolves.toEqual([{ id: 1 }]);
+    router.close();
+  });
+
   it("hands every station notify on the data channel to the inbound path as a P2P frame, its params lifted", async () => {
     const onFrame = vi.fn();
     const { router, data } = layers(onFrame);
