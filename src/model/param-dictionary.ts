@@ -1508,14 +1508,6 @@ export const MOWER_PARAMS: Record<number, ParamDef> = {
     name: "edgeTrim",
     type: "bool",
   },
-  130: {
-    name: "workAngleEnabled",
-    type: "bool",
-  },
-  131: {
-    name: "workAngle",
-    type: "number",
-  },
   132: {
     name: "smartNoGoZones",
     type: "bool",
@@ -1535,10 +1527,6 @@ export const MOWER_PARAMS: Record<number, ParamDef> = {
   139: {
     name: "edgeDistance",
     type: "number",
-  },
-  140: {
-    name: "gpsAntiTheft",
-    type: "bool",
   },
   141: {
     name: "sparseLawnOptimization",
