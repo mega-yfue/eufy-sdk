@@ -3,11 +3,11 @@ import { DeviceType } from "../../model/device-types.js";
 import { EufyMega } from "../eufy-mega.js";
 
 /**
- * `readStationTable`, `readStationImage` and `readStationStorage` resolve which station, which transport
- * and which account id, and hand the read to that transport, which owns assembling the reply and is
- * specced with it. These cover the facade's half: a station on an RTC route reads over its data channel,
- * a table on any other station over its P2P session, an image only on an RTC route, a storage report only
- * on a T8030, and all refuse a station they cannot name.
+ * `readStationTable`, `readStationHistory`, `readStationImage` and `readStationStorage` resolve which
+ * station, which transport and which account id, and hand the read to that transport, which owns assembling
+ * the reply and is specced with it. These cover the facade's half: a station on an RTC route reads over its
+ * data channel, a table on any other station over its P2P session, an image only on an RTC route, a storage
+ * report and a day of history only on a T8030, and all refuse a station they cannot name.
  */
 const HUB = "T8010P0000000000";
 const T9000 = "T9000P0000000001";
@@ -34,7 +34,8 @@ function harness(opts: { signedOut?: true; session?: null; member?: Record<strin
   Object.defineProperty((eufy as unknown as { mega: object }).mega, "auth", { get: () => auth });
   const readDatabase = vi.fn().mockResolvedValue(ROWS);
   const readStorageInfo = vi.fn().mockResolvedValue(STORAGE);
-  const session = opts.session === null ? null : { readDatabase, readStorageInfo };
+  const readRecordDay = vi.fn().mockResolvedValue({ rows: ROWS, complete: true });
+  const session = opts.session === null ? null : { readDatabase, readStorageInfo, readRecordDay };
   const internals = eufy as unknown as {
     registry: { list: () => unknown[]; thingsOf: (sn: string) => unknown };
     rtc: { readTable: unknown; readImage: unknown };
@@ -67,7 +68,7 @@ function harness(opts: { signedOut?: true; session?: null; member?: Record<strin
     ensureStation: async () => undefined,
     getSessions: () => new Map(session ? [HUB, HB3].map((sn) => [sn, session]) : []),
   };
-  return { eufy, readDatabase, readStorageInfo, rtcTable, rtcImage };
+  return { eufy, readDatabase, readStorageInfo, readRecordDay, rtcTable, rtcImage };
 }
 
 describe("readStationTable", () => {
@@ -118,6 +119,25 @@ describe("readStationTable", () => {
     const { eufy: sessionless } = harness({ session: null });
     await expect(sessionless.readStationTable(HUB, "history_record_info")).rejects.toThrow(/no P2P session/);
     expect(readDatabase).not.toHaveBeenCalled();
+    expect(rtcTable).not.toHaveBeenCalled();
+  });
+});
+
+describe("readStationHistory", () => {
+  it("reads a T8030's day over its P2P session, scoped to the station's admin id", async () => {
+    const { eufy, readRecordDay } = harness();
+    const { signal } = new AbortController();
+    expect(await eufy.readStationHistory(HB3, "20260410", { signal })).toEqual({ rows: ROWS, complete: true });
+    expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", signal });
+  });
+
+  it("refuses an RTC station, a station other than a T8030, and one with no session", async () => {
+    const { eufy, readRecordDay, rtcTable } = harness();
+    await expect(eufy.readStationHistory(T9000, "20260410")).rejects.toThrow(/is an RTC station/);
+    await expect(eufy.readStationHistory(HUB, "20260410")).rejects.toThrow(/is not a T8030/);
+    const { eufy: sessionless } = harness({ session: null });
+    await expect(sessionless.readStationHistory(HB3, "20260410")).rejects.toThrow(/no P2P session/);
+    expect(readRecordDay).not.toHaveBeenCalled();
     expect(rtcTable).not.toHaveBeenCalled();
   });
 });

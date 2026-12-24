@@ -258,6 +258,14 @@ export interface StationReadOptions {
   signal?: AbortSignal;
 }
 
+/** One day of a station's `history_record_info` table, as `EufyMega.readStationHistory` answers it. */
+export interface StationHistory {
+  /** The rows as the station shapes them, newest first, each `record_id` once. */
+  rows: unknown[];
+  /** False when the station's pages stopped before the start of the day, so older rows can be missing. */
+  complete: boolean;
+}
+
 /**
  * A single semantic event tagged with its name — the payload of the catch-all `"event"` listener.
  * A discriminated union over {@link DeviceEventMap}, so switching on `e.eventName` narrows `e` to that
