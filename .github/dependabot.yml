@@ -8,7 +8,7 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    target-branch: beta-0.7.0
+    target-branch: beta-0.8.0
     schedule:
       interval: weekly
     cooldown:
@@ -18,7 +18,7 @@ updates:
   # burying a runtime one, which is the update that actually deserves a read.
   - package-ecosystem: npm
     directory: /
-    target-branch: beta-0.7.0
+    target-branch: beta-0.8.0
     schedule:
       interval: weekly
     cooldown:
@@ -31,7 +31,7 @@ updates:
   # tree — so it needs its own entry.
   - package-ecosystem: npm
     directory: /docs
-    target-branch: beta-0.7.0
+    target-branch: beta-0.8.0
     schedule:
       interval: weekly
     cooldown:
