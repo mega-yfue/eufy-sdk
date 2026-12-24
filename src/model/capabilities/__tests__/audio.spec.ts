@@ -72,7 +72,7 @@ describe("audio capability module", () => {
     expect(sent).toEqual([
       buildCommand("microphone", false, c),
       buildCommand("speaker", true, c),
-      { kind: "set-param", stationAccount: true, param: 1230, value: 40, channel: 3 },
+      { kind: "set-param", param: 1230, value: 40, channel: 3 },
     ]);
   });
 
