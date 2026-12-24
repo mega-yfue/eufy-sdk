@@ -1,4 +1,10 @@
-import { conditionsPass, parseThingsList, resolveThing } from "../thing-description.js";
+import {
+  conditionsPass,
+  parseThingsList,
+  resolveThing,
+  type ThingDescription,
+  type ThingFacts,
+} from "../thing-description.js";
 import { readFileSync } from "node:fs";
 import { resolvedEnum } from "../members.js";
 
@@ -249,7 +255,52 @@ describe("conditionsPass", () => {
     );
     expect(field("device_power_supply_mode", "=", "1", { 6445: "" }), "an empty param is 1").toBe(true);
     expect(field("ai_empower", "=", "", {}), "an unreported param compares an empty value").toBe(true);
-    expect(field("view_mode", "=", "", { 1299: "1" }), "an identifier with no derivation, the same").toBe(true);
+    expect(field("unlisted_field", "=", "", { 1299: "1" }), "an identifier with no derivation, the same").toBe(true);
+  });
+
+  it("compares an unreported associated field with the property's default, as the app reads it", () => {
+    const described = parseThingsList({
+      things_list: [
+        {
+          profile: { product_code: "T0000" },
+          properties: [
+            {
+              identifier: "some_mode",
+              data_type: {
+                type: "enum",
+                specs: {
+                  defaultValue: "9",
+                  eunmList: [
+                    { value: "0", isDefault: 0 },
+                    { value: "2", isDefault: 1 },
+                  ],
+                },
+              },
+            },
+            { identifier: "no_default_mode", data_type: { type: "enum", specs: { eunmList: [{ value: "3" }] } } },
+            { identifier: "some_flag", data_type: { type: "bool", specs: { defaultValue: "true" } } },
+            { identifier: "ai_empower", data_type: { type: "int", specs: { defaultValue: "1" } } },
+            {
+              identifier: "gated_flag",
+              data_type: { type: "bool", specs: { defaultValue: "true" } },
+              available_conditions: {
+                condition_list: [{ conditions: [{ type: "device_sn", qualifier: "RE", value: "^NEVER" }] }],
+              },
+            },
+          ],
+        },
+      ],
+    }).T0000!;
+    const field = (propId: string, v: string, params: Record<number, string> = {}) =>
+      conditionsPass([[c("associated_field", "=", v, propId)]], { serial: "T0000P0000000000", params }, described);
+    expect(field("some_mode", "2"), "an enum's member marked default, not its defaultValue").toBe(true);
+    expect(field("some_mode", "9")).toBe(false);
+    expect(field("no_default_mode", ""), "an enum with no member marked default").toBe(true);
+    expect(field("some_flag", "true"), "a non-enum's defaultValue").toBe(true);
+    expect(field("gated_flag", "true"), "whatever the property's own conditions").toBe(true);
+    expect(field("absent_field", ""), "a property the description does not list").toBe(true);
+    expect(field("ai_empower", "1"), "a derived field not reported").toBe(true);
+    expect(field("ai_empower", "0", { 1299: "0" }), "a reported value over the default").toBe(true);
   });
 
   it("matches a reported param for camera_info", () => {
@@ -346,9 +397,160 @@ describe("resolveThing", () => {
     expect(standalone("2.3.0.0").properties.hidden).toBeUndefined();
     expect(Object.keys(standalone("2.3.0.0").actions)).toEqual(["always"]);
   });
+
+  it("keeps a property whose read conditions fail but reads no value off it (a T8170 below 3.4.0.0)", () => {
+    const t8170 = parseThingsList({
+      things_list: [
+        {
+          profile: { product_code: "T8170" },
+          properties: [
+            prop("is_connect_webrtc", "int", {
+              data_type: { type: "int", specs: { defaultValue: "1" } },
+              read_conditions: cond(
+                { type: "device_version", qualifier: ">=", value: "3.4.0.0" },
+                { type: "device_sn", qualifier: "SE", value: "^.{6}[^2]" },
+                { type: "parent_sn", qualifier: "RE", value: "^(?!T8030).*$" },
+              ),
+            }),
+          ],
+        },
+      ],
+    }).T8170!;
+    const at = (firmwareVersion: string) =>
+      resolveThing(t8170, { serial: "T8170P0000000000", firmwareVersion }).properties.is_connect_webrtc;
+    expect(at("3.3.6.0")).toBeDefined();
+    expect(at("3.3.6.0")?.defaultValue).toBeUndefined();
+    expect(at("3.4.0.0")?.defaultValue).toBe("1");
+  });
 });
 
-describe("a member's thing gives its enum options on the device", () => {
+describe("resolveThing offers zoom where the description's view_mode condition holds", () => {
+  // T8416's view_mode property and set_picture_zoom action, as its description lists them.
+  const t8416 = parseThingsList({
+    things_list: [
+      {
+        profile: { product_code: "T8416" },
+        properties: [
+          {
+            access_mode: "RW",
+            available_conditions: {},
+            data_type: {
+              specs: {
+                eunmList: [
+                  { associatedValue: "0", desc: "Dual", isDefault: 0, value: "0" },
+                  { associatedValue: "12", desc: "Single", isDefault: 1, value: "1" },
+                  { isDefault: 0, value: "" },
+                ],
+              },
+              type: "ienum",
+            },
+            identifier: "view_mode",
+            read_conditions: {},
+          },
+        ],
+        actions: [
+          {
+            available_conditions: {
+              condition_list: [
+                {
+                  conditions: [{ prop_id: "view_mode", qualifier: "=", type: "associated_field", value: "1" }],
+                },
+              ],
+            },
+            identifier: "set_picture_zoom",
+            output_data: { specs: {}, type: "string" },
+          },
+        ],
+      },
+    ],
+  }).T8416!;
+  const zoom = (params: Record<number, string>) =>
+    "set_picture_zoom" in resolveThing(t8416, { serial: "T8416P0000000000", params }).actions;
+
+  it("offers it with 6243 unreported, on the property's default (single view)", () => {
+    expect(zoom({})).toBe(true);
+  });
+
+  it("offers it in single view (6243 = 0) and not in dual view (6243 = 12)", () => {
+    expect(zoom({ 6243: "0" })).toBe(true);
+    expect(zoom({ 6243: "12" })).toBe(false);
+  });
+});
+
+describe("resolveThing leaves out what the app's own lock screens hide", () => {
+  const lock = (code: string, ...identifiers: string[]) =>
+    parseThingsList({
+      things_list: [
+        {
+          profile: { product_code: code },
+          properties: identifiers.map((identifier) => ({ identifier, access_mode: "RW", data_type: { type: "bool" } })),
+        },
+      ],
+    })[code]!;
+  const shows = (td: ThingDescription, identifier: string, facts: ThingFacts) =>
+    identifier in resolveThing(td, facts).properties;
+  const HB = "T8010P0000000000";
+
+  it("T8531 rain mode from MCU 1.2.1.6, a Java string compare", () => {
+    const td = lock("T8531", "smart_lock_rain_mode_switch");
+    const own = (rootfs: string) => ({
+      serial: "T8531P0000000000",
+      stationSerial: "T8531P0000000000",
+      record: { ai_kernel_version: "v2", ai_algor_version: "x1", ai_rootfs_version: rootfs },
+    });
+    expect(shows(td, "smart_lock_rain_mode_switch", own("5"))).toBe(false);
+    expect(shows(td, "smart_lock_rain_mode_switch", own("6"))).toBe(true);
+    const behind = (mcu: string) => ({ serial: "T8531P0000000000", stationSerial: HB, params: { 6621: mcu } });
+    expect(shows(td, "smart_lock_rain_mode_switch", behind("1.2.1.10"))).toBe(false);
+    expect(shows(td, "smart_lock_rain_mode_switch", behind("1.2.2.0"))).toBe(true);
+  });
+
+  it("T85V0 radar rain mode from sub firmware 0.2.4.7, behind a station on 3.6.9.2, numerically", () => {
+    const td = lock("T85V0", "device_rain_mode");
+    const at = (sec: string, station?: string) => ({
+      serial: "T85V0P0000000000",
+      stationSerial: station ? HB : "T85V0P0000000000",
+      stationFirmwareVersion: station,
+      record: { sec_sw_version: sec },
+    });
+    expect(shows(td, "device_rain_mode", at("v0.2.4.10"))).toBe(true);
+    expect(shows(td, "device_rain_mode", at("0.2.4.6"))).toBe(false);
+    expect(shows(td, "device_rain_mode", at("0.2.4.7", "3.6.9.1"))).toBe(false);
+    expect(shows(td, "device_rain_mode", at("0.2.4.7", "3.6.10.0"))).toBe(true);
+  });
+
+  it("T85V0 rear screen from firmware 1.1.3.5 on param 6492, below it by serial", () => {
+    const td = lock("T85V0", "smart_lock_set_back_screen");
+    const at = (firmwareVersion: string, serial = "T85V0P0000000000", on?: string) =>
+      shows(td, "smart_lock_set_back_screen", { serial, firmwareVersion, params: on ? { 6492: on } : {} });
+    expect(at("1.1.3.4")).toBe(true);
+    expect(at("1.1.3.4", "T85V0P9000000000")).toBe(false);
+    expect(at("1.1.3.5")).toBe(false);
+    expect(at("1.1.3.5", "T85V0P0000000000", "1")).toBe(true);
+    const live = lock("T85V0", "device_live_view_switch");
+    expect(shows(live, "device_live_view_switch", { serial: "T85V0P0000000000", firmwareVersion: "1.1.3.5" })).toBe(
+      false,
+    );
+  });
+
+  it("T8530 loitering detection behind the stations that carry it, else from firmware 1.1.4.0 behind 3.2.0.8h", () => {
+    const td = lock("T8530", "detection_loitering_detection_switch");
+    const at = (stationSerial: string, firmwareVersion = "", stationFirmwareVersion = "") =>
+      shows(td, "detection_loitering_detection_switch", {
+        serial: "T8530P0000000000",
+        stationSerial,
+        firmwareVersion,
+        stationFirmwareVersion,
+      });
+    expect(at("T8030P0000000000")).toBe(true);
+    expect(at("T8530P0000000000", "1.1.4.0")).toBe(false);
+    expect(at(HB, "1.1.4.0", "3.2.0.8")).toBe(false);
+    expect(at(HB, "1.1.4.0", "3.2.0.8h")).toBe(true);
+    expect(at(HB, "1.1.3.9", "3.2.0.8h")).toBe(false);
+  });
+});
+
+describe("a member's thing no longer gives its enum options from the description's wire values", () => {
   const member = {
     param: 1,
     type: "number" as const,
@@ -366,15 +568,14 @@ describe("a member's thing gives its enum options on the device", () => {
     data_type: { type: "enum", specs: { eunmList: wire.map((associatedValue) => ({ associatedValue })) } },
   });
 
-  it("takes the first listed identifier the device has, keeping the values the member names", () => {
+  it("keeps the static domain whatever the listed identifier's wire values, the bundle's data deciding", () => {
     expect(enumOf([listed("mode", ["0", "1", "2"]), listed("mode_new", ["2", "0", "7"])])).toEqual({
-      values: { 0: "Off", 2: "High" },
-      dynamic: true,
+      values: member.enumValues,
+      dynamic: false,
     });
-    expect(enumOf([{ identifier: "mode", data_type: { type: "bool" } }]).values, "a bool is 0 and 1").toEqual({
-      0: "Off",
-      1: "Low",
-    });
+    expect(enumOf([{ identifier: "mode", data_type: { type: "bool" } }]).values, "a bool too").toEqual(
+      member.enumValues,
+    );
   });
 
   it("keeps the static domain without a listed property, a named value or an enum", () => {

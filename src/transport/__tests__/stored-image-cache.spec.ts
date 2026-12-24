@@ -312,6 +312,28 @@ describe("StoredImageCache", () => {
     expect(JSON.stringify(warnings)).not.toMatch(/secret|response|https|device/);
   });
 
+  it("names a v8 image as the format of an invalid-image failure, and logs none of its bytes", async () => {
+    const { log, warnings } = logger();
+    const sealed = Buffer.concat([Buffer.from("v8_eufysecurity:T8010P000000000E:\n", "latin1"), Buffer.alloc(200, 7)]);
+    const cache = new StoredImageCache(
+      async () => sealed,
+      log,
+      () => 42,
+    );
+
+    cache.observe("device-v8", "https://example.invalid/v8");
+    await flush();
+
+    expect(await reasonOf(cache, "device-v8")).toBe("invalid-image");
+    expect(warnings).toEqual([
+      [
+        "[stored-snapshot-cache] candidate failed",
+        { class: "invalid-image", format: "v8", observedAt: 42, retained: false },
+      ],
+    ]);
+    expect(JSON.stringify(warnings)).not.toMatch(/T8010|eufysecurity/);
+  });
+
   it("names the download failure when the error carries this SDK's own tag", async () => {
     vi.useFakeTimers();
     const { log, warnings } = logger();

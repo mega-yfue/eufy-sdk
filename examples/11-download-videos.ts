@@ -1,5 +1,6 @@
 /**
- * Example 11 — page a HomeBase 2 or HomeBase 3 archive and download elementary video/audio streams.
+ * Example 11 — page a HomeBase 2, HomeBase 3 or standalone Wall Light Cam S100 archive and download elementary
+ * video/audio streams. For the camera, pass its own serial as `<stationSn>`.
  * Build first, then run: node examples/11-download-videos.ts <stationSn> [flags]
  * --list; --count N (default 20); --from YYYYMMDD; --to YYYYMMDD; --out DIR.
  * The end date is exclusive. Muxing the saved H.264 or H.265 and ADTS AAC is the caller's job.
@@ -15,6 +16,7 @@ interface Row {
   storage_path: string;
   start_time: string;
   cipher_id: number;
+  account?: string;
   frame_num: number;
 }
 
@@ -70,7 +72,7 @@ async function main(): Promise<void> {
       if (!camera?.downloadRecording) throw new Error("camera recording download unavailable");
       const recording = path.posix.parse(row.storage_path).name;
       const cipherId = row.cipher_id > 0xffffff ? row.cipher_id & 0xff : row.cipher_id;
-      const clip = await camera.downloadRecording({ recording, cipherId });
+      const clip = await camera.downloadRecording({ recording, cipherId, cipherUserId: row.account });
       const name = path.join(outDir, `${row.record_id}_${recording}`);
       await writeFile(`${name}.${clip.codec ?? "video"}`, clip.video);
       if (clip.audio) await writeFile(`${name}.aac`, clip.audio);

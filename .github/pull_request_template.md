@@ -10,7 +10,8 @@ a new pull request; this one keeps its commits and its discussion. See CONTRIBUT
 ## Who needs this
 
 <!--
-The user, issue or device run that hits the problem today, and what happens without this change.
+The user, issue or device run that hits the problem today, or, from a code owner, the current
+app's behaviour the SDK lacks (traced in its code), and what happens without this change.
 A synthetic test alone is not a need. No answer here means the pull request is not ready.
 -->
 

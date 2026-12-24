@@ -51,16 +51,17 @@ const ALL_CAPS: readonly Capability[] = MODULES.map((m) => m.capability);
 
 /**
  * Describe the bound objects of a synthetic device. By default it HAS every capability; pass `caps` to
- * bind a realistic subset (e.g. a plain camera, where a lock would suppress the battery `level` read).
+ * bind a realistic subset (e.g. a plain camera without a lock).
  */
 const describeAll = (
   paramIds: Set<number>,
   caps: readonly Capability[] = ALL_CAPS,
   media?: MediaProvider,
+  model?: string,
 ): ReturnType<typeof describeCapabilities> =>
   describeCapabilities(
     buildActions(caps, {
-      ctx: { ...ctxWith(paramIds), capabilities: new Set(caps) },
+      ctx: { ...ctxWith(paramIds, model), capabilities: new Set(caps) },
       sink,
       read: () => undefined,
       media,
@@ -93,6 +94,20 @@ const tableReads = (m: CapabilityModule, paramIds: Set<number>): string[] =>
 
 describe("describeCapabilities — enumeration of the live bound objects", () => {
   it("describes only the alarm-output members installed for each verified siren family", () => {
+    const alarm = (model: string, values: string[]) =>
+      parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: model },
+            properties: [
+              {
+                identifier: "set_alarm_type",
+                data_type: { type: "ienum", specs: { eunmList: values.map((value) => ({ value, desc: "" })) } },
+              },
+            ],
+          },
+        ],
+      })[model];
     const describeSiren = (ctx: CommandContext) =>
       describeCapabilities(buildActions(["siren"], { ctx, sink, read: () => undefined })).find(
         (entry) => entry.capability === "siren",
@@ -102,9 +117,10 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
       codec: "station",
       deviceType: 0,
       model: "T8010",
-      accountName: "tester",
+      serial: "T8010P0000000001",
       capabilities: new Set(["siren"]),
       paramIds: new Set([1281, 1282]),
+      things: alarm("T8010", ["0", "3"]),
     });
     const camera = describeSiren({
       channel: 1,
@@ -112,15 +128,31 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
       deviceType: 9,
       model: "T8114",
       homeBaseAttached: true,
+      stationSerial: "T8010P0000000009",
       capabilities: new Set(["siren"]),
-      paramIds: new Set([1015]),
+      paramIds: new Set(),
+      things: alarm("T8114", ["0"]),
     });
     const standalone = describeSiren({
       channel: 16,
       codec: "sensor",
       deviceType: 123,
+      model: "T90R0",
       capabilities: new Set(["siren"]),
       paramIds: new Set([61008, 1825]),
+      things: alarm("T90R0", ["0"]),
+    });
+    const t8170 = describeSiren({
+      channel: 2,
+      codec: "camera",
+      deviceType: 9,
+      model: "T8170",
+      serial: "T8170P0000000001",
+      homeBaseAttached: true,
+      stationSerial: "T8010P0000000009",
+      capabilities: new Set(["siren"]),
+      paramIds: new Set(),
+      things: alarm("T8170", ["0", "1", "2", "3"]),
     });
     const unverified = describeSiren({
       channel: 0,
@@ -135,12 +167,13 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     expect(homeBase.actions.map((action) => action.name)).toEqual([
       "setAlarmVolume",
       "setAlarmTone",
+      "test",
       "trigger",
       "stop",
     ]);
-    expect(homeBase.actions.find((action) => action.name === "trigger")?.args).toEqual([
-      { name: "seconds", kind: "seconds", min: 1, description: "A positive whole-number duration." },
-    ]);
+    const argsOf = (name: string) => t8170.actions.find((action) => action.name === name)?.args;
+    expect(argsOf("trigger")).toEqual([expect.objectContaining({ name: "types", kind: "enum", values: [0, 1, 2, 3] })]);
+    expect(argsOf("stop")).toEqual([expect.objectContaining({ values: [0, 1, 2, 3], optional: true })]);
     expect(camera.reads).toEqual([]);
     expect(camera.actions.map((action) => action.name)).toEqual(["trigger", "stop"]);
     expect(standalone.reads.map((read) => read.accessor)).toEqual(["active", "volume"]);
@@ -177,15 +210,46 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     });
   });
 
-  it("gives a lock sole ownership of the `battery` property, the battery capability yielding its `level`", () => {
+  it("describes both accessors for a single flat charge on a lock", () => {
     const paramIds = allParams();
     const lockAndBattery = describeAll(paramIds, ["lock", "battery"]);
     const owners = lockAndBattery.flatMap((cap) =>
       cap.reads.filter((r) => r.property === "battery").map((r) => `${cap.accessor}.${r.accessor}`),
     );
-    expect(owners).toEqual(["lock.battery"]);
+    expect(owners.sort()).toEqual(["battery.level", "lock.battery"]);
+    for (const cap of lockAndBattery) {
+      for (const read of cap.reads.filter((r) => r.property === "battery")) {
+        expect(read).toMatchObject({ type: "number", kind: "percent", unit: "%", writable: false });
+      }
+    }
     const battery = lockAndBattery.find((d) => d.capability === "battery")!;
     expect(battery.reads.some((r) => r.accessor === "temperature")).toBe(true);
+  });
+
+  it.each([1101, 6001])("shares the live lock charge from %i with the standard read", (param) => {
+    const ids = ["smart_lock_onoff_status", "battery_value"];
+    const things = parseThingsList({
+      things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
+    }).T0000!;
+    const dev = Device.fromRecord("T0000K0000000000", { model: "T0000", things, params: { [param]: "73" } });
+    const capabilities = new Set(dev.capabilities);
+    dev.bindActions({ channel: 0, codec: dev.codec, things, capabilities, paramIds: new Set([param]) }, sink);
+    expect(dev.lock?.()?.battery).toBe(73);
+    expect(dev.battery?.()?.level).toBe(73);
+    expect(dev.applyParams({ [param]: "0" })).toEqual(["battery"]);
+    expect(dev.lock?.()?.battery).toBe(0);
+    expect(dev.battery?.()?.level).toBe(0);
+  });
+
+  it("keeps the lock read when only the lock is bound", () => {
+    const dev = Device.fromRecord("T0000K0000000000", { model: "T0000", params: { 6000: "4", 6001: "73" } });
+    expect(dev.has("battery")).toBe(false);
+    const lock = describeAll(new Set([6001]), ["lock"]);
+    expect(lock.flatMap((d) => d.reads.map((r) => r.accessor))).toEqual(["battery"]);
+  });
+
+  it("does not use 6001 as a level on non-locks", () => {
+    expect(describeAll(new Set([6001]), ["battery"])[0]?.reads).toEqual([]);
   });
 
   it("describes a reported camera Wi-Fi signal as a read-only scalar without inferred units", () => {
@@ -244,11 +308,11 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
    * a device reporting a value it will not accept back. No member states one today.
    */
   it("points an action at the read whose domain it accepts, rather than restating it", () => {
-    const arming = describeAll(allParams()).find((d) => d.capability === "arming")!;
-    const setMode = arming.actions.find((a) => a.name === "setMode")!;
-    expect(setMode.reflects).toBe("mode");
-    expect(arming.reads.find((r) => r.accessor === setMode.reflects)!.values).toEqual([0, 1, 2, 3, 4, 5, 6, 47, 63]);
-    expect(setMode.args![0].values).toBeUndefined();
+    const doorbell = describeAll(allParams(), ALL_CAPS, undefined, "T8214").find((d) => d.capability === "doorbell")!;
+    const set = doorbell.actions.find((a) => a.name === "setDingdongRingtone")!;
+    expect(set.reflects).toBe("dingdongRingtone");
+    expect(doorbell.reads.find((r) => r.accessor === set.reflects)!.values).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(set.args![0].values).toBeUndefined();
   });
 
   /** An action taking nothing SAYS so, so a caller can offer it as a plain button. */
@@ -270,8 +334,7 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
 
 describe("Device.describe — the manifest a caller renders from", () => {
   // A battery camera, since the record reports a level and the spec below asserts the `level` read
-  // installs. `T8410` is mains-only (see MAINS_CAMERA_MODELS), so that assertion was only true because
-  // the bind context carried no model for the gate to read.
+  // installs.
   const record = { deviceType: 30, model: "T8114", category: "eufy_security", params: { 1101: "88", 1102: "1" } };
   const bound = (): Device => {
     const dev = Device.fromRecord("T8000P0000000000", record);
@@ -285,7 +348,7 @@ describe("Device.describe — the manifest a caller renders from", () => {
     expect(m.bound).toBe(false);
     expect(m.details).toEqual([]);
     expect(m.capabilities).toEqual(dev.capabilities);
-    expect(m).toMatchObject({ sn: "T8000P0000000000", codec: "camera", source: "model" });
+    expect(m).toMatchObject({ sn: "T8000P0000000000", codec: "camera", source: "category" });
   });
 
   it("describes what the device installed once it is bound", () => {

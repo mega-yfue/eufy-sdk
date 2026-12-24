@@ -97,10 +97,9 @@ describe("the station a call resolves", () => {
       const session = connectedSession();
       const sent = vi.fn();
       Object.assign(session, {
-        sendRawLevel2: sent,
+        sendStringPayloadCommand: sent,
         sendSetPayload: sent,
-        sendControlLevel2: sent,
-        sendRawLevel2Bytes: sent,
+        sendBytes: sent,
       });
       const router = routerWithSession(session, {
         deps: {
@@ -121,21 +120,6 @@ describe("the station a call resolves", () => {
         } as never),
       ).rejects.toBeInstanceOf(DeviceChannelUnresolvedError);
       expect(sent).not.toHaveBeenCalled();
-    });
-
-    it("does not hold the station warm for a refused call", async () => {
-      const router = routerWithSession(connectedSession(), {
-        deps: {
-          listDevices: () =>
-            [attached(DEVICE_SN, 1), attached(TWIN, 1), { sn: STATION_SN, stationSn: STATION_SN, raw: {} }] as never,
-        },
-      });
-      const bump = vi.spyOn((router as unknown as { manager: { bumpCommand: () => void } }).manager, "bumpCommand");
-      await router
-        .mediaProviderFor(DEVICE_SN)
-        .live()
-        .catch(() => undefined);
-      expect(bump).not.toHaveBeenCalled();
     });
 
     it("refuses an attached device whose record states no channel, rather than addressing channel 0", async () => {

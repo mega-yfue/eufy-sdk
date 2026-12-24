@@ -2,7 +2,7 @@
  * Device model — public barrel.
  *
  * Data-driven, capability-based device model: one {@link Device} class, behaviour resolved from
- * a {@link CloudRecord} via the 3-tier {@link resolveDevice} (model row → codec → inference).
+ * a {@link CloudRecord} via {@link resolveDevice} (codec → detection).
  *
  * @module model
  */
@@ -10,11 +10,12 @@
 export * from "./types.js";
 export { classify, codecForType, codecFromModel } from "./classify.js";
 export { inferName } from "./infer.js";
-export { MODEL_REGISTRY, resolveDevice } from "./registry.js";
+export { resolveDevice } from "./registry.js";
 export { Device, UNKNOWN_PARAM_PREFIX, type RawParams } from "./device.js";
 export { SECURITY_PARAMS, CLEAN_PARAMS, type ParamDef } from "./param-dictionary.js";
 export { LIFE_PARAMS } from "./life-params.js";
 export { parseCleanRecords, EMPTY_CLEAN_RECORD_PAGE, type CleanRecord, type CleanRecordPage } from "./clean-records.js";
+export type { StationStorage, StationDrive, StationInternalStorage } from "./station-storage.js";
 export {
   parseCleanRecordDetail,
   unwrapCleanRecordBlob,
@@ -27,11 +28,10 @@ export {
   decodeVacuumScheduleCount,
   decodeActiveVacuumScheduleCount,
   VACUUM_SCHEDULE_ACTIONS,
-  VACUUM_SCHEDULE_WEEKDAYS,
   type VacuumSchedule,
   type VacuumScheduleAction,
-  type VacuumScheduleWeekday,
 } from "./vacuum-schedules.js";
+export type { Weekday } from "./weekdays.js";
 export {
   decodeVacuumScenes,
   decodeVacuumSceneCount,

@@ -5,7 +5,7 @@
  * Given a cloud device record, it answers one question: *which wire-protocol family
  * does this device belong to?* — i.e. its {@link Codec} (`station | camera | sensor |
  * lock | keypad`). It also exposes the baseline {@link Capability} set every member of a
- * codec gets for free (before model rows / inference add device-specific extras).
+ * codec gets for free (before detection adds device-specific extras).
  *
  * ## Why it is data-driven (no per-SKU table)
  * eufy assigns every product a numeric **DeviceType** at the cloud, and that number — not
@@ -53,6 +53,7 @@ const STATION_TYPES: ReadonlySet<number> = new Set([
   DeviceType.MINIBASE_CHIME,
   DeviceType.HOMEBASE_MINI,
   DeviceType.NVR_S4_MAX,
+  DeviceType.STATION_T90H1,
 ]);
 
 /**
@@ -86,7 +87,7 @@ const LOCK_TYPES: ReadonlySet<number> = new Set([
 
 /**
  * Sensors — entry/contact, motion, environmental (water/freeze, smoke, siren). NO baseline
- * capability here; the *specific* sensor kind is attached by detection/registry, since the
+ * capability here; the *specific* sensor kind is attached by detection, since the
  * DeviceType alone doesn't always disambiguate (e.g. generic SENSOR).
  */
 const SENSOR_TYPES: ReadonlySet<number> = new Set([
@@ -95,7 +96,12 @@ const SENSOR_TYPES: ReadonlySet<number> = new Set([
   DeviceType.WATER_FREEZE_SENSOR_8920,
   DeviceType.SIREN_SENSOR,
   DeviceType.SMOKE_SENSOR,
+  DeviceType.SMOKE_SENSOR_E20,
+  DeviceType.FLOOD_SENSOR_E20,
+  DeviceType.GLASS_SENSOR_E20,
   DeviceType.SIREN_SENSOR_E20,
+  DeviceType.KEYFOB_E20,
+  DeviceType.PANIC_BUTTON_E20,
   DeviceType.ENTRY_SENSOR_E20,
   DeviceType.PIR_SENSOR_E20,
 ]);
@@ -113,6 +119,9 @@ const TRACKER_TYPES: ReadonlySet<number> = new Set([
   DeviceType.TRACKER_87B4,
   DeviceType.TRACKER_87B5,
 ]);
+
+/** The eufy care sock and its base — the `care` codec, not the camera residual they sit in. */
+const CARE_TYPES: ReadonlySet<number> = new Set([DeviceType.BABYCARE_SOCK, DeviceType.BABYCARE_MONITOR_NO_SCREEN]);
 
 /* -------------------------------------------------------------------------- */
 /*  Primary classifier: DeviceType number -> Codec                            */
@@ -139,6 +148,7 @@ export function codecForType(deviceType: number): Codec | undefined {
   if (SENSOR_TYPES.has(deviceType)) return "sensor";
   if (KEYPAD_TYPES.has(deviceType)) return "keypad";
   if (TRACKER_TYPES.has(deviceType)) return "tracker";
+  if (CARE_TYPES.has(deviceType)) return "care";
 
   // Residual: any other known security device is a camera-family endpoint.
   // We treat the whole "rest of the eufy_security DeviceType space" as camera, since
@@ -186,9 +196,11 @@ function isKnownSecurityType(deviceType: number): boolean {
  *  - `T85xx` / `T852x` / `T850x` → **lock** (Smart Lock R-series, video lock, etc.),
  *    EXCEPT `T8520`-prefixed which can be lock variants — still lock.
  *  - `T74xx` → **lock** (SmartSafe 7400-series).
- *  - `T80xx` / `T8001` / `T8002` / `T8010` / `T8030` / `T8023` / `T8025` → **station**
- *    (HomeBase / HomeBase 2 / 3 / Mini), `T9000` (the app's own model registry files it as family
- *    `STATION_9000`, the one station family outside the T8 band), and `T8N00` (NVR) → station.
+ *  - `T80xx` / `T8001` / `T8002` / `T8010` / `T8030` / `T8023` / `T8025` / `T8026` → **station**
+ *    (HomeBase / HomeBase 2 / 3 / Mini, and the chimes, whose descriptions list a station's alarm and
+ *    prompt volumes and no camera property), `T9000` and `T90H1` (both in the app's station list), and `T8N00` (NVR) → station.
+ *  - `T90S0` (smoke alarm) → **sensor**; the rest of the T90 band is not claimed.
+ *  - `T8340` / `T8351` (care sock and its base) → **care**.
  *  - `T89xx` (entry/motion/water/siren sensors, e.g. T8900/T8910/T8920) → **sensor**.
  *  - `T87xx` keypad (`T8960`) → **keypad**.
  *  - any other `T8…` security T-code → **camera** (the default security family).
@@ -215,10 +227,12 @@ export function codecFromModel(model: string | undefined): Codec | undefined {
   if (/^T1/.test(m)) return "vacuum";
 
   // Stations / hubs / NVRs.
-  //  HomeBase family: T8001/T8002/T8010/T8023/T8025/T8030 ; NVR: T8N00.
-  if (/^T8(00[0-9]|010|023|025|030)/.test(m)) return "station";
+  //  HomeBase family: T8001/T8002/T8010/T8023/T8025/T8026/T8030 ; NVR: T8N00.
+  if (/^T8(00[0-9]|010|023|025|026|030)/.test(m)) return "station";
   if (/^T8N0/.test(m)) return "station";
-  if (/^T9000/.test(m)) return "station";
+  if (/^T9000|^T90H1/.test(m)) return "station";
+  // The T90 band also holds sensors, so only the codes known to be one get a codec here.
+  if (/^T90S0/.test(m)) return "sensor";
 
   // SmartSafe (T74xx) — lock-family actuation.
   if (/^T74/.test(m)) return "lock";
@@ -232,18 +246,24 @@ export function codecFromModel(model: string | undefined): Codec | undefined {
   // Sensors: entry / motion / water-freeze / siren live in the T89xx band.
   if (/^T89/.test(m)) return "sensor";
 
+  // The S1 camera (T8L6x) shares the smart-light prefix.
+  if (/^T8L6/.test(m)) return "camera";
+
   // eufy_life smart lighting: the whole T8L0x line (Permanent Outdoor Lights, string/spot/pathway
   // lights, floor lamp, …) — secure-MQTT DP wire, not the security stack. Matched by prefix so
-  // suffixed variants (T8L02X, T8L023E1, …) resolve too, not just the registry-listed codes; must
+  // suffixed variants (T8L02X, T8L023E1, …) resolve too; must
   // precede the generic T8 camera residual below.
   if (/^T8L/.test(m)) return "light";
 
-  // eufy_mega Smart Display line — the T87Ax model prefix (only T87A0 observed so far). The model
+  // eufy_mega Smart Display line — the T87Ax model prefix. The model
   // code, not the cloud `category` ("eufy_mega"), is the one thing genuinely specific to this
   // product: `category` is echoed verbatim by `classifyDevice()` in core/types.ts as the residual
   // bucket for anything that isn't `eufy_security` and has no `p2p_did`, so it may be a broader
   // Anker-side grouping shared with other, unrelated appliance types this SDK hasn't seen yet.
   if (/^T87A/.test(m)) return "display";
+
+  // The care sock and its base, by the same codes the app's serial checks match.
+  if (/^T8340|^T8351/.test(m)) return "care";
 
   // SmartTrack item trackers (T87Bx), before the T8 camera residual below.
   if (/^T87B/.test(m)) return "tracker";
@@ -280,9 +300,8 @@ export function classify(rec: CloudRecord): Codec {
   // RoboVac whose `device_type` happens to fall in the security range. (`device_type` is not a
   // reliable vacuum signal; category + the T2 model code are.)
   // 3D printers are their own ecosystem (ankermake cloud) — decided from the device `category`, before
-  // the security DeviceType bucket below could swallow one. Category is the CANDIDATE signal, pending a
-  // bound printer: no printer was on the account during the capture, so these strings are inferred (from
-  // the ankermake brand/hosts), not an observed device category — a better inference than a model code,
+  // the security DeviceType bucket below could swallow one. Category is the CANDIDATE signal: these strings
+  // are inferred from the ankermake brand/hosts, not a device-reported category — a better inference than a model code,
   // not a confirmed one. A wrong guess here costs a misclassification, never a bad frame.
   if (rec.category && PRINTER_CATEGORY_RE.test(rec.category)) return "printer";
 
@@ -294,7 +313,7 @@ export function classify(rec: CloudRecord): Codec {
   if (byModel === "vacuum") return "vacuum";
 
   // eufy_life smart lighting (its `device_type` is namespaced per product line and can collide with a
-  // security type) and the Smart Display (T87A0 — confirmed live 2026-09-04 to connect over secure
+  // security type) and the Smart Display (T87A0 — it connects over secure
   // MQTT with no `p2p_did`, never P2P, yet its `device_type` 1 falls inside `isKnownSecurityType`'s
   // residual range) are each decided from the globally-unique model code, not the cloud `category` —
   // otherwise `codecForType`'s camera bucket could swallow either below. Nothing sits between them

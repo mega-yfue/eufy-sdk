@@ -198,3 +198,56 @@ describe("P2PSession.readDatabase", () => {
     expect(s.listenerCount("dbChunk")).toBe(0);
   });
 });
+
+/** Deliver a decoded `CMD_NOTIFY_PAYLOAD`-or-other frame, as `handleFrame` would. */
+function frame(target: P2PSession, commandId: number, json: Record<string, unknown>): void {
+  target.emit("data", { stationSn: STATION_SN, commandId, channel: 255, json });
+}
+
+const STORAGE = { cmd: 11001, version: 0, mIntRet: 0, body: { hdd_info: {} } };
+
+describe("P2PSession.readStorageInfo", () => {
+  it("asks on the station channel and answers the payload of the 1351 reply for 1307", async () => {
+    const s = session();
+    const send = vi.spyOn(s, "sendSetPayload");
+    const listening = s.listenerCount("data");
+    const read = s.readStorageInfo({ accountId: "ADMIN-0000" });
+    frame(s, 1351, { cmd: 1194, payload: { other: true } });
+    frame(s, 1350, { cmd: 1307, payload: { other: true } });
+    frame(s, 1351, { cmd: 1307, payload: STORAGE });
+    expect(await read).toEqual(STORAGE);
+    expect(send).toHaveBeenCalledWith(1307, { version: 0, cmd: 11001 }, { accountId: "ADMIN-0000", channel: 255 });
+    expect(s.listenerCount("data")).toBe(listening);
+  });
+
+  it("rejects a station refusal", async () => {
+    const s = session();
+    const read = s.readStorageInfo({ accountId: "ADMIN-0000" });
+    frame(s, 1351, { cmd: 1307, payload: { ...STORAGE, mIntRet: -2 } });
+    await expect(read).rejects.toThrow("refused: -2");
+  });
+
+  it("gives up when no report arrives in time", async () => {
+    await expect(session().readStorageInfo({ accountId: "ADMIN-0000", timeoutMs: 20 })).rejects.toThrow(
+      "sent no storage report",
+    );
+  });
+
+  it("gives up when the caller aborts, and sends nothing when already aborted", async () => {
+    const s = session();
+    const abort = new AbortController();
+    const read = s.readStorageInfo({ accountId: "ADMIN-0000", signal: abort.signal });
+    abort.abort();
+    await expect(read).rejects.toThrow("aborted");
+    const send = vi.spyOn(s, "sendSetPayload");
+    await expect(s.readStorageInfo({ accountId: "ADMIN-0000", signal: abort.signal })).rejects.toThrow("aborted");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("rejects without listening when the session is not connected", async () => {
+    const s = new P2PSession({ stationSn: STATION_SN, p2pDid: P2P_DID });
+    const listening = s.listenerCount("data");
+    await expect(s.readStorageInfo({ accountId: "ADMIN-0000" })).rejects.toThrow("not connected");
+    expect(s.listenerCount("data")).toBe(listening);
+  });
+});

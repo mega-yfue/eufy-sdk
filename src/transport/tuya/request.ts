@@ -51,7 +51,7 @@ export interface TuyaSession {
   /** Per-install device id (44-hex in the capture). See {@link TuyaClient} for generation. */
   deviceId: string;
   /**
-   * 8-hex `chKey`. ✅ SOLVED: `getChKey` in `libthing_security.so` is a pure
+   * 8-hex `chKey`. `getChKey` in `libthing_security.so` is a pure
    * function of the **appId only** (never touches time/session/Context), so it's a per-appId CONSTANT —
    * `"7cbfe6d8"` for this app's appId. Hardcode it.
    */
@@ -61,6 +61,8 @@ export interface TuyaSession {
    * login completes; it keys et=3 body encryption and reply decryption for every session call.
    */
   ecode?: string;
+  /** The logged-in user's `phoneCode` (`User.phoneCode`), read from the same reply. */
+  phoneCode?: string;
 }
 
 /**
@@ -224,12 +226,13 @@ export async function sendApiRequest<T = unknown>(
 
 /**
  * CONTROL: publish device data-points. `dps` is `{ "<dpId>": <value> }`; note it is JSON-stringified
- * INSIDE the postData (Tuya nests the dps map as a string). Action `smartlife.m.device.dp.publish` v2.0.
+ * INSIDE the postData (Tuya nests the dps map as a string). Action `smartlife.m.device.dp.publish` v1.0, the
+ * version the vendor's device SDK sends for device control (v2.0 is its camera-only variant).
  */
 export function buildPublishDpsAction(devId: string, gwId: string, dps: Record<string, unknown>): TuyaAction {
   return {
     a: "smartlife.m.device.dp.publish",
-    v: "2.0",
+    v: "1.0",
     postData: JSON.stringify({ gwId, devId, dps: JSON.stringify(dps) }),
   };
 }

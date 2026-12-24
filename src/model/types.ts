@@ -8,8 +8,8 @@
  *  - a set of composable **capabilities** (axis A — what the device exposes), each of which
  *    contributes a property schema (and, later, command behaviour).
  *
- * A device's `{ codec, capabilities }` is resolved by a 3-tier lookup
- * (exact model row → category default → inference). New SKUs in a known family need no code.
+ * A device's `{ codec, capabilities }` is resolved from its codec (device_type or model code) plus
+ * detection over what the record reports. New SKUs in a known family need no code.
  *
  * This file is the integration contract: every other `src/model/*` module imports from here.
  */
@@ -30,11 +30,10 @@ import type { ThingDescription } from "./capabilities/thing-description.js";
  * from the camera-floodlight `light` *capability* so the two never collide as bare `"light"`.
  *
  * `display` is the T87Ax Smart Display line — its own codec because its `device_type` collides with
- * the security residual range (confirmed live, 2026-09-04: it connects over secure MQTT with no
- * `p2p_did`, never P2P). It owns its own param namespace (ids 8001-8006) and its own product line, so
+ * the security residual range (it connects over secure MQTT with no `p2p_did`, never P2P). It owns its own param namespace (ids 8001-8006) and its own product line, so
  * no other line's capability can attach to it — see `namespaceForCodec` and `CODEC_LINE`. The `display`
- * capability targets it and reads the charge; no screen/audio/assistant param has been observed, so
- * those are absent rather than deferred.
+ * capability targets it and reads the charge; no screen/audio/assistant param is known, so those
+ * are absent rather than deferred.
  */
 export type Codec =
   | "station"
@@ -47,7 +46,8 @@ export type Codec =
   | "light"
   | "printer"
   | "display"
-  | "tracker";
+  | "tracker"
+  | "care";
 
 /**
  * Capability identifiers (axis A). A capability is a composable feature a device exposes;
@@ -88,12 +88,15 @@ export type Capability =
   | "mower"
   // SmartDrop parcel box: open the lid.
   | "smart_drop"
+  // A dog camera's treat launcher: time of the last toss.
+  | "treat"
   // eufy_life smart lighting (own secure-MQTT DP namespace) — the T8L0x line's on/off/brightness/
   // effect control. Distinct from the camera-floodlight `light` capability above.
   | "smart_light"
   // --- Smart Display line (own 8001-8006 param namespace, secure MQTT, never P2P) ---
   // What a T87Ax Smart Display reports about itself. Read-only: no display write is captured.
   | "display"
+  | "smart_sock"
   // Universal read-only identity metadata (manufacturer/model/serial/name) — every device has it.
   | "info";
 
@@ -110,8 +113,8 @@ export type PropertyValueType = "bool" | "number" | "string" | "enum";
  * one as the other is wrong in a way no type check catches.
  *
  *  - `boolean` — an on/off state (always paired with `type: "bool"`).
- *  - `percent` / `celsius` / `dbm` / `seconds` / `hours` / `minutes` / `millimetres` / `megabytes` /
- *    `degrees` — a measured quantity in the unit the device reports it in; each pairs with the
+ *  - `percent` / `celsius` / `dbm` / `seconds` / `hours` / `minutes` / `millimetres` / `megabytes`
+ *    — a measured quantity in the unit the device reports it in; each pairs with the
  *    matching `unit`. Values are never converted on the way out — a converted reading is an invented
  *    one. `seconds`, `minutes` and `hours` are separate kinds for exactly that reason: a robot reports
  *    a run in seconds, a mower its blade wear in minutes and a vacuum's consumable wear in hours, and
@@ -152,7 +155,6 @@ export const KNOWN_VALUE_KINDS = [
   "minutes",
   "millimetres",
   "megabytes",
-  "degrees",
   "scalar",
   "bitfield",
   "enum",
@@ -186,23 +188,6 @@ export function isKnownValueKind(kind: ValueKind): kind is KnownValueKind {
 }
 
 /**
- * How much a param's name and meaning can be trusted, most-trusted first. This is the one definition;
- * the param dictionary and every `provenance` field use it.
- *  - `mega`     — the vendor's cloud names it: its data-point catalog (`get_product_data_point`), the
- *                 Tuya product schema of an `eufy_home_tuya` device (`thing.m.device.ref.info.list`), or a
- *                 reported value that matches what the cloud record already says (a model name or code).
- *  - `verified` — confirmed on a real device by this project: our own capture or observation, or
- *                 identified by someone who has the hardware.
- *  - `apk`      — the v6 app's own decompiled constant name, not yet confirmed on a device.
- *  - `guessed`  — no name source; a plausible placeholder until a toggle-diff settles it.
- *
- * A third-party reverse-engineering project is never a source: every name we ship comes from the
- * vendor's cloud, our own observation or the app itself. Absent provenance is treated as `guessed`.
- * @internal
- */
-export type PropertySource = "mega" | "apk" | "verified" | "guessed";
-
-/**
  * A single device property, mapped to its P2P `param_type`. This is pure data — the same
  * spec is reused across every device whose capability contributes it.
  */
@@ -232,11 +217,6 @@ export interface PropertySpec {
   /** Allowed values for `type: "enum"` (raw → label). */
   enumValues?: Record<number, string>;
   /**
-   * Trust level of this `paramType` mapping. Default (absent) = `guessed`. Anything still `guessed`
-   * is a candidate for confirmation against a first-party source, never relied on.
-   */
-  provenance?: PropertySource;
-  /**
    * Wire polarity for a `bool` property whose param is a *disable* flag: when `true`, a raw
    * `0`/`false` means the property is TRUE (e.g. a camera's `enabled` — the flag is the
    * disable bit, so `"0"` ⇒ enabled). Ignored for non-bool types.
@@ -249,7 +229,11 @@ export interface PropertySpec {
    * battery `charging` flag is derived from the reported charge status, matching the app's
    * own Hermes decode — see `capabilities/battery.ts`.
    */
-  decode?: (raw: string | number | boolean) => boolean | number | string;
+  decode?: (
+    raw: string | number | boolean,
+    param?: number,
+    other?: (param: number) => string | undefined,
+  ) => boolean | number | string;
   /**
    * This param carries a STRUCTURED PAYLOAD rather than a scalar — a base64 protobuf that the
    * capability's own getter reads a field out of, with the injected codec in scope.
@@ -347,23 +331,6 @@ export type {
 } from "./capabilities/types.js";
 
 /**
- * A curated registry row (tier 1). Keyed by model (T-code) in the registry. Everything is
- * optional except `codec` — capabilities can also come from the category default or inference.
- */
-export interface RegistryEntry {
-  codec: Codec;
-  /** Capabilities to attach in addition to the codec's baseline. */
-  caps?: Capability[];
-  /** Pretty display name. */
-  name?: string;
-  /**
-   * Per-device one-off behaviour. Quarantined to this row — the escape hatch that replaces
-   * subclassing. Keys are command names; values are device-specific implementations.
-   */
-  overrides?: Record<string, unknown>;
-}
-
-/**
  * The minimal slice of a cloud device record the model needs to classify + infer. The real
  * record (`EufyDevice.raw`) has far more; we read only these.
  */
@@ -398,14 +365,14 @@ export interface CloudRecord {
   things?: ThingDescription;
 }
 
-/** The fully-resolved device shape produced by the 3-tier resolver. */
+/** The fully-resolved device shape produced by the resolver. */
 export interface ResolvedDevice {
   codec: Codec;
   capabilities: Capability[];
   /** Merged, de-duplicated property schema from all resolved capabilities. */
   properties: PropertySpec[];
-  /** Display name (curated row → inferred → model code). */
+  /** Display name (inferred T-code → raw model code). */
   name: string;
   /** How the codec/caps were resolved, for diagnostics. */
-  source: "model" | "category" | "inferred";
+  source: "category" | "inferred";
 }

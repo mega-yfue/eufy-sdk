@@ -1,9 +1,11 @@
 import { CusPushEvent } from "../push-events.js";
 import { asBool } from "../../core/util.js";
-import { setStationScalar, setPayload, setScalar, hasCapability } from "./access.js";
+import { setStationScalar, hasCapability } from "./access.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { accepts, propertiesOf, type Members, type Surface } from "./members.js";
+import { bundled, bundleEntry, thingRead, thingWrite } from "./bundle.js";
 import { described } from "./thing-description.js";
+import { readsStandardBattery } from "./lock.js";
 import type { Command } from "../../core/contracts.js";
 
 /**
@@ -44,8 +46,8 @@ export const BATTERY_PARAM = {
   /** Battery power-history stats JSON (app `APP_CMD_GET_BATTERY_POWER_DATAS`). Often P2P-dump-only. */
   BATTERY_POWER_DATAS: 3100,
   /**
-   * `GET_CAMERA_INFO` — reported by battery cameras, meaning NOT evidenced. Read live as the constant
-   * `5` on a T8170 at 92% and a T8171 at 27%, so nothing about it tracks the battery. See
+   * `GET_CAMERA_INFO` — reported by battery cameras, meaning NOT evidenced; it does not track the
+   * battery. See
    * `BATTERY_MEMBERS`'s `cameraInfo`.
    */
   CAMERA_INFO: 1103,
@@ -57,24 +59,13 @@ export const BATTERY_PARAM = {
  * its Customize-Recording mode (how long a recording runs, how soon the next may start, whether it stops
  * early when motion ends).
  *
- * Every param is a confirmed app-enum id read live off the fleet. `charging` is derived from the
+ * Every param is an app-enum id. `charging` is derived from the
  * `BATTERY_STATUS` (2111) bitfield the way the app itself decodes it (`value ∉ {0,2}`).
  * `batteryPowerStats` (3100) is only in the P2P param dump on some devices — read it via the live P2P
  * param query (the owner-gated cloud call can't return it).
  */
-/**
- * The working modes the app offers (names shared across models). Use `WorkingMode.CustomizeRecording`
- * etc. with `setWorkingMode` / `setProperty` — each is resolved to that model's raw index via
- * {@link WORKING_MODE_MAPS} (models number them differently; a mode a model lacks is a safe no-op).
- */
-export const WorkingMode = {
-  OptimalBatteryLife: "Optimal Battery Life",
-  OptimalSurveillance: "Optimal Surveillance",
-  CustomizeRecording: "Customize Recording",
-  BalanceSurveillance: "Balance Surveillance",
-} as const;
-/** A working-mode name — the value side of {@link WorkingMode}. */
-export type WorkingModeName = (typeof WorkingMode)[keyof typeof WorkingMode];
+/** `power_manager_mode` as each product's settings bundle writes and reads it. */
+const WORKING_MODE = bundled(["power_manager_mode"], BATTERY_PARAM.WORKING_MODE, true);
 
 /** Power source options — pass `PowerSource.Battery` / `PowerSource.ExternalSolarPanel` to `setPowerSource`. */
 export const PowerSource = {
@@ -115,80 +106,52 @@ function decodePowerSource(raw: string | number | boolean): number | string {
 
 /**
  * A custom-working-mode record setting: a 132-byte station-scalar `[u32 value][account_id pad128]` on
- * the DEVICE channel (not station 255), signCode 8, outer-cmd = the param id. Verified live on T8170.
+ * the DEVICE channel (not station 255), signCode 8, outer-cmd = the param id.
  */
 function recordSetting(param: number, value: number, ctx: CommandContext): Command {
   return setStationScalar(param, value, ctx.channel);
 }
 
-/**
- * Camera models that are MAINS-powered yet still report the battery params as fixed sentinels, not a
- * real cell. They keep the `battery` capability — it owns the working-mode and recording settings,
- * which a mains camera genuinely has — but every read that describes a PHYSICAL CELL is withheld via
- * {@link notMainsCamera}, so they don't sprout a bogus battery %, a cell temperature, a state of
- * health or a solar harvest.
- *
- * Which reads those are is {@link CELL_PARAMS}, and {@link cellGated} applies this from it. The settings
- * beside them are deliberately NOT gated, and that split is the whole reason the capability stays
- * attached.
- *
- * **It FAILS OPEN.** A record carrying no `model` matches no prefix, so every cell read is published —
- * the same shape as any model this list does not name. That is the safer direction of the two (a real
- * battery camera never silently loses its charge) and it is why the list can only ever be a floor: a
- * device whose record is thin still shows the sentinels. A spec pins it so the behaviour is chosen
- * rather than inherited.
- *
- * It is also a STATIC fact about a model, not a live reading of what is powering the device. Nothing
- * here handles a unit whose supply can change — a camera moved onto a battery base, say. Moot for these
- * models, which have no cell to charge, and stated because the shape of the guard does not say so.
- *
- * An explicit list, NOT a `device-family.ts` predicate (`isFloodLight`/`isIndoorCamera`): composing
- * those would over-reach — not every floodlight or indoor cam is mains-only, and this must assert mains
- * only for hardware actually checked. `WORKING_MODE_DEFAULT_MODELS` in this file is the same shape.
- * Evidence bars differ: T8425 (Floodlight Cam) is confirmed on owned hardware; T8419 (Indoor Cam) is
- * taken from the app's own mains-cam handling (see the note on `publishedWorkingModeDomain`); T8410
- * (Indoor Cam Pan & Tilt) is confirmed mains-only by the maintainer, reported after a live unit showed
- * a battery level, a cell temperature and both solar reads it cannot have. T84A1 (Wall Light Cam
- * S100) is a hardwired fixture that replaces a wall light; the app files it under its `wallLight`
- * family (T81A0/T84A1/T86P2, from its OTA-type switch) and a standalone unit was reported (issue #191)
- * with its live stream cut every ~57 s by the battery budget it cannot need. T8423 (Floodlight Cam 2
- * Pro) has no battery and requires constant 110–240 V power according to the vendor's product FAQ;
- * the exact sentinel values it reports are unverified. T8E00 (PoE S4) and T8P00 (PoE E40) are
- * PoE-powered cameras behind a T8N00 with no cell; a hardware run in #437 showed the S4 stream cut
- * 55 s after its first video frame by the inherited battery budget (45 s plus 10 s grace). T8P10 (PoE
- * E41) is the same, confirmed on owned hardware behind a T8N00: it reported a 100% battery, a cell
- * temperature and a solar read it cannot have. T8416 (Indoor Cam S350) has no battery and runs from a
- * 5 V USB-C supply according to the vendor's product pages; a HomeBase 3-attached unit reported the
- * sentinels 1101=100 and 1138=30, which surfaced as a battery level and a cell temperature that never move.
- *
- * The same list decides the live-media and P2P-session power tier through {@link cameraPowerTier}: a
- * budget on a mains camera is not cheap once it kills a continuous stream every minute.
- */
-const MAINS_CAMERA_MODELS = ["T8425", "T8419", "T8410", "T84A1", "T8423", "T8E00", "T8P00", "T8P10", "T8416"] as const;
+/** `APP_CMD_GET_POWER_SUPPLY_MODE`, the param the bundles read `device_power_supply_mode` from. */
+const POWER_SUPPLY_MODE = 6445;
 
 /**
- * Power tier of a camera for its live-media budget and standalone P2P session: `"battery"` only when it
- * resolved the `battery` capability AND is not a listed mains-only model, else `"wired"`.
+ * Power tier of a camera for its live-media budget and standalone P2P session, as the app's live view decides
+ * it: `"battery"` when it resolved the `battery` capability and has a cell, unless the description lists
+ * `device_power_supply_mode` and the device reports it on 6445 as 2 (wired) or 5 (charger), its long-power
+ * modes, or lists only `power_source_mode` and it reads 3 (AC). Without a description, the capability alone decides.
+ * A budget on a mains camera kills a continuous stream once it runs out (45 s plus 10 s grace).
  */
-export function cameraPowerTier(model: string | undefined, capabilities: ReadonlySet<string>): "wired" | "battery" {
-  return capabilities.has("battery") && notMainsCamera({ model }) ? "battery" : "wired";
+export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
+  if (!ctx.capabilities?.has("battery")) return "wired";
+  const raw = (p: number) => ctx.paramValue?.(p);
+  const reported = raw(POWER_SUPPLY_MODE) !== undefined && ctx.things?.properties.device_power_supply_mode;
+  const mode = reported ? thingRead("device_power_supply_mode", ctx, raw) : undefined;
+  const longPower = ctx.things?.properties.device_power_supply_mode
+    ? mode === "2" || mode === "5"
+    : !!ctx.things?.properties.power_source_mode && thingRead("power_source_mode", ctx, raw) === "3";
+  return hasCell(ctx) && !longPower ? "battery" : "wired";
 }
 
-/** False for a mains camera whose battery params are sentinels — gates every physical-cell read. */
-const notMainsCamera = (ctx: AvailabilityContext): boolean => {
-  const model = (ctx.model ?? "").toUpperCase();
-  return !MAINS_CAMERA_MODELS.some((prefix) => model.startsWith(prefix));
+/**
+ * Whether a camera has a cell, as the app's `isBattery` reads `device_is_battery_device`: its reported value,
+ * else the description's default. A description that does not list the flag has a cell when it lists
+ * `battery_value`. Gates every physical-cell read ({@link CELL_PARAMS}); the capability keeps the working-mode
+ * and recording settings a mains camera has. No description, or a device that is not a camera, hides nothing.
+ */
+const hasCell = (ctx: AvailabilityContext): boolean => {
+  if (!ctx.things || ctx.codec !== "camera") return true;
+  if (!ctx.things.properties.device_is_battery_device) return !!ctx.things.properties.battery_value;
+  return asBool(thingRead("device_is_battery_device", ctx, (p) => ctx.paramValue?.(p)));
 };
 
 /**
  * The params whose subject IS the physical cell — so every member reading one must carry
- * {@link notMainsCamera}.
+ * {@link hasCell}.
  *
- * The ONE place that fact is declared. {@link cellGated} applies {@link notMainsCamera} from this list
+ * The ONE place that fact is declared. {@link cellGated} applies {@link hasCell} from this list
  * when the table is built, so a member never states the gate itself: adding a cell read is adding its
- * param here, and there is no second place for it to be missing from. A per-member `available` was the
- * alternative and is what the first two passes of this guard got wrong, in both directions — first by
- * covering two of the seven, then by reading `unexposed` as covering a third.
+ * param here, and there is no second place for it to be missing from.
  *
  * What is NOT here matters as much.
  *
@@ -214,33 +177,14 @@ export const CELL_PARAMS: readonly number[] = [
 /** `COMMAND_APP_TEST_WIRING`, the probe answer the v2 bundles read `power_charge_mode` from: -505 = Battery. */
 const TEST_WIRING = 6254;
 
-/**
- * The products whose settings bundle builds `power_charge_mode` as something other than the 1350
- * SET_PAYLOAD `{charge_mode}` on 1293 every other bundle sends (corpus 2026-11-13). `PowerChargeModeParser("v2")`
- * sends 1350 {@link TEST_WIRING} with no payload whatever the value, so it sets nothing; `PowerChargeModeParser1700` sends the
- * 1700 wrapper `{enable}` on 1293; the SoloCam bundle's inline case sends that `{enable}` unless the camera
- * hangs off a HomeBase (`connectHB`). The description has no variant that tells them apart. The `{enable}`
- * frame is known from the bundle alone, so where it would be sent no setter is installed until a device
- * run confirms it.
- */
-const POWER_CHARGE_BUILDER: Readonly<Partial<Record<string, "test-wiring" | "enable" | "standalone-enable">>> =
-  Object.fromEntries([
-    ...["T8110", "T8110E", "T814X", "T8171", "T86P2"].map((c) => [c, "test-wiring"] as const),
-    ...["T8150", "T8151"].map((c) => [c, "enable"] as const),
-    ...["T8122", "T8123", "T8124R", "T8130", "T8131", "T8134", "T8170", "T8172", "T8B00"].map(
-      (c) => [c, "standalone-enable"] as const,
-    ),
-  ]);
-const readsTestWiring = (ctx: AvailabilityContext) => POWER_CHARGE_BUILDER[ctx.model ?? ""] === "test-wiring";
-const unverifiedPowerSource = (ctx: AvailabilityContext): boolean => {
-  const builder = POWER_CHARGE_BUILDER[ctx.model ?? ""];
-  return (
-    builder === "test-wiring" || builder === "enable" || (builder === "standalone-enable" && !ctx.homeBaseAttached)
-  );
-};
+/** The frames this device's settings bundle sends for `power_charge_mode` on its topology. */
+const chargeFrames = (ctx: AvailabilityContext) => Object.values(bundleEntry("power_charge_mode", ctx)?.write ?? {});
+
+/** A bundle building `PowerChargeModeParser("v2")` sends 1350 {@link TEST_WIRING} and reads the value off its answer. */
+const readsTestWiring = (ctx: AvailabilityContext) => chargeFrames(ctx).some((f) => f.subCmd === TEST_WIRING);
 
 /**
- * Apply {@link notMainsCamera} to every member reading a {@link CELL_PARAMS} param, as the table is built.
+ * Apply {@link hasCell} to every member reading a {@link CELL_PARAMS} param, as the table is built.
  *
  * Applied rather than checked, so the gate cannot be omitted: a member declares its param and nothing
  * about mains power, and the two facts stay one declaration. The alternative — the gate on each member,
@@ -256,7 +200,7 @@ function cellGated<T extends Members>(members: T): T {
     const param = (m as { param?: unknown }).param;
     if (typeof param !== "number" || !CELL_PARAMS.includes(param)) return [name, m] as const;
     const own = (m as { available?: (ctx: AvailabilityContext) => boolean }).available;
-    const available = own ? (ctx: AvailabilityContext) => notMainsCamera(ctx) && own(ctx) : notMainsCamera;
+    const available = own ? (ctx: AvailabilityContext) => hasCell(ctx) && own(ctx) : hasCell;
     return [name, { ...(m as object), available }] as const;
   });
   return Object.fromEntries(gated) as T;
@@ -271,13 +215,13 @@ function cellGated<T extends Members>(members: T): T {
  * flag on its own param (`entrySensorBatState` 1552 / `motionSensorBatState` 1601), never a percentage,
  * which is the one member it gets (`batteryLow`). Keyed on the CODEC, not a model list: no security
  * sensor fuel-gauges a cell, so the whole family is covered the moment it resolves. Fails open — a record
- * with no resolved codec still publishes, the same safe direction as {@link notMainsCamera}.
+ * with no resolved codec still publishes, the same safe direction as {@link hasCell}.
  */
 const notSensor = (ctx: AvailabilityContext): boolean => ctx.codec !== "sensor";
 
 /**
  * Withhold every battery member but `sensorOnly` on the `sensor` codec, composing with any gate a member
- * already carries (the cell gate's {@link notMainsCamera}, `level`'s lock check). A sensor
+ * already carries (e.g. {@link hasCell}). A sensor
  * then exposes its low-battery flag and nothing else — rather than a bogus percentage plus a dozen
  * `unknown` camera-power reads for params it never speaks.
  */
@@ -310,12 +254,7 @@ export function isChargingState(v: string | number | boolean): boolean {
  */
 const CAMERA_BATTERY_MEMBERS = cellGated({
   /**
-   * The headline percentage, and this capability's detection evidence: reporting 1101 is what proves a
-   * device is battery-powered, which is also the fact `MediaProvider` reads to decide a stream needs a
-   * power budget. Published flat as `battery` — `level` alone is claimed by `suction` too.
-   *
-   * Withheld on a device that resolved `lock`, whose own `battery` member reads the same param 1101 and
-   * owns the `battery` property there, so the two do not both claim it.
+   * Locks can also report charge on 6001. Both accessors read the same flat `battery` property.
    */
   level: {
     param: BATTERY_PARAM.BATTERY,
@@ -323,110 +262,72 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
-    provenance: "verified",
-    available: (ctx: AvailabilityContext) => !hasCapability(ctx, "lock"),
-    description: "Battery level 0-100 (verified: param 1101).",
+    readAvailable: (ctx) => !hasCapability(ctx, "lock") || readsStandardBattery(ctx),
+    readAliases: [{ paramType: 6001, available: (ctx: AvailabilityContext) => hasCapability(ctx, "lock") }],
+    description: "Battery level 0-100 (param 1101, alias 6001 on locks).",
   },
   /**
    * Derived from `BATTERY_STATUS` (2111), NOT `powerCharge` (1293): the app decodes it as
    * `charging = value ∉ {0,2}` (Hermes `device_charging_mode` parser). That catches solar
-   * trickle-charge which 1293 misses — a T8124 with a built-in solar panel reads 4 = charging.
+   * trickle-charge which 1293 misses — a built-in solar panel reads 4 = charging.
    */
   charging: {
     param: BATTERY_PARAM.BATTERY_STATUS,
     type: "bool",
     kind: "boolean",
-    provenance: "apk",
     coerce: isChargingState,
     description:
       "Charging in progress — derived from BATTERY_STATUS (2111) as `value ∉ {0,2}`, matching the app's own " +
       "decode. 0/2 = not charging; a solar/USB charge (incl. a built-in solar panel, which reads 4) is non-zero.",
   },
   /**
-   * 1293 is the READABLE indicator (6445 is write-only/cloud-hidden). Verified live on a T8124R via an
-   * app-toggle before/after diff: 0 = Battery, 1 = External Solar Panel. Values beyond 0/1 (some models
-   * report 5) read as `undefined` — `enumValues` holds only the two that are confirmed.
+   * 1293 is the READABLE indicator (6445 is write-only/cloud-hidden): 0 = Battery,
+   * 1 = External Solar Panel. Values beyond 0/1 (some models report 5) read as `undefined` — `enumValues`
+   * holds only those two.
    *
-   * The write is the product's settings-bundle builder for `power_charge_mode`, {@link POWER_CHARGE_BUILDER};
-   * the setter accepts a NAME as well as the index the getter answers. Only the 1350 `{charge_mode}` is
-   * installed; a v2 product reads the value off {@link TEST_WIRING}, decoded as its bundle does.
+   * The write is the frame the product's settings bundle sends for `power_charge_mode` on its topology
+   * ({@link chargeFrames}): the 1350 `{charge_mode}` or the 1700 `{enable}` on 1293, or, on a product whose
+   * only frame is the payload-less 1350 {@link TEST_WIRING} probe, no setter (it cannot carry the value): the
+   * value is read off the probe's answer. The setter accepts a NAME as well as the
+   * index the getter answers.
    *
-   * Offered where the product's description lists `power_charge_mode`. No description hides nothing. The
-   * T9000 description lists it and its bundle builds no command.
+   * Offered where the description, if any, lists `power_charge_mode` and the bundle sends a frame for it.
    */
   powerSource: {
     param: BATTERY_PARAM.POWER_CHARGE,
     type: "enum",
     kind: "enum",
     enumValues: { 0: "Battery", 1: "External Solar Panel" },
-    provenance: "apk",
     coerce: decodePowerSource,
     requires: [BATTERY_PARAM.POWER_CHARGE],
     readAvailable: (ctx) => !readsTestWiring(ctx),
     readAliases: [
       { paramType: TEST_WIRING, available: readsTestWiring, coerce: (raw) => (Number(raw) === -505 ? 0 : 1) },
     ],
-    unverifiedFor: unverifiedPowerSource,
-    available: (ctx: AvailabilityContext) => ctx.model !== "T9000" && described("power_charge_mode")(ctx),
+    unverifiedFor: readsTestWiring,
+    available: (ctx: AvailabilityContext) => described("power_charge_mode")(ctx) && chargeFrames(ctx).length > 0,
     args: [{ name: "source", kind: "enum", description: "The raw value, or the name `battery`/`external`." }],
     ...accepts<PowerSourceName>(),
     description:
-      "Configured power source (1293): 0 = Battery, 1 = External Solar Panel. Read verified live on T8124R. " +
+      "Configured power source (1293): 0 = Battery, 1 = External Solar Panel. " +
       "Where the app probes the wiring instead, read-only from 6254 (-505 = Battery). " +
       "The richer raw APP_CMD_SET_POWER_SOURCE blob is surfaced separately as `powerSourceInfo` (6445). " +
       "Format varies by model (plain int or JSON {power_source:N}); a value beyond 0/1 reads undefined.",
     write: (v, ctx) =>
-      setPayload(
-        BATTERY_PARAM.POWER_CHARGE,
-        { charge_mode: v === "external" ? 1 : v === "battery" ? 0 : asBool(v) ? 1 : 0 },
-        ctx,
-        0,
-        undefined,
-        "auto",
-      ),
+      thingWrite("power_charge_mode", v === "external" ? "1" : v === "battery" ? "0" : asBool(v) ? "1" : "0", ctx),
   },
   /**
-   * A DEVICE-SPECIFIC mode index: the app maps value→mode through a per-model config (Hermes
-   * `doValueConvertToUIIndex` + a per-device `mappingConfigObject`), NOT a universal enum. The domain
-   * is resolved per device by {@link publishedWorkingModeDomain}: a confirmed model publishes its
-   * {index → label} set (the 3-mode identity map for battery cameras, the 4-mode map for the T8214
-   * doorbell), and a model with no confirmed set publishes none. Name a value with {@link
-   * resolveWorkingMode}.
-   *
-   * The static `kind` stays `"scalar"`: a member with no static `enumValues` cannot declare `kind:
-   * "enum"` (the value-kinds guard). `enumValuesFor` supplies the per-device domain, and the resolver
-   * stamps the RESOLVED spec/read as an enum so the published surface is self-consistent.
-   *
-   * The write is DIRECT-BINARY, outer-cmd 1246, `[channel][value=mode][account_id]`. A mode NAME the
-   * model does not offer resolves to nothing, which is what makes the setter refuse rather than send a
-   * wrong index.
+   * The power working mode as the app's own value for the product, its description naming each
+   * (`power_manager_mode`), written on 1246 and read as the product's settings bundle does. Absent where
+   * the description lists no `power_manager_mode`.
    */
   workingMode: {
-    param: BATTERY_PARAM.WORKING_MODE,
-    type: "number",
+    type: "enum",
     kind: "scalar",
-    enumValuesFor: publishedWorkingModeDomain,
-    provenance: "verified",
-    requires: [BATTERY_PARAM.WORKING_MODE],
-    min: 0,
-    args: [
-      {
-        name: "mode",
-        kind: "scalar",
-        min: 0,
-        description: "A mode index, or its name. The set is per-model — name one with resolveWorkingMode.",
-      },
-    ],
-    ...accepts<WorkingModeName>(),
+    ...WORKING_MODE,
     description:
-      "Power working mode (1246 SET_INDOOR_POWER_MODE) — a device-specific mode index the app maps per " +
-      "model (not a universal enum). WRITE verified live on T8124R (direct-binary cmd 1246; set the raw value).",
-    write: (v, ctx) => {
-      const mode = typeof v === "string" && !/^\d+$/.test(v.trim()) ? resolveWorkingModeValue(ctx.model, v) : Number(v);
-      return mode == null || Number.isNaN(mode)
-        ? undefined
-        : setScalar(BATTERY_PARAM.WORKING_MODE, mode, ctx, "direct-binary");
-    },
+      "Power working mode (power_manager_mode) as the app's own value for the product, written on 1246 " +
+      "and read as the product's settings bundle does.",
   },
   /**
    * One of the three Customize-Recording settings, and the pair to `recordInterval`: this bounds how
@@ -439,12 +340,11 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "s",
     kind: "seconds",
-    provenance: "verified",
     requires: [BATTERY_PARAM.RECORD_DURATION],
     min: 0,
     description:
       "How long each motion-triggered recording runs, in seconds (1249 SET_RECORD_DURATION). Applies in the " +
-      "device's Customize-Recording working mode. Write verified live on T8170, which reports it back (read live: 60).",
+      "device's Customize-Recording working mode.",
     write: (v, ctx) => recordSetting(BATTERY_PARAM.RECORD_DURATION, Number(v), ctx),
   },
   /**
@@ -457,13 +357,11 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "s",
     kind: "seconds",
-    provenance: "verified",
     requires: [BATTERY_PARAM.RECORD_INTERVAL],
     min: 0,
     description:
       "Minimum seconds the device waits after one recording before it will start another (1250 " +
-      "SET_RECORD_INTERVAL) — the motion re-arm gap. Applies in the Customize-Recording working mode. " +
-      "Write verified live on T8170, which reports it back (read live: 5).",
+      "SET_RECORD_INTERVAL) — the motion re-arm gap. Applies in the Customize-Recording working mode.",
     write: (v, ctx) => recordSetting(BATTERY_PARAM.RECORD_INTERVAL, Number(v), ctx),
   },
   /**
@@ -474,20 +372,18 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     param: BATTERY_PARAM.RECORD_AUTO_STOP,
     type: "bool",
     kind: "boolean",
-    provenance: "verified",
     requires: [BATTERY_PARAM.RECORD_AUTO_STOP],
     invert: true,
     description:
       "Stop a recording as soon as motion ends, rather than running the full recordDuration (1251 " +
       "SET_RECORD_AUTO_STOP). Applies in the Customize-Recording working mode. Inverted on the wire — raw 0 " +
-      "= ON, per the app's own decode. Write wire-verified live on T8170.",
+      "= ON, per the app's own decode.",
     write: (v, ctx) => recordSetting(BATTERY_PARAM.RECORD_AUTO_STOP, asBool(v) ? 0 : 1, ctx),
   },
   /**
    * The cell temperature the device measures, in its own degrees Celsius — never converted, since
    * rescaling a number sourced only from the app's param table would be inventing precision. Read-only:
-   * `apk` provenance means the id comes from the disassembled app, not from a captured toggle, so
-   * nothing here establishes a write. Pairs with the `batteryAlert` HOT push.
+   * the id comes from the app, not from a captured toggle, so nothing here establishes a write. Pairs with the `batteryAlert` HOT push.
    */
   temperature: {
     param: BATTERY_PARAM.BATTERY_TEMP,
@@ -495,13 +391,11 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "°C",
     kind: "celsius",
-    provenance: "apk",
     description: "Battery temperature (1138 GET_BATTERY_TEMP).",
   },
   /**
    * Remaining cell capacity as a percentage of new — a slow-moving ageing figure, NOT the current
-   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`. `apk`
-   * provenance: the id is read out of the disassembled app rather than from a captured change.
+   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`.
    */
   health: {
     param: BATTERY_PARAM.BATTERY_HEALTH,
@@ -509,31 +403,28 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
-    provenance: "apk",
     description: "Battery health 0-100 (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2).",
   },
   /**
    * How much light the solar panel is currently harvesting. A bare `scalar` on purpose: only the zero
    * point is established (0 = no solar input), so the SDK declares no unit and no ceiling rather than
-   * publishing a percentage the wire has not been shown to be. `apk` provenance.
+   * publishing a percentage the wire has not been shown to be.
    */
   solarIntensity: {
     param: BATTERY_PARAM.SOLAR_INTENSITY,
     type: "number",
     kind: "scalar",
-    provenance: "apk",
     description: "Solar-panel light/charge intensity (1309 APP_CMD_SOLAR_INTENSITY); 0 = no solar input.",
   },
   /**
    * A rolling 24-hour verdict on whether the panel contributed anything — so it stays true through a
    * night, and is the right read for "is the panel actually working", where `solarIntensity` only says
-   * what it is doing this instant. `apk` provenance; the id is the app's own, not a captured toggle.
+   * what it is doing this instant.
    */
   solarConnected24h: {
     param: BATTERY_PARAM.SOLAR_CONNECT_24H,
     type: "bool",
     kind: "boolean",
-    provenance: "apk",
     description: "Whether a solar panel supplied power in the last 24h (6482 APP_CMD_GET_SOLAR_PANEL_CONNECT_24H).",
   },
   /**
@@ -550,7 +441,6 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     param: BATTERY_PARAM.BATTERY_POWER_DATAS,
     type: "string",
     kind: "text",
-    provenance: "apk",
     unexposed: true,
     description:
       "Battery power-history stats JSON (3100 APP_CMD_GET_BATTERY_POWER_DATAS). Often only in the live " +
@@ -560,31 +450,29 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    * `GET_CAMERA_INFO` (1103), reported by battery cameras with its meaning unevidenced — so it is in the
    * schema and reachable through `getProperty`, with no typed getter.
    *
-   * It is NOT a low-battery flag, on two independent grounds: the app's own param table names 1103
-   * `GET_CAMERA_INFO`, and a T8170 at 92% and a T8171 at 27% both report the constant `5`. Typed as a
+   * It is NOT a low-battery flag: the app's own param table names 1103 `GET_CAMERA_INFO`, and it does
+   * not track the charge. Typed as a
    * bool it would read `false` on every device forever — a shape indistinguishable from a real answer.
    */
   cameraInfo: {
     param: BATTERY_PARAM.CAMERA_INFO,
     type: "number",
     kind: "scalar",
-    provenance: "apk",
     unexposed: true,
-    description:
-      "Raw GET_CAMERA_INFO value (1103), meaning unevidenced — read live as the constant 5 on a T8170 at " +
-      "92% and a T8171 at 27%, so it is NOT a low-battery flag.",
+    description: "Raw GET_CAMERA_INFO value (1103), meaning unevidenced; NOT a low-battery flag.",
   },
   /**
    * A sensor's battery is low. The app reads the entry sensor's 1552 and the motion sensor's 1601 into the
    * same field (`sensor_is_low_power`, `asBoolean`), so one member reads whichever the sensor reports.
    * Present on the `sensor` codec only: a camera or a lock reports a level instead.
+   *
+   * 1601 is the motion sensor's flag, read only on a sensor without `contact`.
    */
   batteryLow: {
     param: 1552,
-    readAliases: [{ paramType: 1601 }],
+    readAliases: [{ paramType: 1601, available: (ctx: AvailabilityContext) => !hasCapability(ctx, "contact") }],
     type: "bool",
     kind: "boolean",
-    provenance: "verified",
     available: (ctx: AvailabilityContext) => !notSensor(ctx),
     description: "Sensor battery low (1552 entry sensor, 1601 motion sensor; sensor_is_low_power).",
   },
@@ -595,7 +483,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
  * `sensor` codec — a sensor's 1101 is a non-cell sentinel and it has none of the camera power reads, so
  * it exposes its low-battery flag alone (see {@link notOnSensor}). Every getter, setter and description derives from this.
  *
- * Exported but NOT published: each entry states its wire id and the evidence it was confirmed on,
+ * Exported but NOT published: each entry states its wire id and its gate,
  * which the reference site does not carry.
  * @internal
  */
@@ -606,8 +494,15 @@ export const BATTERY: CapabilityModule = {
   description: "Battery level, charging, health, temperature and solar input; a sensor's low-battery flag.",
   members: BATTERY_MEMBERS,
   properties: propertiesOf(BATTERY_MEMBERS),
-  /** A reported battery-level param (1101) is the verified proof the device is battery-powered. */
-  detection: { evidenceParams: [BATTERY_PARAM.BATTERY] },
+  /**
+   * A reported battery-level param (1101) is the proof the device is battery-powered. A thing description
+   * listing `battery_value` proves a battery before 1101 is reported. No mains camera lists it, and
+   * {@link hasCell} still gates the per-member reads.
+   */
+  detection: {
+    evidenceParams: [BATTERY_PARAM.BATTERY],
+    detect: (rec) => rec.things !== undefined && "battery_value" in rec.things.properties,
+  },
   /**
    * `batteryAlert` is an FCM threshold push (`CusPushEvent` 6 LOW / 7 HOT / 11 FULL) — a STATE with no
    * level value, whose `payload.state` says which fired. That threshold crossing is what earns it a name:
@@ -620,67 +515,3 @@ export const BATTERY: CapabilityModule = {
     { source: "push", match: CusPushEvent.BATTERY_FULL, emit: "batteryAlert", payload: { state: "full" } },
   ],
 };
-
-/**
- * Working-mode value → label maps, keyed by device model T-code. Models number the same mode
- * differently and the mapping is per-device, so the maps are kept here and resolved by model.
- * **Expand as new models are confirmed** — most battery cameras use the 3-mode identity map
- * (`DEFAULT`); a model with a different set (e.g. a doorbell's extra "Balance Surveillance") gets its
- * own entry, matched by model T-code prefix.
- */
-export const WORKING_MODE_MAPS: Readonly<Record<string, Readonly<Record<number, string>>>> = {
-  /** 3-mode battery cameras — identity map. */
-  DEFAULT: { 0: "Optimal Battery Life", 1: "Optimal Surveillance", 2: "Customize Recording" },
-  /** 4-mode video doorbell — adds "Balance Surveillance"; Optimal Battery Life shifts to 3. */
-  T8214: { 0: "Balance Surveillance", 1: "Optimal Surveillance", 2: "Customize Recording", 3: "Optimal Battery Life" },
-};
-
-/**
- * Resolve a `workingMode` raw value to its human mode label for a device model — or `undefined`
- * if the value isn't in that model's map. Matches the model against the {@link WORKING_MODE_MAPS} keys
- * by T-code prefix, falling back to the 3-mode camera `DEFAULT`.
- */
-export function resolveWorkingMode(model: string | undefined, value: number): string | undefined {
-  return workingModeMap(model)[value];
-}
-
-/**
- * Return the working-mode {index → label} map for a device model — its own {@link WORKING_MODE_MAPS}
- * entry when one matches by T-code prefix, otherwise the 3-mode `DEFAULT`. Always returns a map (used
- * for name↔index resolution), unlike {@link publishedWorkingModeDomain} which may return `undefined`.
- */
-export function workingModeMap(model: string | undefined): Readonly<Record<number, string>> {
-  const m = (model ?? "").toUpperCase();
-  const key = Object.keys(WORKING_MODE_MAPS).find((k) => k !== "DEFAULT" && m.startsWith(k));
-  return (key && WORKING_MODE_MAPS[key]) || WORKING_MODE_MAPS.DEFAULT;
-}
-
-/**
- * Battery-camera models confirmed on owned hardware to use the 3-mode `DEFAULT` working-mode domain,
- * matched by T-code prefix: the eufyCam (T8114) and SoloCam (T8124/T8170/T8171) families.
- */
-const WORKING_MODE_DEFAULT_MODELS = ["T8114", "T8124", "T8170", "T8171"] as const;
-
-/**
- * Return the working-mode {index → label} domain to publish for a device, or `undefined` when the
- * device has no confirmed domain. Returns a model's own {@link WORKING_MODE_MAPS} entry when one
- * matches by T-code prefix, else the 3-mode `DEFAULT` for a {@link WORKING_MODE_DEFAULT_MODELS} model,
- * else `undefined` — so a camera that merely reports the param without a confirmed set (e.g. the mains
- * Indoor Cam T8419) publishes no domain rather than an unverified one.
- */
-function publishedWorkingModeDomain(ctx: AvailabilityContext): Readonly<Record<number, string>> | undefined {
-  const m = (ctx.model ?? "").toUpperCase();
-  const key = Object.keys(WORKING_MODE_MAPS).find((k) => k !== "DEFAULT" && m.startsWith(k));
-  if (key) return WORKING_MODE_MAPS[key];
-  return WORKING_MODE_DEFAULT_MODELS.some((p) => m.startsWith(p)) ? WORKING_MODE_MAPS.DEFAULT : undefined;
-}
-
-/**
- * Inverse of {@link resolveWorkingMode}: the raw index for a mode NAME on a device model — or
- * `undefined` if that model doesn't offer the named mode. Used to let `setWorkingMode` take names.
- */
-export function resolveWorkingModeValue(model: string | undefined, name: string): number | undefined {
-  const map = workingModeMap(model);
-  const hit = Object.entries(map).find(([, label]) => label.toLowerCase() === name.trim().toLowerCase());
-  return hit ? Number(hit[0]) : undefined;
-}

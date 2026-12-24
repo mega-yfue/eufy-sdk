@@ -1,5 +1,6 @@
 import { SMART_LIGHT, type RgbColor, type SmartLightActions } from "../smart-light.js";
 import { bind } from "./bind.js";
+import { parseThingsList } from "../thing-description.js";
 import type { InboundSignal, CommandContext } from "../types.js";
 import type { Command, DpInboundFrame } from "../../../core/contracts.js";
 
@@ -236,12 +237,18 @@ describe("smart_light capability module", () => {
 });
 
 describe("smart_light write path", () => {
+  /** A T8L description listing the given property identifiers. */
+  const things = (...ids: string[]) =>
+    parseThingsList({
+      things_list: [{ profile: { product_code: "T8L20" }, properties: ids.map((identifier) => ({ identifier })) }],
+    })["T8L20"];
+  const lit = things("light_effect_id", "light_length");
   /** The bound object: a member's setter is derived in the barrel, not returned by `actions()`. */
   const spy = (over: Partial<CommandContext> = {}) => bind<SmartLightActions>("smart_light", { ...ctx, ...over });
   const colorSpy = (model: string | undefined, lightLength?: unknown) =>
     bind<SmartLightActions>(
       "smart_light",
-      { ...ctx, model },
+      { ...ctx, model, things: model ? lit : undefined },
       {
         read: (name) => (name === "lightLength" && lightLength !== undefined ? { value: lightLength } : undefined),
       },
@@ -299,7 +306,7 @@ describe("smart_light write path", () => {
   });
 
   it("setEffect emits the transport-neutral preset intent, carrying both feature ids", async () => {
-    const { acts, sent } = spy({ model: "T8L02" });
+    const { acts, sent } = spy({ model: "T8L20", things: lit });
     await acts.setEffect!(10474);
     expect(sent[0]).toEqual({
       kind: "mqtt-dp-preset",
@@ -310,17 +317,21 @@ describe("smart_light write path", () => {
     });
   });
 
-  it("setEffect rejects (never sends) on a family member whose effect encoding isn't captured", async () => {
-    const { acts, sent } = spy({ model: "T8L20" });
-    await expect(acts.setEffect!(10474)).rejects.toThrow(/verified only on/i);
-    expect(sent).toHaveLength(0); // nothing dispatched to the wire
-  });
+  it.each([undefined, things()])(
+    "offers setEffect and setColor on a T8L whatever its description lists (%#)",
+    (description) => {
+      const { acts, sent } = spy({ model: "T8L20", things: description });
+      expect(acts.setEffect).toBeTypeOf("function");
+      expect(acts.setColor).toBeTypeOf("function");
+      expect(sent).toHaveLength(0);
+    },
+  );
 
   it("setColor emits one color-only intent from RGB and reported segment evidence", async () => {
     const state = { value: 10 };
     const { acts, sent } = bind<SmartLightActions>(
       "smart_light",
-      { ...ctx, model: " t8l02 " },
+      { ...ctx, model: "T8L00", things: lit },
       {
         read: (name) => (name === "lightLength" ? state : undefined),
       },
@@ -342,15 +353,6 @@ describe("smart_light write path", () => {
     expect(state.value).toBe(10);
     expect(acts).not.toHaveProperty("color");
   });
-
-  it.each(["T8L01", "T8L02X", "T8L20", undefined])(
-    "setColor is absent without dispatch on unsupported model %s",
-    (model) => {
-      const { acts, sent } = colorSpy(model, 10);
-      expect(acts.setColor).toBeUndefined();
-      expect(sent).toHaveLength(0);
-    },
-  );
 
   it.each([undefined, 0, -1, 1.5, 255])(
     "setColor rejects without dispatch when segment evidence is %s",
@@ -401,9 +403,9 @@ const _setBrightness: Exact<Parameters<typeof light.setBrightness>[0], number> =
 // A momentary action takes nothing and answers nothing.
 const _refresh: Exact<typeof light.refreshState, () => Promise<void>> = true;
 
-// The model-gated write is a method, so it keeps its own signature rather than a value setter's.
+// The effect and colour writes are methods, so they keep their own signatures rather than a value setter's.
 const _setEffect: Exact<typeof light.setEffect, (lightId: number) => Promise<void>> = true;
-const _setColor: Exact<typeof light.setColor, ((color: RgbColor) => Promise<void>) | undefined> = true;
+const _setColor: Exact<typeof light.setColor, (color: RgbColor) => Promise<void>> = true;
 const _rgb: Exact<RgbColor, { red: number; green: number; blue: number }> = true;
 
 // Reported but unexposed: no getter, and no setter either, since it declares no write.

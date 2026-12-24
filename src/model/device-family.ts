@@ -1,16 +1,14 @@
 /**
  * Device-family **classification** — the single home for the one question "what product family is
- * this device?" (indoor cam, mini, S350 pan/tilt, outdoor pan/tilt, floodlight, wired doorbell, …),
+ * this device?" (HomeBase hub, vacuum platform, lock wire, …),
  * a set of pure predicates over the vendor `DeviceType`.
  *
  * These predicates are PURE and param-agnostic: they answer family membership only. The per-param
- * *semantics* a family implies — 1035 enable-bit vs disable-bit polarity, the 1400 light-switch
- * frame shape — deliberately do NOT live here; each capability composes those from these predicates
- * (see `capabilities/camera.ts` `isEnableBitPolarity`, `capabilities/light.ts` `lightSwitchWire`).
- * And the P2P encryption LEVEL (L1 vs L2) is not a family trait at all: it is a runtime *topology*
- * fact (standalone vs HomeBase-attached) resolved at send time in the transport. Keeping this file
- * classification-only is what lets one predicate be reused across capabilities without dragging a
- * param id or a wire form along with it.
+ * *semantics* a family implies deliberately do NOT live here; each capability composes those from
+ * these predicates. And the P2P encryption LEVEL (L1 vs L2) is not a family trait at all: it is a
+ * runtime *topology* fact (standalone vs HomeBase-attached) resolved at send time in the transport.
+ * Keeping this file classification-only is what lets one predicate be reused across capabilities
+ * without dragging a param id or a wire form along with it.
  *
  * ## Detection is mega-only — no legacy fallback
  * The legacy cloud backend is frozen (a stub) and cannot identify equipment. Classification here
@@ -45,65 +43,13 @@ export interface FamilyContext {
 
 // ── DeviceType sets ─────────────────────────────────────────────────────────────────────────────
 
-/** Indoor cams, incl. indoor pan/tilt + S350/E30/C-series + mini. */
-export const INDOOR_CAMERA_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.INDOOR_CAMERA,
-  DeviceType.INDOOR_CAMERA_1080,
-  DeviceType.INDOOR_PT_CAMERA,
-  DeviceType.INDOOR_PT_CAMERA_1080,
-  DeviceType.INDOOR_OUTDOOR_CAMERA_1080P,
-  DeviceType.INDOOR_OUTDOOR_CAMERA_1080P_NO_LIGHT,
-  DeviceType.INDOOR_OUTDOOR_CAMERA_2K,
-  DeviceType.INDOOR_COST_DOWN_CAMERA,
-  DeviceType.INDOOR_PT_CAMERA_S350,
-  DeviceType.INDOOR_PT_CAMERA_E30,
-  DeviceType.INDOOR_PT_CAMERA_C210,
-  DeviceType.INDOOR_PT_CAMERA_C220,
-  DeviceType.INDOOR_PT_CAMERA_C220_V2,
-]);
-
-/** Indoor pan/tilt S350 family. */
-export const INDOOR_PT_S350_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.INDOOR_PT_CAMERA_S350,
-  DeviceType.INDOOR_PT_CAMERA_E30,
-  DeviceType.INDOOR_PT_CAMERA_C210,
-  DeviceType.INDOOR_PT_CAMERA_C220,
-  DeviceType.INDOOR_PT_CAMERA_C220_V2,
-]);
-
-/** Outdoor pan/tilt + solo-PT. */
-export const OUTDOOR_PT_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.OUTDOOR_PT_CAMERA,
-  DeviceType.SOLO_CAMERA_E30,
-  DeviceType.CAMERA_S4,
-  DeviceType.SOLOCAM_E42,
-  DeviceType.CAMERA_4G_S330,
-]);
-
-/** Floodlight cams. */
-export const FLOODLIGHT_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.FLOODLIGHT,
-  DeviceType.FLOODLIGHT_CAMERA_8422,
-  DeviceType.FLOODLIGHT_CAMERA_8423,
-  DeviceType.FLOODLIGHT_CAMERA_8424,
-  DeviceType.FLOODLIGHT_CAMERA_8425,
-  DeviceType.FLOODLIGHT_CAMERA_8426,
-]);
-
-/** Wall-light cams. */
-export const WALL_LIGHT_TYPES: ReadonlySet<number> = new Set<number>([
-  DeviceType.WALL_LIGHT_CAM,
-  DeviceType.WALL_LIGHT_CAM_81A0,
-  DeviceType.WALL_LIGHT_CAM_T86C1,
-]);
-
 /**
  * HomeBase-family hubs — the station-class devices with a built-in **speaker + alarm siren**, so
  * they own the hub-audio surface (alarm / voice-prompt volume). A deliberate SUBSET of the `station`
  * codec that EXCLUDES the NVRs (S4 Max, PoE NVR): those resolve to `station` for arming/storage but
  * have no speaker, so they must NOT expose the hub-audio controls (they'd fire at nothing). The
- * alarm/prompt wire is verified on HomeBase 3 (HB3); the other hubs, T9000 (`STATION_9000`) included,
- * share the hub hardware.
+ * hubs, T9000 (`STATION_9000`) included, share the HomeBase 3 (HB3) hub hardware and its alarm/prompt
+ * wire.
  */
 export const HOMEBASE_TYPES: ReadonlySet<number> = new Set<number>([
   DeviceType.STATION,
@@ -117,45 +63,13 @@ export const HOMEBASE_TYPES: ReadonlySet<number> = new Set<number>([
 
 const has = (set: ReadonlySet<number>, t: number | undefined): boolean => t !== undefined && set.has(t);
 
-/** Indoor camera (any indoor variant). */
-export const isIndoorCamera = (ctx: FamilyContext): boolean => has(INDOOR_CAMERA_TYPES, ctx.deviceType);
-/** Indoor cost-down "mini" cam. */
-export const isIndoorCamMini = (ctx: FamilyContext): boolean => ctx.deviceType === DeviceType.INDOOR_COST_DOWN_CAMERA;
-/** Indoor pan/tilt S350 family. */
-export const isIndoorPanTiltS350 = (ctx: FamilyContext): boolean => has(INDOOR_PT_S350_TYPES, ctx.deviceType);
-/** Outdoor pan/tilt (+ solo-PT) family. */
-export const isOutdoorPanTilt = (ctx: FamilyContext): boolean => has(OUTDOOR_PT_TYPES, ctx.deviceType);
-/** Floodlight cam family. */
-export const isFloodLight = (ctx: FamilyContext): boolean => has(FLOODLIGHT_TYPES, ctx.deviceType);
 /** HomeBase-family hub (has a speaker/alarm) — a station EXCLUDING the NVRs, per `HOMEBASE_TYPES`. */
 export const isHomeBase = (ctx: FamilyContext): boolean => has(HOMEBASE_TYPES, ctx.deviceType);
-/** HomeBase S1 Pro (`STATION_9000`), the station the app drives over its WebRTC control channel. */
-export const isStation9000 = (ctx: FamilyContext): boolean => ctx.deviceType === DeviceType.STATION_9000;
-/** T8N00 NVR, identified by its reported model. */
-export const isNvrT8N00 = (ctx: FamilyContext): boolean => ctx.model === "T8N00";
-
-/** Camera models whose media a T8N00 serves over its call. */
-const NVR_MEDIA_CAMERA_MODELS: ReadonlySet<string> = new Set(["T8E00", "T8P00", "T8P10", "T8162", "T8410", "T8214"]);
-/** A camera attached to a T8N00 whose media the NVR's call serves. */
-export const isNvrMediaCamera = (ctx: FamilyContext): boolean =>
-  ctx.model !== undefined && NVR_MEDIA_CAMERA_MODELS.has(ctx.model);
-/** PoE S4 camera with independently streamed fixed and movable optical views. */
-export const isNvrDualLensCamera = (ctx: FamilyContext): boolean => ctx.model === "T8E00";
-
-/** NVR cameras verified to support an explicit 1080p live output. */
-export const isNvrFullHdCamera = (ctx: FamilyContext): boolean => ctx.model === "T8E00" || ctx.model === "T8P00";
-/** Video Doorbell C31 (T8223) or C30 (T8224), streamed by the app over the portal `call` route. */
-export const isCallDoorbell = (ctx: FamilyContext): boolean => ctx.model === "T8223" || ctx.model === "T8224";
-/** Gets `doorbell` but has run no doorbell write: the C30/C31 and the video locks T85V0/T85M0. */
-export const isUntriedDoorbell = (ctx: FamilyContext): boolean =>
-  isCallDoorbell(ctx) || ctx.model === "T85V0" || ctx.model === "T85M0";
-/** Wired doorbell (DeviceType.DOORBELL). */
-export const isWiredDoorbell = (ctx: FamilyContext): boolean => ctx.deviceType === DeviceType.DOORBELL;
 
 /**
  * Whether a vacuum uses the **Anker AIoT MQTT** transport (modern DP 150–180 protobuf scheme).
  *
- * A **negative exclusion**: returns `false` only for the one confirmed non-AIoT platform
+ * A **negative exclusion**: returns `false` only for the one non-AIoT platform
  * (`"eufy_home_tuya"` — ThingClips/Tuya Cloud). Any absent, unknown, or unrecognised category
  * defaults to `true`, matching the polarity of `routeCommand` which sends `aiot-dp` to MQTT
  * unless `category === "eufy_home_tuya"`. The two gates agree: an unknown-category AIoT
@@ -163,12 +77,9 @@ export const isWiredDoorbell = (ctx: FamilyContext): boolean => ctx.deviceType =
  *
  * | `category`          | platform                           | returns |
  * | ------------------- | ---------------------------------- | ------- |
- * | `"eufy_home"`       | Anker AIoT MQTT ✅ confirmed       | `true`  |
- * | `"eufy_home_tuya"`  | ThingClips/Tuya Cloud ✅ confirmed  | `false` |
+ * | `"eufy_home"`       | Anker AIoT MQTT                    | `true`  |
+ * | `"eufy_home_tuya"`  | ThingClips/Tuya Cloud              | `false` |
  * | absent / any other  | unknown — default to AIoT          | `true`  |
- *
- * Live-confirmed categories sourced from `get_devs_list` dumps: `"eufy_home_tuya"` from a T2266
- * X8 Pro (2026-08-04). Additional category strings are added here as devices are captured.
  */
 export const isAiotVacuum = (ctx: FamilyContext): boolean => ctx.category !== "eufy_home_tuya";
 
@@ -176,10 +87,23 @@ export const isAiotVacuum = (ctx: FamilyContext): boolean => ctx.category !== "e
  * Whether a vacuum is on the **ThingClips/Tuya Cloud** platform (`"eufy_home_tuya"` category).
  *
  * The positive complement of the negative-exclusion {@link isAiotVacuum}: returns `true` only for
- * the one confirmed non-AIoT platform. Used to extend capability `available` guards so Tuya
+ * the one non-AIoT platform. Used to extend capability `available` guards so Tuya
  * vacuums receive the same write actions as AIoT ones, routed by the facade's `routeCommand`.
  */
 export const isTuyaVacuum = (ctx: FamilyContext): boolean => ctx.category === "eufy_home_tuya";
+
+/**
+ * The secure-MQTT wire the app drives a lock's lock/unlock and auto-lock on, `undefined` where it takes none.
+ * `"native"`, its native lock screens' (`isSupportMqtt`, not `ESLDynamicConfig.isUseThingModel`): a T85D0, T85D2,
+ * T85F0, T85F1, T85F2, T85L0, T85L1, T85P0 or T85P1, and a T8531 or T85V0 that is its own station. `"bundle"`, its
+ * settings bundle's (`isUseThingModel`, `smart_lock_onoff` in the bundle's MQTT list): a T8532, T85M0 or T85M1 that is
+ * its own station.
+ */
+export function lockMqttWire(model: string | undefined, standalone: boolean): "native" | "bundle" | undefined {
+  const m = model ?? "";
+  if (/^T85(D[02]|F[0-2]|L[01]|P[01])/.test(m) || (standalone && /^T85(31|V0)/.test(m))) return "native";
+  return standalone && /^T85(32|M[01])/.test(m) ? "bundle" : undefined;
+}
 
 /** Video Smart Lock S330, identified by its distinct cloud device type. */
 export const isVideoSmartLock = (ctx: FamilyContext): boolean => ctx.deviceType === DeviceType.LOCK_8530;
@@ -196,8 +120,8 @@ export const isBluetoothLock = (ctx: FamilyContext): boolean => ctx.deviceType =
 
 /**
  * The classic Wi-Fi smart lock — the unit whose actuation rides a per-command ECDH-wrapped key rather than
- * the shared `ff09` frame: DeviceType 51 with a serial in the `T8520` range whose seventh character is `2`,
- * the one range driven on hardware. The DeviceType alone does not identify it, since later units share the
+ * the shared `ff09` frame: DeviceType 51 with a serial in the `T8520` range whose seventh character is `2`.
+ * The DeviceType alone does not identify it, since later units share the
  * number and take the `ff09` frame, and a device whose serial is unknown is not guessed either way.
  */
 export const isClassicWifiLock = (ctx: FamilyContext): boolean =>

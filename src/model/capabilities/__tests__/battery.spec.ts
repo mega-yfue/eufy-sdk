@@ -2,13 +2,8 @@ import {
   BATTERY,
   BATTERY_PARAM,
   CELL_PARAMS,
-  resolveWorkingMode,
-  resolveWorkingModeValue,
-  WORKING_MODE_MAPS,
-  WorkingMode,
   PowerSource,
   type BatteryActions,
-  type WorkingModeName,
   type PowerSourceName,
 } from "../battery.js";
 import { buildCommand } from "../index.js";
@@ -20,6 +15,50 @@ import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
 import type { Capability } from "../../types.js";
 
+/** A camera described without a battery flag, so on mains. */
+const MAINS = parseThingsList({ things_list: [{ profile: { product_code: "T0000" }, properties: [] }] }).T0000!;
+/** A camera whose `device_is_battery_device` defaults to true. */
+const CELL = parseThingsList({
+  things_list: [
+    {
+      profile: { product_code: "T0000" },
+      properties: [
+        { identifier: "device_is_battery_device", data_type: { type: "bool", specs: { defaultValue: "true" } } },
+      ],
+    },
+  ],
+}).T0000!;
+
+/**
+ * Product `code` described with the three working modes battery cameras list, UI 0/1/3 on wire 0/1/2, and the
+ * `listed` identifiers beside.
+ */
+const MODES = (code: string, ...listed: string[]) =>
+  parseThingsList({
+    things_list: [
+      {
+        profile: { product_code: code },
+        properties: [
+          {
+            identifier: "power_manager_mode",
+            access_mode: "RW",
+            data_type: {
+              type: "ienum",
+              specs: {
+                eunmList: [
+                  { value: "0", desc: "OPTIMAL_BATTERY_LIFE", associatedValue: "0" },
+                  { value: "1", desc: "OPTIMAL_SURVEILLANCE", associatedValue: "1" },
+                  { value: "3", desc: "CUSTOMIZE_RECORDING", associatedValue: "2" },
+                ],
+              },
+            },
+          },
+          ...listed.map((identifier) => ({ identifier })),
+        ],
+      },
+    ],
+  })[code]!;
+
 /**
  * A ctx for a fully-reporting battery camera. Every write is now gated on the device reporting the
  * param it reads back, so a bare `paramIds` resolves no command at all — which is the point: a T8900
@@ -27,6 +66,7 @@ import type { Capability } from "../../types.js";
  */
 const evidenced = (over: Partial<CommandContext> = {}): CommandContext => ({
   channel: 0,
+  model: "T8140",
   codec: "camera",
   capabilities: new Set<Capability>(["battery"]),
   paramIds: new Set(BATTERY.properties.map((p) => p.paramType)),
@@ -34,14 +74,9 @@ const evidenced = (over: Partial<CommandContext> = {}): CommandContext => ({
 });
 
 describe("battery capability module", () => {
-  it("exposes WorkingMode + PowerSource enums with the app's canonical values", () => {
-    expect(WorkingMode.OptimalBatteryLife).toBe("Optimal Battery Life");
-    expect(WorkingMode.CustomizeRecording).toBe("Customize Recording");
+  it("exposes the PowerSource enum with the app's canonical values", () => {
     expect(PowerSource.Battery).toBe("battery");
     expect(PowerSource.ExternalSolarPanel).toBe("external");
-    // every WorkingMode value must exist in the DEFAULT or a model map (no typos).
-    const known = new Set(Object.values(WORKING_MODE_MAPS).flatMap((m) => Object.values(m)));
-    for (const name of Object.values(WorkingMode)) expect(known.has(name)).toBe(true);
   });
 
   it("declares the capability + schema", () => {
@@ -85,32 +120,31 @@ describe("battery capability module", () => {
     //
     // Driven off CELL_PARAMS rather than a second list of names, because `cellGated` applies the gate
     // from exactly that list: naming them again here would test the copy instead of the thing.
-    const published = (model: string | undefined) =>
-      new Set(propertiesOf(BATTERY.members!, { model } as AvailabilityContext).map((p) => p.paramType));
+    const published = (things: ThingDescription, model?: string) =>
+      new Set(
+        propertiesOf(BATTERY.members!, { codec: "camera", things, model } as AvailabilityContext).map(
+          (p) => p.paramType,
+        ),
+      );
 
-    // T8425 Floodlight, T8419 Indoor, T8410 Indoor Pan & Tilt — all mains-only.
-    for (const model of ["T8425P00", "T8419P00", "T8410P00", "T8423P00"]) {
-      for (const param of CELL_PARAMS) {
-        expect(published(model), `${model} still publishes ${param}`).not.toContain(param);
-      }
+    for (const param of CELL_PARAMS) {
+      expect(published(MAINS), `a mains camera still publishes ${param}`).not.toContain(param);
+      expect(published(MAINS, "T8114"), `not from the model: ${param}`).not.toContain(param);
     }
     // The settings beside them stay, which is the whole reason the capability remains attached.
-    expect(published("T8410P00")).toContain(BATTERY_PARAM.WORKING_MODE);
-    expect(published("T8410P00")).toContain(BATTERY_PARAM.RECORD_DURATION);
-    // A real battery cam keeps every one of them.
-    for (const param of CELL_PARAMS) expect(published("T8114P00")).toContain(param);
+    expect(published(MAINS)).toContain(BATTERY_PARAM.RECORD_DURATION);
+    // A battery cam keeps every one of them, whatever its model.
+    for (const param of CELL_PARAMS) expect(published(CELL, "T8410")).toContain(param);
   });
 
-  it("fails OPEN: a record with no model keeps every cell read", () => {
-    // The chosen direction, not an oversight. `notMainsCamera` matches a prefix, so a record carrying no
-    // model matches nothing and publishes everything — the same as any model the list does not name.
-    // A real battery camera never silently loses its charge because its record was thin; the cost is
-    // that the guard is a floor, and a mains model nobody has enumerated still shows the sentinels.
+  it("fails OPEN: a device with no description keeps every cell read", () => {
+    // No description hides nothing: a battery camera never loses its charge while its description is
+    // still loading; a mains camera shows the sentinels for that one refresh.
     const published = (ctx: AvailabilityContext) =>
       new Set(propertiesOf(BATTERY.members!, ctx).map((p) => p.paramType));
     for (const param of CELL_PARAMS) {
-      expect(published({} as AvailabilityContext), `no model should publish ${param}`).toContain(param);
-      expect(published({ model: "" } as AvailabilityContext)).toContain(param);
+      expect(published({} as AvailabilityContext), `no description should publish ${param}`).toContain(param);
+      expect(published({ model: "T8410" } as AvailabilityContext)).toContain(param);
     }
   });
 
@@ -118,22 +152,24 @@ describe("battery capability module", () => {
     // `propertiesOf` is one projection; `bindMembers` makes its own `available` decision, and a caller
     // holding `dev.battery()` goes through that one. Covering only the schema would leave the surface a
     // caller actually touches unpinned — and it is the surface the original symptom was reported from.
-    const ctx = (model: string): CommandContext => ({
+    const ctx = (things: ThingDescription): CommandContext => ({
       channel: 0,
+      model: "T8140",
       codec: "camera",
       capabilities: new Set<Capability>(["battery"]),
       paramIds: new Set(CELL_PARAMS.concat([BATTERY_PARAM.POWER_CHARGE, BATTERY_PARAM.WORKING_MODE])),
-      model,
+      things,
     });
     // Member names, not property names: the bound object is keyed by the table's own keys.
-    const bound = (model: string) => Object.keys(bind<BatteryActions>("battery", ctx(model)).acts as object).sort();
+    const bound = (things: ThingDescription) =>
+      Object.keys(bind<BatteryActions>("battery", ctx(things)).acts as object).sort();
 
     // Everything a mains camera binds, pinned whole rather than as absences — so a cell getter that
     // starts installing shows up here even if nobody thought to name it.
-    expect(bound("T8410P00")).toEqual(["powerSource", "setPowerSource", "setWorkingMode", "workingMode"]);
-    // And the same context on a real battery cam binds the cell reads beside them.
+    expect(bound({ ...MODES("T8140"), productCode: "T8140" })).toEqual(["setWorkingMode", "workingMode"]);
+    // And the same context on a battery cam binds the cell reads beside them.
     for (const name of ["level", "charging", "temperature", "health", "solarIntensity", "solarConnected24h"]) {
-      expect(bound("T8114P00"), `a battery camera lost ${name}`).toContain(name);
+      expect(bound(CELL), `a battery camera lost ${name}`).toContain(name);
     }
   });
 
@@ -146,15 +182,16 @@ describe("battery capability module", () => {
     // (`batteryTemp`, `devBatteryHealthyV2`, `solarPanelConnect24h`, `batteryPowerDatas`) — renamed,
     // not withheld.
     const params = { 1101: "88", 1138: "30", 1198: "95", 2111: "0", 1309: "7", 6482: "1", 3100: "{}", 1293: "0" };
-    const of = (model: string) =>
-      Device.fromRecord(`${model}P0000000000`, {
+    const of = (things: ThingDescription) =>
+      Device.fromRecord("T0000P0000000000", {
         deviceType: 30,
-        model,
+        model: "T0000",
         category: "eufy_security",
         params,
+        things,
       } as never);
 
-    const mains = of("T8410");
+    const mains = of(MAINS);
     for (const name of ["battery", "solarIntensity", "batteryTemperature", "batteryHealth", "batteryPowerStats"]) {
       expect(mains.getProperty(name), `a mains camera served ${name}`).toBeUndefined();
     }
@@ -165,11 +202,9 @@ describe("battery capability module", () => {
     // Kept, not dropped: the graceful-unknown rule says the data survives, under a name claiming nothing.
     const keys = Object.keys(mains.getProperties()).sort();
     for (const param of CELL_PARAMS) expect(keys).toContain(`unknown_${param}`);
-    // And the supply it genuinely reports is still named.
-    expect(mains.getProperty("powerSource")).toBeDefined();
 
-    // A real battery camera is untouched, under the member's name.
-    const cell = of("T8114");
+    // A battery camera is untouched, under the member's name.
+    const cell = of(CELL);
     expect(cell.getProperty("battery")?.value).toBe(88);
     expect(cell.getProperty("solarIntensity")?.value).toBe(7);
     expect(Object.keys(cell.getProperties())).not.toContain("unknown_1101");
@@ -193,12 +228,14 @@ describe("battery capability module", () => {
     // OFF ⇒ value 1, ON ⇒ value 0 (inverted); 132-byte station-scalar body (no channel word) on ch1.
     expect(buildCommand("recordAutoStop", false, ctx)).toEqual({
       kind: "p2p-station-scalar",
+      stationAccount: true,
       cmd: BATTERY_PARAM.RECORD_AUTO_STOP,
       value: 1,
       channel: 1,
     });
     expect(buildCommand("recordAutoStop", true, ctx)).toEqual({
       kind: "p2p-station-scalar",
+      stationAccount: true,
       cmd: BATTERY_PARAM.RECORD_AUTO_STOP,
       value: 0,
       channel: 1,
@@ -209,32 +246,40 @@ describe("battery capability module", () => {
     const ctx = evidenced({ channel: 1 });
     expect(buildCommand("recordDuration", 70, ctx)).toEqual({
       kind: "p2p-station-scalar",
+      stationAccount: true,
       cmd: BATTERY_PARAM.RECORD_DURATION,
       value: 70,
       channel: 1,
     });
     expect(buildCommand("recordInterval", 10, ctx)).toEqual({
       kind: "p2p-station-scalar",
+      stationAccount: true,
       cmd: BATTERY_PARAM.RECORD_INTERVAL,
       value: 10,
       channel: 1,
     });
   });
 
-  it("keeps workingMode (1246) a raw number — the value→mode map is device-specific, not a universal enum", () => {
-    const wm = BATTERY.properties.find((p) => p.name === "workingMode");
-    expect(wm?.type).toBe("number");
-    // No hardcoded enumValues: T8170 value 2 = "Customize Recording" but T8214 value 0 =
-    // "Balance Surveillance" — the app maps per model, so a static enum would mislabel.
-    expect(wm?.enumValues).toBeUndefined();
-  });
-
-  it("reads workingMode against the domain published for the model, and raw where none is", () => {
-    const read = (model: string, value: number) =>
-      bind<BatteryActions>("battery", evidenced({ model }), { read: () => ({ value }) }).acts.workingMode;
-    expect(read("T8170P00", 2)).toBe(2);
-    expect(read("T8170P00", 9)).toBeUndefined();
-    expect(read("T8419P00", 9)).toBe(9);
+  it("takes the working modes the description lists, written and read as the product's bundle does", async () => {
+    const read = (things?: ThingDescription, value = 3) =>
+      bind<BatteryActions>("battery", evidenced({ model: "T8170", things }), { read: () => ({ value }) }).acts;
+    expect(read(MODES("T8170")).workingMode).toBe(3);
+    expect(read(MODES("T8170"), 2).workingMode, "2 is not a listed mode").toBeUndefined();
+    expect(Object.keys(read() as object), "no description, no working mode").not.toContain("workingMode");
+    expect(buildCommand("workingMode", 3, evidenced({ channel: 6, model: "T8170", things: MODES("T8170") }))).toEqual({
+      kind: "set-param",
+      param: 1246,
+      value: 2,
+      channel: 6,
+    });
+    const t8214 = evidenced({ channel: 6, model: "T8214", things: { ...MODES("T8214"), productCode: "T8214" } });
+    expect(buildCommand("workingMode", 0, t8214), "the doorbell numbers its modes differently").toMatchObject({
+      param: 1246,
+      value: 3,
+    });
+    const { acts, sent } = bind<BatteryActions>("battery", evidenced({ model: "T8124", things: MODES("T8124") }));
+    await expect(acts.setWorkingMode!(2)).rejects.toThrow("workingMode: 2 is not a valid value");
+    expect(sent).toEqual([]);
   });
 
   it("reads a powerSource outside Battery/External Solar Panel as undefined", () => {
@@ -243,93 +288,52 @@ describe("battery capability module", () => {
     expect(read(5).powerSource).toBeUndefined();
   });
 
-  it("offers powerSource where the product's description lists power_charge_mode, and without a description", () => {
+  it("offers powerSource where the description lists power_charge_mode and the bundle sends a frame for it", () => {
     const described = (...ids: string[]) =>
       parseThingsList({
-        things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
-      }).T0000!;
-    const acts = (things?: ThingDescription) =>
-      Object.keys(bind<BatteryActions>("battery", evidenced({ things })).acts as object);
-    expect(acts(described("power_charge_mode"))).toContain("setPowerSource");
-    expect(acts(described("power_source_mode")), "reports 1293, lists none").not.toContain("powerSource");
-    expect(acts(), "no description").toContain("setPowerSource");
-  });
-
-  it("resolveWorkingMode maps per model — cameras use DEFAULT, the T8214 doorbell its own map (confirmed live)", () => {
-    // 3-mode cameras (identity) via DEFAULT fallback.
-    expect(resolveWorkingMode("T8170T0000000000", 2)).toBe("Customize Recording");
-    expect(resolveWorkingMode("T8124", 0)).toBe("Optimal Battery Life");
-    expect(resolveWorkingMode("T8110", 1)).toBe("Optimal Surveillance");
-    // T8214 doorbell — its own 4-mode map (0 = Balance Surveillance, 3 = Optimal Battery Life).
-    expect(resolveWorkingMode("T8214T2124", 0)).toBe("Balance Surveillance");
-    expect(resolveWorkingMode("T8214T2124", 3)).toBe("Optimal Battery Life");
-    // Unknown value → undefined; unknown model → DEFAULT.
-    expect(resolveWorkingMode("T8170", 9)).toBeUndefined();
-    expect(resolveWorkingMode("T9999", 0)).toBe("Optimal Battery Life");
-    expect(WORKING_MODE_MAPS.DEFAULT[2]).toBe("Customize Recording");
-  });
-
-  it("writes workingMode as a direct-binary cmd 1246 (decrypted wire, verified live T8124R)", () => {
-    const ctx = evidenced({ channel: 6 });
-    expect(buildCommand("workingMode", 1, ctx)).toEqual({
-      kind: "set-param",
-      param: 1246,
-      value: 1,
-      form: "direct-binary",
-      channel: 6,
-    });
-  });
-
-  it("writes powerSource as a 1350 SET_PAYLOAD (cmd 1293, {charge_mode}, mValue3:0) — decrypted from the app", () => {
-    const ctx = evidenced({ channel: 6 });
-    // External Solar Panel = charge_mode 1 (byte-confirmed by decrypting the app's own frame).
-    expect(buildCommand("powerSource", 1, ctx)).toEqual({
-      kind: "set-payload",
-      cmd: 1293,
-      payload: { charge_mode: 1 },
-      channel: 6,
-      mValue3: 0,
-      form: "auto",
-    });
-    // Battery = charge_mode 0.
-    expect(buildCommand("powerSource", 0, ctx)).toEqual({
-      kind: "set-payload",
-      cmd: 1293,
-      payload: { charge_mode: 0 },
-      channel: 6,
-      mValue3: 0,
-      form: "auto",
-    });
-  });
-
-  it("writes powerSource only where the bundle sends {charge_mode}; the bundle-only {enable} has no setter", () => {
-    const things = parseThingsList({
-      things_list: [{ profile: { product_code: "T0000" }, properties: [{ identifier: "power_charge_mode" }] }],
-    }).T0000!;
-    const at = (model: string, homeBaseAttached: boolean) => evidenced({ channel: 0, model, homeBaseAttached, things });
-    const payload = (cmd: number, payload: object) => ({
-      kind: "set-payload",
-      cmd,
-      payload,
-      channel: 0,
-      mValue3: 0,
-      form: "auto",
-    });
-    expect(() => buildCommand("powerSource", 1, at("T8171", false)), "v2 sets nothing").toThrow(/unverified/);
-    expect(Object.keys(bind<BatteryActions>("battery", at("T8171", false)).acts as object)).not.toContain(
+        things_list: [{ profile: { product_code: "T8140" }, properties: ids.map((identifier) => ({ identifier })) }],
+      }).T8140!;
+    const acts = (over: Partial<CommandContext>) =>
+      Object.keys(bind<BatteryActions>("battery", evidenced(over)).acts as object);
+    expect(acts({ things: described("power_charge_mode") })).toContain("setPowerSource");
+    expect(acts({ things: described("power_source_mode") }), "reports 1293, lists none").not.toContain(
       "setPowerSource",
     );
-    for (const [model, attached] of [
-      ["T8150", true],
-      ["T8124R", false],
-    ] as const) {
-      expect(() => buildCommand("powerSource", 1, at(model, attached)), `${model} {enable}`).toThrow(/unverified/);
-      expect(Object.keys(bind<BatteryActions>("battery", at(model, attached)).acts as object)).not.toContain(
-        "setPowerSource",
-      );
+    expect(acts({ model: "T8140" }), "no description").toContain("setPowerSource");
+    expect(acts({ model: "T9000" }), "no description, no bundle frame").not.toContain("setPowerSource");
+  });
+
+  it("writes powerSource as the frame the product's bundle sends on its topology", () => {
+    const at = (model: string, homeBaseAttached: boolean) =>
+      evidenced({
+        channel: 0,
+        model,
+        homeBaseAttached,
+        ...(homeBaseAttached && { stationSerial: "T8010P0000000000" }),
+        things: parseThingsList({
+          things_list: [{ profile: { product_code: model }, properties: [{ identifier: "power_charge_mode" }] }],
+        })[model],
+      });
+    const transaction = expect.any(String);
+    const chargeMode = (charge_mode: number) => ({
+      kind: "set-payload",
+      cmd: 1293,
+      payload: { charge_mode, transaction },
+      channel: 0,
+      mValue3: 0,
+    });
+    const enable = { kind: "set-json", param: 1293, data: { enable: 1, transaction }, channel: 0 };
+    expect(buildCommand("powerSource", "external", at("T8140", false))).toEqual(chargeMode(1));
+    expect(buildCommand("powerSource", "battery", at("T8140", false))).toEqual(chargeMode(0));
+    for (const model of ["T8122", "T8124R", "T8170E", "T8174", "T8L60"]) {
+      expect(buildCommand("powerSource", 1, at(model, false)), `${model} standalone`).toEqual(enable);
+      expect(buildCommand("powerSource", 1, at(model, true)), `${model} attached`).toEqual(chargeMode(1));
     }
-    expect(buildCommand("powerSource", 1, at("T8124R", true))).toEqual(payload(1293, { charge_mode: 1 }));
-    expect(buildCommand("powerSource", 0, at("T8140", false))).toEqual(payload(1293, { charge_mode: 0 }));
+    expect(buildCommand("powerSource", 1, at("T8150", true))).toEqual(enable);
+    for (const model of ["T8110", "T8119", "T814XS", "T8171", "T8180", "T8217"]) {
+      const acts = Object.keys(bind<BatteryActions>("battery", at(model, true)).acts as object);
+      expect(acts, `${model} probe carries no value`).not.toContain("setPowerSource");
+    }
     const t9000 = Object.keys(bind<BatteryActions>("battery", at("T9000", false)).acts as object);
     expect(t9000, "lists it, builds no command").not.toContain("setPowerSource");
   });
@@ -344,6 +348,7 @@ describe("battery capability module", () => {
       } as never).getProperty("powerSource")?.value;
     expect(of("T8171", "-505")).toBe(0);
     expect(of("T8171", "0")).toBe(1);
+    expect(of("T8170", "-505"), 'its bundle builds PowerChargeModeParser("v2")').toBe(0);
     expect(of("T8140", "-505"), "everyone else keeps 1293").toBe(1);
   });
 
@@ -364,43 +369,12 @@ describe("battery capability module", () => {
     expect(sent).toEqual([]);
   });
 
-  it("a setter REFUSES an unbuildable value rather than silently no-op — matches setProperty", async () => {
-    // "Balance Surveillance" is a real mode name, but a 3-mode T8124 doesn't offer it → resolves to no
-    // command. The derived setter must refuse (like setProperty) rather than succeed on a typo.
-    const ctx = evidenced({ channel: 6, model: "T8124" });
-    const { acts, sent } = bind<BatteryActions>("battery", ctx);
-    await expect(acts.setWorkingMode!(WorkingMode.BalanceSurveillance)).rejects.toThrow(
-      'workingMode: "Balance Surveillance" is not a valid value',
-    );
-    expect(sent).toEqual([]);
-  });
-
-  it("setWorkingMode accepts a mode NAME resolved per model (resolveWorkingModeValue)", () => {
-    // 3-mode cameras (DEFAULT): Optimal Battery Life = 0, Customize Recording = 2.
-    expect(resolveWorkingModeValue("T8124R", "Optimal Battery Life")).toBe(0);
-    expect(resolveWorkingModeValue("T8170", "Customize Recording")).toBe(2);
-    // T8214 doorbell has a scrambled map: Optimal Battery Life = 3, Balance Surveillance = 0.
-    expect(resolveWorkingModeValue("T8214", "Optimal Battery Life")).toBe(3);
-    expect(resolveWorkingModeValue("T8214", "Balance Surveillance")).toBe(0);
-    // a mode the model doesn't offer → undefined.
-    expect(resolveWorkingModeValue("T8124", "Balance Surveillance")).toBeUndefined();
-    // buildCommand resolves the name via ctx.model → the direct-binary 1246 command.
-    const ctx = evidenced({ channel: 6, model: "T8214" });
-    expect(buildCommand("workingMode", "Optimal Battery Life", ctx)).toEqual({
-      kind: "set-param",
-      param: 1246,
-      value: 3,
-      form: "direct-binary",
-      channel: 6,
-    });
-  });
-
   /**
    * Read through the descriptors: a getter must not be INVOKED to be enumerated, and the setters are the
    * function-valued half. The getter list is every one the schema publishes, and neither unexposed param.
    */
   it("the bound object exposes the fluent dev.battery() setters that dispatch the decrypted wires", async () => {
-    const ctx = evidenced({ channel: 6 });
+    const ctx = evidenced({ channel: 6, things: MODES("T8140", "power_charge_mode", "battery_value") });
     const { acts, sent } = bind<BatteryActions>("battery", ctx);
     const own = Object.getOwnPropertyDescriptors(acts);
     expect(
@@ -422,16 +396,15 @@ describe("battery capability module", () => {
       "solarConnected24h",
     ]);
     await acts.setPowerSource!(PowerSource.ExternalSolarPanel);
-    await acts.setWorkingMode!(WorkingMode.OptimalBatteryLife); // no ctx.model → DEFAULT map → 0
+    await acts.setWorkingMode!(0);
     expect(sent[0]).toEqual({
       kind: "set-payload",
       cmd: 1293,
-      payload: { charge_mode: 1 },
+      payload: { charge_mode: 1, transaction: expect.any(String) },
       channel: 6,
       mValue3: 0,
-      form: "auto",
     });
-    expect(sent[1]).toEqual({ kind: "set-param", param: 1246, value: 0, form: "direct-binary", channel: 6 });
+    expect(sent[1]).toMatchObject({ kind: "set-param", param: 1246, value: 0, channel: 6 });
   });
 
   it("derives `charging` from BATTERY_STATUS (2111) as value ∉ {0,2} — matching the app decode", () => {
@@ -462,7 +435,7 @@ const _recordAutoStop: Exact<typeof bat.recordAutoStop, boolean | undefined> = t
 
 // `accepts` widens the SETTER past the getter: a mode/source NAME as well as the index that is stored.
 const _workingModeRead: Exact<typeof bat.workingMode, number | undefined> = true;
-const _workingModeWrite: Exact<Parameters<NonNullable<typeof bat.setWorkingMode>>[0], WorkingModeName | number> = true;
+const _workingModeWrite: Exact<Parameters<NonNullable<typeof bat.setWorkingMode>>[0], number> = true;
 const _powerSourceWrite: Exact<Parameters<NonNullable<typeof bat.setPowerSource>>[0], PowerSourceName | number> = true;
 
 // Every write is evidence-gated, so every setter is OPTIONAL — a caller is made to check.

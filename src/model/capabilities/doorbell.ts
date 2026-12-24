@@ -1,32 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { asBool, coerceEnumValue, enumLabels } from "../../core/util.js";
+import { coerceEnumValue, enumLabels } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
-import { isUntriedDoorbell } from "../device-family.js";
 import { DoorbellPushEvent } from "../push-events.js";
-import { setPayload, setScalar } from "./access.js";
+import { setScalar } from "./access.js";
+import { bundled, wired } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
-import type { AvailabilityContext, CapabilityModule } from "./types.js";
+import type { CapabilityModule } from "./types.js";
 import type { MediaProvider } from "../../core/contracts.js";
-
-/**
- * The app's doorbell device types (`TYPE_DEVICE_DOORBELL` 5, `TYPE_DEVICE_BATTERY_DOORBELL` 7,
- * `TYPE_DEVICE_BATTERY_DOORBELL_SMALL` 16, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8213` 91,
- * `TYPE_DEVICE_DOORBELL_DUAL_8203` 93, `TYPE_DEVICE_BATTERY_DOORBELL_DUAL_8214` 94, and the C30/C31
- * `BATTERY_DOORBELL_C30` 95 / `BATTERY_DOORBELL_C31` 96, whose ring arrives as `PRESS_DOORBELL`).
- */
-const DOORBELL_TYPES: number[] = [
-  DeviceType.DOORBELL,
-  DeviceType.BATTERY_DOORBELL,
-  DeviceType.BATTERY_DOORBELL_2,
-  DeviceType.BATTERY_DOORBELL_PLUS,
-  DeviceType.DOORBELL_SOLO,
-  DeviceType.BATTERY_DOORBELL_PLUS_E340,
-  DeviceType.BATTERY_DOORBELL_C30,
-  DeviceType.BATTERY_DOORBELL_C31,
-];
-
-/** No doorbell write has been tried on a C30/C31 or a video lock, so only their ring event binds. */
-const writable = (ctx: AvailabilityContext): boolean => !isUntriedDoorbell(ctx);
 
 /**
  * The P2P **feature-command ids** this doorbell capability drives. Capability-owned wire vocabulary
@@ -34,103 +14,34 @@ const writable = (ctx: AvailabilityContext): boolean => !isUntriedDoorbell(ctx);
  * `transport/p2p/commands.ts`).
  */
 export const DOORBELL_CMD = {
-  /**
-   * Doorbell "quick response" — make the doorbell PLAY a stored voice reply. Same 136-byte
-   * direct-binary shape as the camera setters: `value` = the `voice_id` to play. Reversed from a
-   * live capture (outer-cmd 1706, signCode 8, on the doorbell's `device_channel`) + the app's
-   * `PlayQuickResponseParser` (`{cmd:1706,voice_id}`).
-   */
+  /** Play a stored quick response at the visitor: a direct-binary scalar whose value is the `voice_id`. */
   QUICK_RESPONSE: 1706,
-  /**
-   * Mechanical (wired) chime enable/disable — whether the doorbell drives an existing wired chime box,
-   * the app's "existing doorbell chime" (as opposed to / in addition to the HomeBase acting as the chime,
-   * param 1702 `chimeSwitch` above; toggling each switch alone wrote one parameter and named the pair). Same
-   * 136-byte direct-binary shape as `QUICK_RESPONSE`/camera on-off: `[u32 channel][u32 value][account_id
-   * ASCII, zero-padded to 128 bytes]`, outer P2P cmd = 1703 itself, signCode 8, on the device's own
-   * channel. Reversed from a live capture (outer-cmd 1703, signCode 8, captured on the doorbell's
-   * `device_channel` — channel 2 for that unit, NOT a wire constant, always use `ctx.channel`):
-   * turning ON sent `value=1`, turning OFF sent `value=0` — a plain boolean, 1=on/0=off.
-   * App `APP_CMD_BAT_DOORBELL_MECHANICAL_CHIME_SWITCH`.
-   */
+  /** Whether the doorbell rings the existing wired chime box, written as the product's settings bundle sends it. */
   MECHANICAL_CHIME_SWITCH: 1703,
-  /**
-   * Whether the HOMEBASE acts as the doorbell's chime — the app's "HomeBase as chime" switch, as opposed
-   * to the wired chime box {@link DOORBELL_CMD.MECHANICAL_CHIME_SWITCH} drives. The app constant reads
-   * `CHIME_SWITCH`, which is why this was long described as a separate plug-in chime; toggling that one
-   * switch alone on a T8210 behind a HomeBase wrote 1702 and nothing else, and the account has no
-   * plug-in chime at all. Same 136-byte direct-binary shape as
-   * that sibling: `[u32 channel][u32 value][account_id ASCII, zero-padded to 128 bytes]`, outer P2P cmd
-   * 1702 itself, signCode 8, on the device's own channel. Reversed from a live capture (outer-cmd 1702,
-   * signCode 8, on the doorbell's `device_channel` — 2 for that unit, NOT a wire constant, always use
-   * `ctx.channel`): turning OFF sent `value=0`, turning ON sent `value=1` — a plain boolean.
-   * App `APP_CMD_BAT_DOORBELL_CHIME_SWITCH`.
-   */
+  /** Whether the HomeBase plays the doorbell's chime, written as the product's settings bundle sends it. */
   CHIME_SWITCH: 1702,
-  /**
-   * Wide Dynamic Range (WDR) image switch — a video/image tone-mapping setting that widens the
-   * exposure range in high-contrast scenes (bright sky behind a visitor, etc). SAME 136-byte
-   * direct-binary shape/polarity/capture session as `MECHANICAL_CHIME_SWITCH` immediately above: outer
-   * P2P cmd 1704, signCode 8, device channel, `value` 1=on/0=off.
-   * App `APP_CMD_BAT_DOORBELL_WDR_SWITCH`.
-   */
+  /** Wide Dynamic Range image switch, written as the product's settings bundle sends it. */
   WDR_SWITCH: 1704,
-  /**
-   * Doorbell chime ("ding-dong") volume — app `APP_CMD_BAT_DOORBELL_SET_DINGDONG_VOLUME`. UNLIKE the 1703/1704 direct-binary switches above, this rides the
-   * `SET_PAYLOAD` (1350) JSON envelope: `{account_id,cmd:1717,mChannel:<deviceCh>,mValue3:0,
-   * payload:{dingdong_volume:N}}`, GCM signCode 8, on the doorbell's `device_channel` (2 for the
-   * captured unit — always use `ctx.channel`, don't hardcode). `mValue3` is an EXPLICIT `0`, not the
-   * `SET_PAYLOAD` default of `mValue3:cmd` (see {@link module:./intent setPayload}'s doc comment) —
-   * both live frames captured showed `mValue3:0`. Reversed from a live capture (values 3 and 25
-   * observed) — a 0-100 loudness level, distinct from the already-shipped `ringtoneVolume` (1708,
-   * direct-binary, `audio.ts`), which is a DIFFERENT control.
-   */
+  /** Chime ("ding-dong") volume 0-100, written as the product's settings bundle sends it. */
   DINGDONG_VOLUME: 1717,
-  /**
-   * Doorbell chime ("ding-dong") RINGTONE SELECTION — app `APP_CMD_BAT_DOORBELL_SET_DINGDONG_RINGTONE`.
-   * SAME `SET_PAYLOAD` (1350) JSON envelope shape as
-   * `DINGDONG_VOLUME` immediately above: `{account_id,cmd:1718,mChannel:<deviceCh>,mValue3:0,
-   * payload:{dingdong_ringtone:N}}`, GCM signCode 8, doorbell `device_channel`, explicit `mValue3:0`.
-   * Reversed from a live capture (values 4 and 0 observed) — `N` is an INTEGER INDEX picking one of
-   * several stored chime tones, NOT a boolean.
-   */
+  /** Chime ("ding-dong") tone, an index into {@link DoorbellRingtone}, written as the product's settings bundle sends it. */
   DINGDONG_RINGTONE: 1718,
-  /**
-   * Live-view quality AND the video encoding format, both in one integer — app
-   * `CMD_BAT_DOORBELL_VIDEO_QUALITY`. The value is `quality + (highCompression ? 5 : 0)`, where quality
-   * is 0 Auto / 1 Low / 2 Medium / 3 High ({@link DoorbellVideoQuality}). The app drives the two from
-   * separate menus and each write carries both, so setting either requires the other's current value —
-   * which is why neither is a derived setter.
-   *
-   * The encoding is reversed from writing every option in the app and reading the parameter back: High
-   * on high compression is 8 and on low compression 3, Low on low compression 1, Auto on high
-   * compression 5. Six of the eight combinations were observed that way; `0` (Auto, low compression) and
-   * `2` (Medium, low compression) follow the same arithmetic but were not individually written.
-   *
-   * Wire captured byte-exact from the app on a T8210 behind a HomeBase: outer P2P cmd 1705 itself — no
-   * wrapper — signCode 8, on the doorbell's own channel, the same 136-byte direct-binary
-   * `[u32 channel][u32 value][account_id ASCII pad 128]` struct as its 1703/1704 siblings. The station
-   * answers with an unencrypted level-1 frame carrying 0.
-   *
-   * Replayed from this SDK and confirmed on that device: three writes in one session, each read back off
-   * the parameter — quality alone, then the encoding format with the quality held, then a restore.
-   */
-  VIDEO_QUALITY: 1705,
   /**
    * Doorbell quick-response LIST fetch — the sub-command carried inside a `SET_PAYLOAD` (1350)
    * wrapper (app `APP_CMD_GET_CUSTOMIZE_VICOE_LIST`). The station replies with a `NOTIFY_PAYLOAD`
    * (1351) frame whose JSON is `{cmd:6237, payload:{voice_list:[{voice_id,voice_name,voice_path}]}}`.
-   * Reversed from the app's `GetQuickResponseListP2pParser` + the capture heap. NOTE: 6238
+   * App `GetQuickResponseListP2pParser`. NOTE: 6238
    * (`APP_CMD_GET_QUICK_RESPONSE`) is the single-file DOWNLOAD, not the list.
    */
   GET_QUICK_RESPONSE_LIST: 6237,
 } as const;
 
+/** Products `playQuickResponse` is not offered on. */
+const NO_QUICK_RESPONSE_1706: ReadonlySet<string> = new Set(["T8223", "T8224", "T85V0", "T85M0", "T8530"]);
+
 /**
- * Doorbell chime ("ding-dong") ringtone selection, as a 0-indexed list. Three indices were confirmed
- * on-device (`0→Default`, `7→Ding`, `8→Hillside`) and land exactly on a plain top-to-bottom order, so
- * the remaining indices follow that same linear order rather than being individually tested. Full name list
- * (10 entries) read off the app's own picker UI. `Circuit` (index 5) is a BEST-EFFORT spelling — its
- * index was not individually wire-tested, only its position in the read-off list.
+ * Doorbell chime ("ding-dong") ringtone selection, as a 0-indexed list in the app picker's
+ * top-to-bottom order (10 entries). `Circuit` (index 5) is a BEST-EFFORT spelling.
  */
 export const DoorbellRingtone = {
   Default: 0,
@@ -146,19 +57,6 @@ export const DoorbellRingtone = {
 } as const;
 /** A doorbell ringtone option — the value side of {@link DoorbellRingtone}. */
 export type DoorbellRingtoneValue = (typeof DoorbellRingtone)[keyof typeof DoorbellRingtone];
-
-// Deliberately NOT JSDoc: re-exported publicly, and the publication guard rejects wire detail on the
-// generated page. The wire is documented on DOORBELL_CMD.VIDEO_QUALITY, which stays internal.
-// Ranks, not resolutions — the app's own picker reads Auto/Low/Medium/High on this device.
-export const DoorbellVideoQuality = {
-  /** The doorbell picks a quality from the link. */
-  Auto: 0,
-  Low: 1,
-  Medium: 2,
-  High: 3,
-} as const;
-/** A doorbell live-view quality — the value side of {@link DoorbellVideoQuality}. */
-export type DoorbellVideoQualityValue = (typeof DoorbellVideoQuality)[keyof typeof DoorbellVideoQuality];
 
 /**
  * One of a Video Doorbell's **quick responses** — a canned voice reply it can play at a visitor.
@@ -187,21 +85,6 @@ export interface QuickResponse {
 export type DoorbellActions = Surface<typeof DOORBELL_MEMBERS>;
 
 /**
- * The composite {@link DOORBELL_CMD.VIDEO_QUALITY} value, or `undefined` if it is not one the encoding
- * can produce. Valid values are `quality + (highCompression ? 5 : 0)` for a quality of 0-3, so 4 and 9
- * are NOT in the domain even though they are in range — reading 9 as `9 % 5` would answer a quality of
- * 4, which is not one. Shared by both halves so they cannot disagree about what a value means.
- */
-function composite(raw: unknown): number | undefined {
-  // The cloud reports parameters as strings, so a numeric string is the normal case — but `Number` maps
-  // `null` and `""` to 0, which is a real value here (Auto, low compression), so the type is checked
-  // first rather than letting an absent reading decode as a setting.
-  if (typeof raw !== "number" && (typeof raw !== "string" || raw.trim() === "")) return undefined;
-  const v = Number(raw);
-  return Number.isInteger(v) && v >= 0 && v <= 8 && v % 5 <= 3 ? v : undefined;
-}
-
-/**
  * Parse a doorbell `voice_list` (the `{voice_id,voice_name,voice_path}` records the station returns
  * in the quick-response GET reply) into typed {@link QuickResponse}s. Pure/offline. The `custom` flag
  * is derived from the `voice_path` **prefix** (robust) — predefined responses live under `/system/snd/`,
@@ -223,9 +106,8 @@ export function parseQuickResponses(
 }
 
 /**
- * `doorbell` — chime / ringtone configuration. CONFIRMED against a real Video Doorbell (T8214):
- * the live ids are the `1702-1719` `CMD_BAT_DOORBELL_*` range, observed on that device. The
- * legacy `2015/2022/1306` ids are excluded — they appear on NO owned device. The button-
+ * `doorbell` — chime / ringtone configuration on the `1702-1719`
+ * `CMD_BAT_DOORBELL_*` range. The legacy `2015/2022/1306` ids are excluded. The button-
  * press *event* (ring) is delivered out-of-band via `CMD_DOORBELL_NOTIFY_PAYLOAD` (1701) /
  * push/MQTT — it is handled by the Phase-1 event normalizers, not as a device-list param.
  */
@@ -238,53 +120,31 @@ export function parseQuickResponses(
  *    onto non-doorbell cameras, so `audio` gates its setter on the doorbell capability instead.
  *  - `notificationMode` (1710) — a config JSON the device reports whole; no write is captured.
  *
- * Exported but NOT published: each entry states its wire id and the evidence it was confirmed on,
+ * Exported but NOT published: each entry states its wire id and its gate,
  * which the reference site does not carry.
  * @internal
  */
 export const DOORBELL_MEMBERS = {
-  /**
-   * The HOMEBASE as the doorbell's chime — the hub plays the ring, not the wired chime box
-   * `mechanicalChimeSwitch` drives. `provenance` is "verified" on our own decrypt of the app's frame:
-   * direct-binary `[ch][value][acct]`, 1=on/0=off, the same shape as its 1703 sibling — captured, not
-   * inferred from the shared param range.
-   */
+  /** The HomeBase plays the doorbell's chime, not the wired chime box `mechanicalChimeSwitch` drives. */
   chimeSwitch: {
-    param: DOORBELL_CMD.CHIME_SWITCH,
-    available: writable,
     type: "bool",
     kind: "boolean",
-    provenance: "verified",
-    description:
-      "The HomeBase plays the doorbell's chime (1702; the app's \"HomeBase as chime\" switch — write " +
-      "wire-confirmed live on T8210).",
-    write: (v, ctx) => setScalar(DOORBELL_CMD.CHIME_SWITCH, asBool(v) ? 1 : 0, ctx, "direct-binary"),
+    ...bundled(["device_chime_hb_alert_switch"], DOORBELL_CMD.CHIME_SWITCH),
+    description: "The HomeBase plays the doorbell's chime, as the product's settings bundle writes and reads it.",
   },
-  /**
-   * `provenance` is "verified" on our own P2P decrypt of the write wire: direct-binary
-   * `[ch][value][acct]`, 1=on/0=off, verified live on a T8214 (ON then OFF).
-   */
+  /** The doorbell rings the existing wired chime box. */
   mechanicalChimeSwitch: {
-    param: DOORBELL_CMD.MECHANICAL_CHIME_SWITCH,
-    available: writable,
     type: "bool",
     kind: "boolean",
-    provenance: "verified",
-    description:
-      'The existing wired chime box rings (1703; the app\'s "existing doorbell chime" switch — ' +
-      "confirmed on T8214, and that pairing confirmed by toggling it alone on a T8210).",
-    write: (v, ctx) => setScalar(DOORBELL_CMD.MECHANICAL_CHIME_SWITCH, asBool(v) ? 1 : 0, ctx, "direct-binary"),
+    ...bundled(["device_indoor_chime_switch"], DOORBELL_CMD.MECHANICAL_CHIME_SWITCH),
+    description: "The existing wired chime box rings, as the product's settings bundle writes and reads it.",
   },
-  /** Same reasoning and the same capture session as {@link DOORBELL_MEMBERS.mechanicalChimeSwitch}. */
+  /** Wide Dynamic Range image switch. */
   wdrSwitch: {
-    param: DOORBELL_CMD.WDR_SWITCH,
-    available: writable,
     type: "bool",
     kind: "boolean",
-    provenance: "verified",
-    description:
-      "Wide Dynamic Range (WDR) image switch (1704; write wire-confirmed live on T8214 — see DOORBELL_CMD.WDR_SWITCH).",
-    write: (v, ctx) => setScalar(DOORBELL_CMD.WDR_SWITCH, asBool(v) ? 1 : 0, ctx, "direct-binary"),
+    ...bundled(["video_quality_wdr_switch"], DOORBELL_CMD.WDR_SWITCH),
+    description: "Wide Dynamic Range (WDR) image switch, as the product's settings bundle writes and reads it.",
   },
   /**
    * The READ half of a control whose write lives on `audio` — hence `writtenElsewhere`, which is what
@@ -298,131 +158,45 @@ export const DOORBELL_MEMBERS = {
     type: "number",
     unit: "%",
     kind: "percent",
-    provenance: "verified",
     writtenElsewhere: true,
     description:
-      "Ringtone volume (1708; confirmed on T8214, observed value 80). The WRITE is `audio`'s " +
-      "setRingtoneVolume — that capability owns every volume wire.",
+      "Ringtone volume (1708). The WRITE is `audio`'s " + "setRingtoneVolume — that capability owns every volume wire.",
   },
   /**
-   * A `1350` SET_PAYLOAD envelope (NOT direct-binary) with an explicit `mValue3` 0 — both live frames
-   * captured that value. Bounded 0-100 like every sibling volume setter: the write is fire-and-forget,
-   * so an out-of-range value would otherwise be sent as-is and look like it worked. `provenance` is
-   * "verified" on our own capture, not merely an observed param id.
+   * Chime volume, bounded 0-100 like every sibling volume setter: the write is fire-and-forget, so an
+   * out-of-range value would otherwise be sent as-is and look like it worked.
    */
   dingdongVolume: {
     param: DOORBELL_CMD.DINGDONG_VOLUME,
-    available: writable,
     type: "number",
     unit: "%",
     kind: "percent",
-    provenance: "verified",
     min: 0,
     max: 100,
     description:
-      "Doorbell chime volume, 0-100 (1717 APP_CMD_BAT_DOORBELL_SET_DINGDONG_VOLUME; SET_PAYLOAD " +
-      "envelope, distinct from the direct-binary ringtoneVolume/1708 — see DOORBELL_CMD.DINGDONG_VOLUME). " +
-      "Write wire-confirmed live on T8214, observed values 3 and 25.",
-    write: (v, ctx) =>
-      setPayload(DOORBELL_CMD.DINGDONG_VOLUME, { dingdong_volume: Number(v) }, ctx, 0, undefined, "auto"),
+      "Doorbell chime volume 0-100, as the product's settings bundle sends it; distinct from ringtoneVolume.",
+    ...wired("device_chime_hb_ring_volume", (v) => String(Number(v))),
   },
   /**
-   * The same `1350` SET_PAYLOAD shape and capture session as {@link DOORBELL_MEMBERS.dingdongVolume},
-   * but an INDEX rather than a level. Clamping a bad index would land on a real-but-wrong tone (garbage
-   * → 0, too-big → 9) instead of failing, and only 3 of the 10 indices (0, 7, 8) are wire-tested — so
-   * anything outside {@link DoorbellRingtone} is refused.
+   * The chime tone, an INDEX rather than a level. Clamping a bad index would land on a real-but-wrong tone (garbage
+   * → 0, too-big → 9) instead of failing, so anything outside {@link DoorbellRingtone} is refused.
    */
   dingdongRingtone: {
     param: DOORBELL_CMD.DINGDONG_RINGTONE,
-    available: writable,
     type: "number",
     kind: "enum",
     enumValues: enumLabels(DoorbellRingtone),
-    provenance: "verified",
     args: [{ name: "ringtone", kind: "enum", description: "A tone INDEX, not a volume." }],
     description:
-      "Doorbell chime ringtone SELECTION INDEX, not a bool (1718 APP_CMD_BAT_DOORBELL_SET_DINGDONG_RINGTONE; " +
-      "SET_PAYLOAD envelope — see DOORBELL_CMD.DINGDONG_RINGTONE). Write wire-confirmed live on T8214, " +
-      "observed values 4 and 0. Named options: see the {@link DoorbellRingtone} enum. A write outside " +
+      "Doorbell chime ringtone SELECTION INDEX, not a bool, as the product's settings bundle sends it. " +
+      "Named options: see the {@link DoorbellRingtone} enum. A write outside " +
       "that enum is REJECTED, not clamped into range — this is a " +
       "selection, not a volume, so a bad index would otherwise land on a real-but-wrong tone.",
-    write: (v, ctx) => {
+    ...wired("device_chime_hb_alert_tones", (v) => {
       const tone = coerceEnumValue(DoorbellRingtone, v);
-      return tone === undefined
-        ? undefined
-        : setPayload(DOORBELL_CMD.DINGDONG_RINGTONE, { dingdong_ringtone: tone }, ctx, 0, undefined, "auto");
-    },
+      return tone === undefined ? undefined : String(tone);
+    }),
   },
-  /**
-   * The live-view quality half of {@link DOORBELL_CMD.VIDEO_QUALITY}, lifted out of the composite by
-   * `decode`. `writtenElsewhere` because the setter needs the OTHER half's current value to rebuild the
-   * integer, which a member's `write` — given only the new value and the context — cannot read.
-   */
-  videoQuality: {
-    param: DOORBELL_CMD.VIDEO_QUALITY,
-    type: "number",
-    kind: "enum",
-    enumValues: enumLabels(DoorbellVideoQuality),
-    provenance: "verified",
-    writtenElsewhere: true,
-    decode: (raw) => {
-      const v = composite(raw);
-      return v === undefined ? undefined : v % 5;
-    },
-    decodedKind: "enum",
-    decodedValues: Object.values(DoorbellVideoQuality),
-    description:
-      "Live-view quality: 0 Auto / 1 Low / 2 Medium / 3 High (1705 CMD_BAT_DOORBELL_VIDEO_QUALITY). " +
-      "The parameter also carries the video encoding format, so this is the remainder mod 5 — see " +
-      "highCompressionEncoding for the other half. Ranks, not resolutions: the app's picker reads " +
-      "Auto/Low/Medium/High. Written by setVideoQuality, which takes the encoding format too — " +
-      "hardware-confirmed on a T8210.",
-  },
-  /**
-   * The encoding half of the SAME integer, so it declares no param of its own and reaches into the
-   * owner's value — two members claiming 1705 would leave the second reading a name nothing is stored
-   * under, and a paramless member publishes no schema entry at all, which is what keeps that from
-   * happening structurally. High compression is the app's default on the captured device.
-   */
-  highCompressionEncoding: {
-    readsFrom: "videoQuality",
-    type: "bool",
-    kind: "boolean",
-    provenance: "verified",
-    decode: (raw) => {
-      const v = composite(raw);
-      return v === undefined ? undefined : v >= 5;
-    },
-    description:
-      "Video encoding format: true = high compression, false = low compression (the +5 offset inside " +
-      "1705, which also carries videoQuality). Set through setVideoQuality, which takes both halves " +
-      "because the wire carries both.",
-  },
-  /**
-   * Set both halves of {@link DOORBELL_CMD.VIDEO_QUALITY} at once, because the wire has no way to set
-   * one alone: every frame carries the whole integer.
-   *
-   * Taking both is not a convenience choice. An earlier shape took one and preserved the other by
-   * reading it back, and it failed on hardware: the state reader is the snapshot the device was bound
-   * with, so a second write in the same session composed against the value from before the first and
-   * silently reverted it. Requiring both puts that decision where it can be made correctly — a caller
-   * reads {@link DOORBELL_MEMBERS.videoQuality} and {@link DOORBELL_MEMBERS.highCompressionEncoding}
-   * and passes what it wants, instead of the SDK guessing from a stale copy.
-   */
-  setVideoQuality: method(
-    ({ ctx, sink }) =>
-      async (quality: DoorbellVideoQualityValue, highCompression: boolean): Promise<void> => {
-        const q = coerceEnumValue(DoorbellVideoQuality, quality);
-        if (q === undefined) {
-          throw new Error(`videoQuality: ${String(quality)} is not one of ${enumLabels(DoorbellVideoQuality)}`);
-        }
-        await sink.dispatch(
-          setScalar(DOORBELL_CMD.VIDEO_QUALITY, q + (asBool(highCompression) ? 5 : 0), ctx, "direct-binary"),
-        );
-      },
-    "Set the live-view quality and the video encoding format, which share one wire.",
-    writable,
-  ),
   /**
    * A config blob the device reports WHOLE, so it is typed `string` and handed back unparsed — three
    * settings live inside it (motion notifications, ring notifications, notification style) and the SDK
@@ -433,10 +207,8 @@ export const DOORBELL_MEMBERS = {
     param: 1710,
     type: "string",
     kind: "text",
-    provenance: "verified",
     description:
-      "Notification config JSON {notification_motion_onoff,notification_ring_onoff," +
-      "notification_style} (1710; confirmed on T8214).",
+      "Notification config JSON {notification_motion_onoff,notification_ring_onoff," + "notification_style} (1710).",
   },
   /**
    * Play one of the doorbell's quick responses at the visitor. `voiceId` comes from
@@ -472,7 +244,7 @@ export const DOORBELL_MEMBERS = {
           await sleep(2500); // let the doorbell come live
         }
         try {
-          await sink.dispatch(setScalar(DOORBELL_CMD.QUICK_RESPONSE, voiceId, ctx, "direct-binary"));
+          await sink.dispatch(setScalar(DOORBELL_CMD.QUICK_RESPONSE, voiceId, ctx));
           if (stream) await sleep(1500); // let playback start before teardown
         } finally {
           try {
@@ -483,7 +255,7 @@ export const DOORBELL_MEMBERS = {
         }
       },
     "Play a quick response at the visitor.",
-    writable,
+    (ctx) => !NO_QUICK_RESPONSE_1706.has(ctx.model ?? ""),
   ),
 
   /**
@@ -515,11 +287,12 @@ export const DOORBELL: CapabilityModule = {
   properties: propertiesOf(DOORBELL_MEMBERS),
   /**
    * Doorbells self-report no param of their own (the 1702-1719 settings also arrive from eufyCams), so a
-   * doorbell is one of {@link DOORBELL_TYPES} or a product whose description lists the ring notification
-   * switch `notification_ring_onoff`. Never the device's name: that is what its owner typed.
+   * doorbell is a product whose description lists the ring notification switch `notification_ring_onoff`,
+   * as the app's settings decide it, or the video lock T8530, whose description lists no bell but whose
+   * button press arrives as `PRESS_DOORBELL`. Never the device's name: that is what its owner typed.
    */
   detection: {
-    deviceTypes: DOORBELL_TYPES,
+    deviceTypes: [DeviceType.LOCK_8530],
     detect: (rec) => rec.things !== undefined && "notification_ring_onoff" in rec.things.properties,
   },
   /**

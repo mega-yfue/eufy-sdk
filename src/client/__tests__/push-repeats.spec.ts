@@ -3,6 +3,8 @@ import { EufyMega } from "../eufy-mega.js";
 import { PushRepeats } from "../push-repeats.js";
 import { PushClient } from "../../transport/push/push-client.js";
 import type { PushEvent } from "../../transport/push/types.js";
+import { Device } from "../../model/device.js";
+import { LockPushEvent } from "../../model/push-events.js";
 
 const DOORBELL_SN = "T8000P0000000000";
 const OTHER_SN = "T8000P0000000001";
@@ -125,6 +127,20 @@ describe("push handler announces one detection once", () => {
     client.emit("push", push({ eventType: DOOR_SENSOR, payload: { unique_id: "0000000000000000", e: "0" } }));
 
     expect(states).toHaveBeenCalledTimes(2);
+  });
+
+  it("lands a lock push as the lock's state before announcing lockState", async () => {
+    const { eufy, client } = await startedPush(["lock"]);
+    const dev = Device.fromRecord(DOORBELL_SN, { model: "T85L1", params: { 6000: "3" } });
+    dev.bindActions({ channel: 0, codec: "lock", paramIds: new Set([6000]) }, { dispatch: async () => {} });
+    (eufy as any).liveDevices.set(DOORBELL_SN, new WeakRef(dev));
+    const seen: unknown[] = [];
+    eufy.on("lockState", (e) => seen.push([(e as { locked?: boolean }).locked, dev.lock?.()?.locked]));
+
+    client.emit("push", push({ eventType: LockPushEvent.APP_LOCK }));
+
+    expect(seen).toEqual([[true, true]]);
+    expect((eufy as any).registry.dpParams.get(DOORBELL_SN)).toEqual({ 6000: "4" });
   });
 
   it("emits doorbellPress for each of two presses", async () => {

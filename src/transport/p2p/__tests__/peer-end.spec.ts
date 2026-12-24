@@ -27,13 +27,16 @@ async function connectedPeer() {
 }
 
 describe("peer-ended P2P sessions over UDP", () => {
-  it("closes promptly when the selected peer sends END", async () => {
+  it("closes promptly as peer-closed when the selected peer sends END", async () => {
     const { remote, session, clientPort } = await connectedPeer();
     try {
       const closed = vi.fn();
       session.on("close", closed);
       remote.send(frameMessage(ResponseMessageType.END), clientPort, "127.0.0.1");
-      await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce(), { timeout: 500, interval: 5 });
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledExactlyOnceWith("peer-closed"), {
+        timeout: 500,
+        interval: 5,
+      });
       expect(session.isConnected).toBe(false);
     } finally {
       await session.close();

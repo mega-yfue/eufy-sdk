@@ -21,10 +21,9 @@ describe("mower capability module", () => {
     expect(detectCapabilities({ model: "T2880", category: "eufy_home_tuya" }, "mower")).toContain("mower");
   });
 
-  it("is not attached to a mower model with no schema or report in hand (E18, C15)", () => {
-    for (const model of ["T2801", "T280B"]) {
-      expect(detectCapabilities({ model, category: "eufy_home_tuya" }, "mower"), model).not.toContain("mower");
-    }
+  it("is attached to the E18 and C15 as well", () => {
+    for (const model of ["T2801", "T280B"])
+      expect(detectCapabilities({ model, category: "eufy_home_tuya" }, "mower"), model).toContain("mower");
   });
 
   it("is not attached to a vacuum", () => {
@@ -46,6 +45,13 @@ describe("mower — reads", () => {
     expect(acts.cutHeight).toBeUndefined();
   });
 
+  it("installs nothing for DPs 130, 131 and 140, which no mower bundle reads", () => {
+    const { acts } = bind<MowerActions>("mower", mowerCtx(new Set([130, 131, 140])), {
+      read: reader({ workAngleEnabled: true, workAngle: -30, gpsAntiTheft: true }),
+    });
+    expect(Object.keys(acts)).toEqual([]);
+  });
+
   it("reads the scalar data points by their schema meaning", () => {
     const ids = new Set<number>(Object.values(MOWER_DP));
     const { acts } = bind<MowerActions>("mower", mowerCtx(ids), {
@@ -55,7 +61,6 @@ describe("mower — reads", () => {
         childLock: true,
         rainAutoReturn: false,
         bladeUsedTime: 1200,
-        workAngle: -30,
         edgeDistance: -50,
       }),
     });
@@ -64,7 +69,6 @@ describe("mower — reads", () => {
     expect(acts.childLock).toBe(true);
     expect(acts.rainAutoReturn).toBe(false);
     expect(acts.bladeUsedTime).toBe(1200);
-    expect(acts.workAngle).toBe(-30);
     expect(acts.edgeDistance).toBe(-50);
   });
 

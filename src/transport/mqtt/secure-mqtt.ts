@@ -12,11 +12,11 @@
  * classifyDevice.
  */
 import { EventEmitter } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { MqttClient } from "mqtt";
 import { loadMqtt } from "./engine.js";
 import type { EufyDevice, RealtimeMessage, RealtimeTransport } from "../../core/types.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
-import { bareIpTlsOptions } from "./bare-ip-tls.js";
 import { parseSecureTopic, subscribeTopics } from "./topics.js";
 
 /**
@@ -37,18 +37,11 @@ function isRefusal(err: unknown): boolean {
   return Array.isArray(granted) && granted.some((g) => typeof g === "number" && (g & SUBACK_FAILURE) !== 0);
 }
 
-/**
- * Whether a connect failed because the broker REFUSED the client — a CONNACK return code the client
- * cannot retry its way out of, as `mqtt.js` words it (`Connection refused: not authorized`). A socket
- * that dies without an answer is not this: it is the same request, unanswered, and retrying it is the
- * only way to learn which of the two happened.
- *
- * A refusal that arrives as a dropped connection instead of a CONNACK reads here as the transport
- * failure it is indistinguishable from.
- */
-export function isNotAuthorized(err: unknown): boolean {
-  return err instanceof Error && /connection refused/i.test(err.message) && /not authori[sz]ed/i.test(err.message);
-}
+/** How long a SUBSCRIBE waits for its SUBACK, the app's `SUBACK_TIMEOUT_MILLIS`. */
+const SUBACK_TIMEOUT_MS = 10_000;
+
+/** The rejection of a subscribe whose SUBACK did not come back within {@link SUBACK_TIMEOUT_MS}. */
+const SUBACK_LOST = new Error(`no SUBACK within ${SUBACK_TIMEOUT_MS} ms`);
 
 /**
  * Per-user mTLS credentials as returned by get_user_mqtt_info.
@@ -81,10 +74,6 @@ export interface SecureMqttCredentials {
 export interface SecureMqttOptions {
   credentials: SecureMqttCredentials;
   clientId?: string;
-  /** Dial this IP directly instead of resolving `credentials.endpoint_addr` via DNS — one of the
-   * hostname's instances, found via {@link discoverReachableInstance} to grant the device's topic;
-   * the certificate is still checked against `credentials.endpoint_addr`. */
-  instanceIp?: string;
   /**
    * mqtt.js's own `reconnectPeriod` (ms) — auto-reconnect on an unexpected drop. Default `5000`,
    * right for the one long-lived connection (the facade's auto-started `this.transport`). A **one-shot**
@@ -95,6 +84,21 @@ export interface SecureMqttOptions {
    * a one-shot caller has no reason to ever call `end()` again after its one command is done.
    */
   reconnectPeriod?: number;
+  /** Keepalive in seconds; default 60. The app's security and light stacks use 300. */
+  keepaliveS?: number;
+  /**
+   * The app's `MqttConnectOption` reconnect: wait `minS` doubling up to `maxS` between attempts, give up after
+   * `attempts` (4, 64, 10 in the app). Replaces {@link reconnectPeriod} when set.
+   */
+  backoff?: { minS: number; maxS: number; attempts: number };
+  /**
+   * Retry every refused device topic this often until granted, as the app's `checkSubFail` does every 5000 ms.
+   * Set, a device's cmd topic whose first SUBACK is not back in {@link SUBACK_TIMEOUT_MS} is resubscribed at once,
+   * then retried the same way.
+   */
+  resubscribeMs?: number;
+  /** Run the security stack's downlink watchdog, as the app's `MqttDownlinkWatchdog` does. */
+  downlinkWatchdog?: boolean;
   /** Diagnostics sink. Omit for silence. */
   logger?: Logger;
 }
@@ -114,7 +118,27 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    */
   private connecting?: Promise<void>;
   private readonly o: SecureMqttOptions;
+  /** Device topics the broker refused, retried every {@link SecureMqttOptions.resubscribeMs}. */
+  private readonly refused = new Set<string>();
+  /** Security devices by serial whose last subscribe got no grant, subscribed again before a publish to them. */
+  private readonly unsubscribed = new Map<string, EufyDevice>();
+  private resubscribe?: ReturnType<typeof setInterval>;
   private readonly logger: Logger;
+  /** Reconnect attempts since the last connect, against {@link SecureMqttOptions.backoff}. */
+  private attempt = 0;
+  /** The backoff ran out of attempts and ended the client; {@link restart} reconnects it. */
+  private gaveUp = false;
+  /** Every topic the broker granted, resubscribed by the downlink watchdog. */
+  private readonly grantedTopics = new Set<string>();
+  /** When the last message came down; unset until the first one. */
+  private lastInboundAt?: number;
+  /** Replies a {@link publish} awaits, and when the first of them started. */
+  private pending = 0;
+  private windowStartedAt = 0;
+  /** When the watchdog last resubscribed in this silence, and when it last reconnected. */
+  private resubscribedAt?: number;
+  private reconnectedAt?: number;
+  private watchdog?: ReturnType<typeof setInterval>;
 
   constructor(opts: SecureMqttOptions) {
     super();
@@ -126,6 +150,11 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
     return this.o.clientId ?? this.o.credentials.thing_name ?? "";
   }
 
+  /** The app scope the credentials are granted for (`app_name`), when they state one. */
+  get appName(): string | undefined {
+    return this.o.credentials.app_name;
+  }
+
   /** Connect, joining the attempt in `connecting` when one is already opening or open. */
   async connect(): Promise<void> {
     this.connecting ??= this.open().catch((error: unknown) => {
@@ -135,10 +164,7 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
     return await this.connecting;
   }
 
-  /**
-   * Open the broker connection, resolving once it is established. Pinned to a broker instance's IP, or
-   * to the plain hostname; only the former needs its own TLS shape, see `./bare-ip-tls.ts`.
-   */
+  /** Open the broker connection, resolving once it is established. */
   private async open(): Promise<void> {
     // The engine, not at import: see ./engine.ts. This method already returned a promise, so awaiting
     // a module load in front of a TLS connect changes nothing a caller can observe.
@@ -146,40 +172,41 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
     const c = this.o.credentials;
     const scope = c.app_name ?? "default";
     const port = c.endpoint_port ?? 8883;
-    const pinned = this.o.instanceIp;
-    const reconnectPeriod = this.o.reconnectPeriod ?? 5000;
+    const backoff = this.o.backoff;
     return await new Promise((resolve, reject) => {
-      const client = pinned
-        ? mqtt.connect({
-            host: pinned,
-            port,
-            protocol: "mqtts",
-            clientId: this.id,
-            ...bareIpTlsOptions({
-              hostname: c.endpoint_addr,
-              cert: c.certificate_pem,
-              key: c.private_key,
-              ca: c.aws_root_ca1_pem,
-            }),
-            protocolVersion: 4,
-            keepalive: 60,
-            clean: true,
-            reconnectPeriod,
-          })
-        : mqtt.connect(`mqtts://${c.endpoint_addr}:${port}`, {
-            clientId: this.id,
-            cert: c.certificate_pem,
-            key: c.private_key,
-            ca: c.aws_root_ca1_pem,
-            protocolVersion: 4,
-            keepalive: 60,
-            clean: true,
-            reconnectPeriod,
-            rejectUnauthorized: true,
-          });
+      const client = mqtt.connect(`mqtts://${c.endpoint_addr}:${port}`, {
+        clientId: this.id,
+        cert: c.certificate_pem,
+        key: c.private_key,
+        ca: c.aws_root_ca1_pem,
+        protocolVersion: 4,
+        keepalive: this.o.keepaliveS ?? 60,
+        clean: true,
+        reconnectPeriod: backoff ? backoff.minS * 1000 : (this.o.reconnectPeriod ?? 5000),
+        rejectUnauthorized: true,
+        // mqtt.js otherwise builds 65,536 two-byte Buffers on the first packet: 6.6 MB of heap, held for good.
+        writeCache: false,
+      });
+      if (backoff) {
+        client.on("connect", () => {
+          this.attempt = 0;
+          client.options.reconnectPeriod = backoff.minS * 1000;
+        });
+        client.on("reconnect", () => {
+          if (++this.attempt > backoff.attempts) {
+            this.gaveUp = true;
+            client.end(true);
+          }
+          client.options.reconnectPeriod = Math.min(backoff.minS * 2 ** this.attempt, backoff.maxS) * 1000;
+        });
+      }
       this.client = client;
       let settled = false;
       client.on("connect", () => {
+        if (this.o.downlinkWatchdog && !this.watchdog) {
+          this.watchdog = setInterval(() => this.checkDownlink(), 5000);
+          this.watchdog.unref?.();
+        }
         if (!settled) {
           settled = true;
           resolve();
@@ -203,6 +230,8 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
         }
       });
       client.on("message", (topic, payload) => {
+        this.lastInboundAt = Date.now();
+        this.resubscribedAt = undefined;
         const sn = parseSecureTopic(topic)?.sn;
         let raw: unknown = payload;
         try {
@@ -226,8 +255,11 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    * state channel but refuses (say) a business leg still works.
    */
   async subscribeDevice(device: EufyDevice): Promise<void> {
+    if (device.category === "eufy_security") this.unsubscribed.set(device.sn, device);
     const topics = [...subscribeTopics(device)];
-    const { denied } = await this.subscribeEach(topics);
+    const { denied, lost } = await this.subscribeEach(topics, topics[0]);
+    this.retryRefused(denied);
+    this.retryRefused(lost, true);
     const scope = this.o.credentials.app_name ?? "default";
     if (denied.length === topics.length) {
       throw new Error(
@@ -235,6 +267,7 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
           `this line's topics are granted to a different scope (${denied.join(", ")})`,
       );
     }
+    this.unsubscribed.delete(device.sn);
     for (const topic of denied) {
       this.emit("error", new Error(`subscribe ${device.sn}: "${topic}" denied on credential scope "${scope}"`));
     }
@@ -263,22 +296,43 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    * four-leg line. They are sent concurrently, so the wall-clock cost is one round trip. Folding them
    * back into one request brings back the lost resubscription.
    */
-  private async subscribeEach(topics: readonly string[]): Promise<{ granted: string[]; denied: string[] }> {
+  private async subscribeEach(
+    topics: readonly string[],
+    timed?: string,
+  ): Promise<{ granted: string[]; denied: string[]; lost: string[] }> {
     const client = this.client;
     if (!client) throw new Error("SecureMqtt not connected");
-    const outcomes = await Promise.allSettled(topics.map((topic) => client.subscribeAsync(topic, { qos: 1 })));
+    const outcomes = await Promise.allSettled(topics.map((topic) => this.subscribeOne(client, topic, topic === timed)));
     const granted: string[] = [];
     const denied: string[] = [];
+    const lost: string[] = [];
     outcomes.forEach((outcome, i) => {
       const topic = topics[i]!;
       if (outcome.status === "fulfilled") {
         granted.push(topic);
+        this.grantedTopics.add(topic);
+        return;
+      }
+      if (outcome.reason === SUBACK_LOST) {
+        this.logger.warn(`[smqtt] subscribe ${topic}: ${SUBACK_LOST.message}`);
+        lost.push(topic);
         return;
       }
       if (!isRefusal(outcome.reason)) throw outcome.reason;
       denied.push(topic);
     });
-    return { granted, denied };
+    return { granted, denied, lost };
+  }
+
+  /** One SUBSCRIBE, rejected with {@link SUBACK_LOST} after {@link SUBACK_TIMEOUT_MS} when `timed` and the retry is on. */
+  private async subscribeOne(client: MqttClient, topic: string, timed: boolean): Promise<unknown> {
+    const sub = client.subscribeAsync(topic, { qos: 1 });
+    if (!timed || !this.o.resubscribeMs) return await sub;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const lost = new Promise<never>(
+      (_resolve, reject) => (timer = setTimeout(() => reject(SUBACK_LOST), SUBACK_TIMEOUT_MS)),
+    );
+    return await Promise.race([sub, lost]).finally(() => clearTimeout(timer));
   }
 
   /**
@@ -286,18 +340,111 @@ export class SecureMqtt extends EventEmitter implements RealtimeTransport {
    * is a pre-built envelope the caller supplies (the command router builds it). QoS 1 by default (the
    * broker acks). This is the outbound leg — commands, alongside the receive-only `/res` subscriptions.
    *
-   * NOTE: which cert scope is used does NOT gate publishing to a security device's topic — confirmed
-   * live, an `eufy_mega`-scoped cert and an `eufy_security`-scoped cert get the identical grant/deny
+   * NOTE: which cert scope is used does NOT gate publishing to a security device's topic — an
+   * `eufy_mega`-scoped cert and an `eufy_security`-scoped cert get the identical grant/deny
    * pattern. What actually matters is landing on the broker cluster the device's session lives on
    * (`ensureSecurityMqttFor` — a lock's is the `security-mqtt-*` cluster, which shares no routing with
    * the `aiot-mqtt-*` one).
+   *
+   * A security device left unsubscribed is subscribed first, waited on for 1 s at most and published to whatever
+   * the outcome, as the app's `SecurityMqttService.doPublish` runs `ensureSubscribed`.
+   * A `reply` the caller awaits holds the downlink watchdog's request window open until it settles.
    */
-  async publish(topic: string, body: string | Buffer, opts: { qos?: 0 | 1 | 2 } = {}): Promise<void> {
+  async publish(
+    topic: string,
+    body: string | Buffer,
+    opts: { qos?: 0 | 1 | 2; reply?: Promise<unknown> } = {},
+  ): Promise<void> {
     if (!this.client) throw new Error("SecureMqtt not connected");
+    const device = this.unsubscribed.get(parseSecureTopic(topic)?.sn ?? "");
+    if (device)
+      await Promise.race([this.subscribeDevice(device).catch(() => {}), sleep(1000, undefined, { ref: false })]);
+    if (opts.reply) {
+      if (!this.pending++) {
+        this.windowStartedAt = Date.now();
+        this.resubscribedAt = undefined;
+      }
+      const done = (): void => void this.pending--;
+      opts.reply.then(done, done);
+    }
     await this.client.publishAsync(topic, body, { qos: opts.qos ?? 1 });
   }
 
+  /**
+   * The app's `MqttDownlinkWatchdog.check`, run every 5000 ms while connected: with a reply awaited and any message
+   * ever come down, 15 000 ms with nothing come down since the later of that message and the window's start
+   * unsubscribes and resubscribes every granted topic; still silent 10 000 ms later, the socket is dropped so the
+   * client reconnects, at most once per 60 000 ms.
+   */
+  private checkDownlink(): void {
+    const client = this.client;
+    if (!client?.connected || !this.pending || this.lastInboundAt === undefined) return;
+    const now = Date.now();
+    if (now - Math.max(this.lastInboundAt, this.windowStartedAt) < 15_000) return;
+    if (this.resubscribedAt === undefined) {
+      this.resubscribedAt = now;
+      this.logger.warn("[smqtt] downlink silent, resubscribing");
+      const topics = [...this.grantedTopics];
+      client.unsubscribe(topics);
+      void this.subscribeEach(topics).catch((e: unknown) =>
+        this.logger.debug(`[smqtt] resubscribe failed: ${e instanceof Error ? e.message : e}`),
+      );
+      return;
+    }
+    if (now - this.resubscribedAt < 10_000) return;
+    if (this.reconnectedAt !== undefined && now - this.reconnectedAt < 60_000) return;
+    this.reconnectedAt = now;
+    this.logger.warn("[smqtt] downlink still silent, reconnecting");
+    client.stream.destroy();
+  }
+
+  /**
+   * Queue `topics` for the periodic resubscribe, starting it when the option asks for one. `now` also resubscribes
+   * them at once when no round is running, as the app's `checkSubFail` retries before its first wait.
+   */
+  private retryRefused(topics: readonly string[], now = false): void {
+    const every = this.o.resubscribeMs;
+    if (!every || !topics.length) return;
+    for (const topic of topics) this.refused.add(topic);
+    const retry = (): void => {
+      if (!this.client) return;
+      void this.subscribeEach([...this.refused]).then(
+        ({ granted }) => {
+          for (const topic of granted) this.refused.delete(topic);
+          if (!this.refused.size) this.stopResubscribe();
+        },
+        (e: unknown) => this.logger.debug(`[smqtt] resubscribe failed: ${e instanceof Error ? e.message : e}`),
+      );
+    };
+    if (now && !this.resubscribe) retry();
+    this.resubscribe ??= setInterval(retry, every);
+    this.resubscribe.unref?.();
+  }
+
+  private stopResubscribe(): void {
+    clearInterval(this.resubscribe);
+    this.resubscribe = undefined;
+  }
+
+  /**
+   * Reconnect a client its backoff gave up on, the same client id and subscriptions with a fresh attempt count,
+   * as the app's clean line `reconnectMqtt` / `startConnect` revive a lost pipe; a no-op while it is connected or
+   * still retrying.
+   */
+  restart(): void {
+    if (!this.gaveUp || !this.client) return;
+    this.gaveUp = false;
+    this.attempt = 0;
+    this.client.options.reconnectPeriod = (this.o.backoff?.minS ?? 0) * 1000;
+    this.client.reconnect();
+  }
+
   async disconnect(): Promise<void> {
+    this.stopResubscribe();
+    this.refused.clear();
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
+    this.grantedTopics.clear();
     this.connecting = undefined;
     await this.client?.endAsync(true);
     this.client = undefined;

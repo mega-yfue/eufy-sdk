@@ -1,41 +1,20 @@
-import { isBluetoothLock, isClassicWifiLock, isSmartDrop, isVideoSmartLock } from "../device-family.js";
+import { isBluetoothLock, isClassicWifiLock, isSmartDrop, isVideoSmartLock, lockMqttWire } from "../device-family.js";
 import { DeviceType } from "../device-types.js";
-import { asBool } from "../../core/util.js";
+import { WEEKDAYS, type Weekday } from "../weekdays.js";
+import { u16le } from "../../core/util.js";
 import { LockPushEvent } from "../push-events.js";
 import { describeDevice } from "./access.js";
+import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext, InboundSignal } from "./types.js";
-import type { Command, CommandSink, AutoLockSnapshot, MediaProvider } from "../../core/contracts.js";
-
-/**
- * Setting-id selectors for the compact `ff09-setting-toggle` write — this capability's OWN wire
- * vocabulary, named not inlined per the capability wire-id convention, so `setRainMode`
- * below references `LOCK_SETTING_ID.RAIN_MODE` and this module's own spec can import it too, instead
- * of a bare `7` at either call site.
- *
- * Unlike a normal capability id (owned by exactly one layer, crossing into `transport/` only as an
- * opaque number), this value is a GENUINE duplicate of `transport/ff09.ts`'s `FF09_SETTING_ID.RAIN_MODE`
- * — the capability↔transport decorrelation rule (`model/` never imports `transport/`) leaves no way to
- * share one source of truth across the boundary, and no test can cross-check them without violating
- * that same rule (`guard:decorrelation` forbids any `transport/` import under `src/model`, including
- * tests). If a future capture revises this id, BOTH copies must be updated by hand.
- */
-export const LOCK_SETTING_ID = {
-  /** One-touch lock toggle. Structurally confirmed via the app's own JS (2026-07-18) — see the module doc. */
-  ONE_TOUCH_LOCK: 1,
-  /** Scramble-passcode toggle. Structurally confirmed via the app's own JS (2026-07-18) — see the module doc. */
-  SCRAMBLE_PASSCODE: 3,
-  /** Wifi-status toggle. Structurally confirmed via the app's own JS (2026-07-18) — see the module doc. */
-  WIFI_STATUS: 5,
-  /** Event-log-enable toggle. Structurally confirmed via the app's own JS (2026-07-18) — see the module doc. */
-  ENABLE_LOG: 6,
-  /** Rain Mode toggle on the T8531 video lock. Verified live 2026-07-18. */
-  RAIN_MODE: 7,
-  /** Privacy-mode toggle. Structurally confirmed via the app's own JS (2026-07-18) — see the module doc. */
-  PRIVACY_MODE: 9,
-  /** One-touch rear-lock toggle. Structurally confirmed via the app's own JS (2026-07-18) — see the module doc. */
-  ONE_TOUCH_REAR_LOCK: 11,
-} as const;
+import type {
+  Command,
+  CommandSink,
+  AutoLockSnapshot,
+  DeviceUserDirectory,
+  Ff09SettingsReader,
+  MediaProvider,
+} from "../../core/contracts.js";
 
 /**
  * Bound lock controls — the object returned by `dev.lock()`.
@@ -44,21 +23,24 @@ export const LOCK_SETTING_ID = {
  * wire its family takes: the shared `ff09` frame on the T8531 video smart lock and the T85D0 garage door,
  * the T8530 video lock's own `set-payload`, the keyed-payload envelope on the classic Wi-Fi lock (the
  * `T8520`-range unit that never negotiates a session key), and the station's door-lock pass-through on the
- * Bluetooth lock. The setting toggles ride `ff09` only. This module emits ONE transport-neutral intent per
+ * Bluetooth lock. This module emits ONE transport-neutral intent per
  * wire (identity fields only, no wire bytes, no cipher, no routing key) and names no transport: the command
  * sink routes P2P vs MQTT by the device's topology, and the chosen transport's command router builds the
- * frame + envelope and re-resolves its own routing tail.
+ * frame + envelope and re-resolves its own routing tail. `addPasscode` encodes its `ff09` field values itself
+ * and hands them to the injected `Ff09SettingsReader.exchange`, which builds the frame, cipher and envelope
+ * around them and answers the reply; the cloud's records go through the injected `DeviceUserDirectory`.
  * Which pipe it is does not reach `dev.lock()` — its surface is identical either way, the same way
  * P2P-vs-cloud is hidden for live media.
  *
- * Classic Wi-Fi lock: `lock()` and `unlock()` are both confirmed on hardware — the bolt moved each way, the
- * device answered result code 0, and the cloud status followed. That device answers every command, so on it
- * the two reject on a refusal or an unanswered command as well as on missing identity.
+ * Classic Wi-Fi lock: it answers every command with a result code (0 = done), so on it the two reject on a refusal or an unanswered command as well as on missing identity.
  */
 export type LockActions = Surface<typeof LOCK_MEMBERS>;
 
-/** Native video-lock command vocabulary verified on T8530 attached to HomeBase 3. */
+/** Native video-lock command vocabulary, sent to its station under the station's member account. */
 const VIDEO_LOCK_CMD = { ACTUATE: 1961, STATUS: 1955, NOTIFY: 1351 } as const;
+
+/** The `ff09` opcode of the status notify a lock on secure MQTT sends after its state changes. */
+const FF09_STATUS_NOTIFY = 74;
 
 /**
  * Opens a SmartDrop lid with `SET_PAYLOAD` 2100 at level 2, the only direction its wire has; the lid does not
@@ -71,28 +53,37 @@ function openLid(ctx: CommandContext, sink: CommandSink): Promise<void> {
     payload: { isOpen: 1, userIndex: 0 },
     channel: ctx.channel,
     mValue3: 0,
-    level2Sender: "set-payload",
   });
 }
 
 /**
  * The actuation intent, or a refusal naming what is missing. Identity is a genuine precondition — the
- * frame carries the member fields — and a generated "not a valid value" message would misreport it.
+ * frame carries the member fields — and a generated "not a valid value" message would misreport it. Only the
+ * `ff09` frame needs an admin id (its key is built from it); the video lock's and the keyed payload's `userId`
+ * is left out on a member stating none, as the app's Gson does, and the pass-through keys with the user's own id.
  */
 function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promise<void> {
-  if (!ctx.adminUserId || !ctx.shortUserId || (isVideoSmartLock(ctx) && !ctx.accountName)) {
+  const kind = isVideoSmartLock(ctx)
+    ? undefined
+    : isClassicWifiLock(ctx)
+      ? "keyed-payload-actuate"
+      : isBluetoothLock(ctx)
+        ? "doorlock-pass-through-actuate"
+        : "ff09-actuate";
+  if (!ctx.shortUserId || (!kind && !ctx.accountName) || (kind === "ff09-actuate" && !ctx.adminUserId)) {
     return Promise.reject(
       new Error(
-        `lock: missing member identity (admin_user_id/short_user_id, and user name on video locks) [${describeDevice(ctx)}]`,
+        `lock: missing member identity (short_user_id, user name on video locks, admin_user_id on ff09 locks) [${describeDevice(ctx)}]`,
       ),
     );
   }
-  if (isVideoSmartLock(ctx)) {
+  if (!kind) {
     return sink.dispatch({
       kind: "set-payload",
       cmd: VIDEO_LOCK_CMD.ACTUATE,
       channel: ctx.channel,
       mValue3: 0,
+      stationAccount: true,
       payload: {
         shortUserId: ctx.shortUserId,
         slOperation: engage ? 1 : 0,
@@ -101,49 +92,105 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
       },
     });
   }
-  return sink.dispatch({
-    kind: isClassicWifiLock(ctx)
-      ? "keyed-payload-actuate"
-      : isBluetoothLock(ctx)
-        ? "doorlock-pass-through-actuate"
-        : "ff09-actuate",
+  const identity = {
     engage,
-    adminUserId: ctx.adminUserId,
     username: ctx.accountName ?? "",
     shortUserId: ctx.shortUserId,
     deviceSn: ctx.serial ?? "",
-  });
-}
-
-/** The compact single-setting write (`ff09-setting-toggle`), or a refusal naming the missing identity. */
-function settingToggle(settingId: number, name: string, enabled: boolean, ctx: CommandContext, sink: CommandSink) {
-  if (!ctx.adminUserId) {
-    return Promise.reject(new Error(`lock.${name}: missing member identity (admin_user_id) [${describeDevice(ctx)}]`));
-  }
-  return sink.dispatch({
-    kind: "ff09-setting-toggle",
-    adminUserId: ctx.adminUserId,
-    deviceSn: ctx.serial ?? "",
-    settingId,
-    value: enabled,
-  });
+  };
+  if (kind === "ff09-actuate" && nativeMqtt(ctx))
+    return sink.dispatch(
+      serviceWrite(35, 6018, [
+        tlv(0xa3, Buffer.from([engage ? 0 : 1])),
+        tlv(0xa4, Buffer.from(identity.username, "utf8")),
+        tlv(0xa5, Buffer.from(ctx.shortUserId, "hex")),
+      ]),
+    );
+  if (kind === "doorlock-pass-through-actuate") return sink.dispatch({ kind, ...identity });
+  if (kind === "keyed-payload-actuate") return sink.dispatch({ kind, adminUserId: ctx.adminUserId, ...identity });
+  return sink.dispatch({ kind, adminUserId: ctx.adminUserId!, ...identity });
 }
 
 /**
- * Whether the device is reachable over P2P — the topology fact that decides which lock settings exist.
- * The compact toggles are only known on the P2P video lock; the MQTT garage door does not expose them in
- * the app, so offering them there would guess a frame shape that likely does not exist.
+ * A lock the app's native lock screens drive over secure MQTT ({@link lockMqttWire}): its lock/unlock and auto-lock go
+ * through the lock's own MQTT settings service ({@link serviceWrite}), not as an `ff09-*` intent.
  */
-const overP2p = (ctx: AvailabilityContext): boolean =>
-  ctx.hasP2p === true && !isVideoSmartLock(ctx) && !isSmartDrop(ctx);
+const nativeMqtt = (ctx: CommandContext): boolean =>
+  lockMqttWire(ctx.model, !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined)) === "native";
 
 /**
- * Native actuation is verified only on the HomeBase 3 route; a SmartDrop lid opens only standalone and never
- * engages. Other lock families retain their controls.
+ * Whether a lock's charge reads on 1101. The app reads a lock behind a station on 1101 and a standalone lock on 6001,
+ * the param its status notify lands on (`ESLLockHelper.getStationLockBatteryLevel` / `getWifiLockBatteryLevel`); both
+ * write one `battery`, so a stale 1101 would overwrite it. A standalone lock that never reported 6001 keeps 1101.
  */
+export const readsStandardBattery = (ctx: AvailabilityContext): boolean =>
+  (ctx.homeBaseAttached ?? ctx.stationSerial !== undefined) || !ctx.paramIds?.has(6001);
+
+const tlv = (tag: number, value: Buffer) => ({ tag, value });
+
+/**
+ * A write through the lock's own MQTT settings service: `ff09` opcode `cmdCode` under `apiCommand`, its result awaited
+ * 20 s, once; `preserve` the settings read tags whose bytes follow `fields`.
+ */
+function serviceWrite(
+  cmdCode: number,
+  apiCommand: number,
+  fields: { tag: number; value: Buffer }[],
+  preserve?: (number | Buffer)[],
+): Command {
+  return {
+    kind: "mqtt-dp",
+    mqttCmdCode: 9,
+    cmdCode,
+    fields,
+    subVersion: 3,
+    functionType: 2,
+    encrypt: true,
+    lockService: true,
+    apiCommand,
+    ...(preserve && { preserve }),
+    timeoutS: 20,
+  };
+}
+
+/** A SmartDrop lid opens only standalone and never engages. Other lock families retain their controls. */
 function actuationAvailable(ctx: CommandContext, engage: boolean): boolean {
-  if (isSmartDrop(ctx)) return !engage && ctx.stationSerial === undefined;
-  return !isVideoSmartLock(ctx) || ctx.stationSerial?.startsWith("T8030") === true;
+  return !isSmartDrop(ctx) || (!engage && ctx.stationSerial === undefined);
+}
+
+/**
+ * The T8530's auto-lock writes, as its auto-lock screen sends them over its settings read (1958 over 1959): paramType
+ * 6500 with `isAutoLock` and `autoLockTime` (the read's delay where none is given), then for a schedule paramType 6501
+ * with `isSchedule` and `scheduleStart`/`scheduleEnd`, each hour and minute as two lowercase hex digits.
+ */
+function videoLockAutoLock(
+  ctx: CommandContext,
+  enabled: boolean,
+  delaySeconds?: number,
+  schedule?: Pick<AutoLockSnapshot, "isSchedule" | "scheduleStartTime" | "scheduleEndTime">,
+): Command {
+  const write = (paramType: number, param: Record<string, unknown>) =>
+    thingWrite("smart_lock_set_setting_params", JSON.stringify({ paramType, param }), ctx)!;
+  const hex = (t: [number, number]) => t.map((n) => n.toString(16).padStart(2, "0")).join("");
+  const autoLock = write(6500, { isAutoLock: enabled ? 1 : 0, autoLockTime: delaySeconds });
+  if (!schedule) return autoLock;
+  const window = { isSchedule: schedule.isSchedule ? 1 : 0, scheduleStart: hex(schedule.scheduleStartTime) };
+  return { ...autoLock, next: write(6501, { ...window, scheduleEnd: hex(schedule.scheduleEndTime) }) };
+}
+
+/** A T8530's 1959 settings read as its auto-lock snapshot, each field the app's default where the read has none. */
+function videoLockSnapshot(read: Record<string, unknown>): AutoLockSnapshot {
+  const time = (v: unknown, d: string): [number, number] => {
+    const t = typeof v === "string" && v.length === 4 ? v : d;
+    return [parseInt(t.slice(0, 2), 16), parseInt(t.slice(2), 16)];
+  };
+  return {
+    enabled: Number(read.isAutoLock ?? 0) === 1,
+    delaySeconds: Number(read.autoLockTime ?? 30),
+    isSchedule: Number(read.isSchedule ?? 0) === 1,
+    scheduleStartTime: time(read.scheduleStart, "1700"),
+    scheduleEndTime: time(read.scheduleEnd, "0600"),
+  };
 }
 
 /** Live status read; unknown states remain unknown and device refusals reject. */
@@ -158,7 +205,7 @@ async function refreshStatus(
   return nativeState(payload.slState);
 }
 
-/** Only the two observed settled states carry a boolean. */
+/** Only the two settled states ("3", "4") carry a boolean. */
 function nativeState(raw: unknown): boolean | undefined {
   if (raw === "3") return false;
   if (raw === "4") return true;
@@ -179,6 +226,290 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 }
 
 /**
+ * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
+ * change one, and delete a user with every code stored under it.
+ */
+const KEYPAD = { add: 0x24, change: 0x26, delete: 0x2d, apiCommand: 6012 } as const;
+
+/**
+ * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
+ * them over its own P2P session.
+ */
+const KEYPAD_LOCKS: readonly (number | undefined)[] = [
+  DeviceType.LOCK_85L0,
+  DeviceType.LOCK_85D0,
+  DeviceType.LOCK_8506,
+  DeviceType.LOCK_85V0,
+];
+
+/**
+ * A code's window: its frame's user type `A4`, fields `A5`–`A9`, single-use `AA` and validity `AD`, and the cloud
+ * schedule recorded for it on a C33, C30 or C220, whose instants fall on the lock's clock `tz`.
+ */
+interface KeypadWindow {
+  userType: number;
+  fields: Buffer[];
+  singleUse: number;
+  validity: number;
+  schedule(tz: string | undefined): string;
+}
+
+/**
+ * A permanent code's window: in the frame, user type `4`, start date `00000000`, end date `ffffffff`, every weekday
+ * `7f` and `00:00` to no end time `ffff` (`A5`–`A9`), single-use `0`, validity `0`; in the cloud, the unbounded
+ * schedule.
+ */
+const PERMANENT: KeypadWindow = {
+  userType: 4,
+  fields: [
+    Buffer.from([0, 0, 0, 0]),
+    Buffer.from([0xff, 0xff, 0xff, 0xff]),
+    Buffer.from([0x7f]),
+    Buffer.from([0, 0]),
+    Buffer.from([0xff, 0xff]),
+  ],
+  singleUse: 0,
+  validity: 0,
+  schedule: () =>
+    JSON.stringify({
+      startDate: 0,
+      endDate: -1,
+      timePeriodNum: 1,
+      timePeriods: [{ periodic: 127, startTime: "0:0", endTime: "-1:-1" }],
+    }),
+};
+
+/**
+ * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}), its days `YYYY-MM-DD`.
+ * Throws on a zone it maps to none.
+ */
+function lockClock(tz: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: timezoneRead(tz ?? "") });
+  } catch {
+    throw new Error(`lock.addPasscode: the lock's zone ${JSON.stringify(tz)} is not one the app maps`);
+  }
+}
+
+/**
+ * The instant, in seconds, that `wall` (a wall time read as UTC, in seconds) names on the lock's clock `tz`
+ * ({@link lockClock}).
+ */
+function onLockClock(tz: string | undefined, wall: number): number {
+  const clock = lockClock(tz, { timeZoneName: "longOffset" });
+  const offset = (at: number) => {
+    const [, sign = "+", h = "0", m = "0"] = /GMT([+-])(\d{2}):(\d{2})/.exec(clock.format(at * 1000)) ?? [];
+    return (sign === "-" ? -1 : 1) * (Number(h) * 3600 + Number(m) * 60);
+  };
+  return wall - offset(wall - offset(wall));
+}
+
+/** A `YYYY-MM-DDTHH:MM` wall time, it and its day's midnight read as UTC in seconds; `undefined` for no real minute. */
+function wallTime(text: string) {
+  const d = new Date(`${text}Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 16) !== text) return undefined;
+  const [year, month, day] = [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
+  const [hour, minute, at] = [d.getUTCHours(), d.getUTCMinutes(), d.getTime() / 1000];
+  return { year, month, day, hour, minute, at, midnight: at - hour * 3600 - minute * 60 };
+}
+
+/** A day as the frame spells it: `u16 LE year ‖ month ‖ day`. */
+const frameDate = (t: { year: number; month: number; day: number }) =>
+  Buffer.from([t.year & 0xff, t.year >> 8, t.month, t.day]);
+
+/**
+ * A Time Span's window as the app adds one: in the frame, each date as {@link frameDate}, every weekday `ff`, each
+ * time as `[hour, minute]`, validity `2`; in the cloud, the first day's midnight and the last day's
+ * 23:59:59 as instants on the lock's clock `tz`, `periodic` 255 and the times as `HH:MM`. Throws on a bound that is
+ * not a whole minute of a real date or an end not after its start; its schedule throws on a zone
+ * {@link lockClock} maps to none.
+ */
+function timeSpan(span: { starts: string; ends: string }): KeypadWindow {
+  const [s, e] = [wallTime(span.starts), wallTime(span.ends)];
+  if (!s || !e || e.at <= s.at) throw new Error(`lock.addPasscode: ${JSON.stringify(span)} is not a time span`);
+  return {
+    ...PERMANENT,
+    fields: [
+      frameDate(s),
+      frameDate(e),
+      Buffer.from([0xff]),
+      Buffer.from([s.hour, s.minute]),
+      Buffer.from([e.hour, e.minute]),
+    ],
+    validity: 2,
+    schedule: (tz) =>
+      JSON.stringify({
+        startDate: onLockClock(tz, s.midnight),
+        endDate: onLockClock(tz, e.midnight + 86399),
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: 255, startTime: span.starts.slice(11), endTime: span.ends.slice(11) }],
+      }),
+  };
+}
+
+/**
+ * A Repeated Entry's window as the app adds one: in the frame, each `YYYY-MM-DD` day as {@link frameDate}, the
+ * `days` as a mask in {@link WEEKDAYS} order with the top bit set (Monday, Wednesday and Friday are `aa`), all day
+ * (`0000` to `ffff`), validity `1`; in the cloud, the first day's midnight and the last day's 23:59:59 as instants on
+ * the lock's clock `tz`, `periodic` the frame's weekday byte and `0:0` to `-1:-1`. Throws on a bound that is not a
+ * real day, an end before its start, no weekday or one not in {@link WEEKDAYS}; its schedule throws on a zone
+ * {@link lockClock} maps to none.
+ */
+function repeatedEntry(entry: { starts: string; ends: string; days: readonly Weekday[] }): KeypadWindow {
+  const [s, e] = [wallTime(`${entry.starts}T00:00`), wallTime(`${entry.ends}T00:00`)];
+  const known = entry.days.length > 0 && entry.days.every((d) => WEEKDAYS.includes(d));
+  if (!s || !e || e.at < s.at || !known)
+    throw new Error(`lock.addPasscode: ${JSON.stringify(entry)} is not a repeated entry`);
+  const week = entry.days.reduce((mask, d) => mask | (1 << WEEKDAYS.indexOf(d)), 0x80);
+  return {
+    ...PERMANENT,
+    fields: [frameDate(s), frameDate(e), Buffer.from([week]), Buffer.from([0, 0]), Buffer.from([0xff, 0xff])],
+    validity: 1,
+    schedule: (tz) =>
+      JSON.stringify({
+        startDate: onLockClock(tz, s.midnight),
+        endDate: onLockClock(tz, e.midnight + 86399),
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: week, startTime: "0:0", endTime: "-1:-1" }],
+      }),
+  };
+}
+
+/**
+ * A One-Time code's window as the app adds one: user type `5`, start date `starts`, the permanent code's end date
+ * and times, every weekday `ff`, single-use `1`, validity `0`; in the cloud, the unbounded schedule.
+ */
+const oneTime = (starts: Buffer): KeypadWindow => ({
+  ...PERMANENT,
+  userType: 5,
+  fields: [
+    starts,
+    Buffer.from([0xff, 0xff, 0xff, 0xff]),
+    Buffer.from([0xff]),
+    Buffer.from([0, 0]),
+    Buffer.from([0xff, 0xff]),
+  ],
+  singleUse: 1,
+});
+
+/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}. */
+function lockToday(tz: string | undefined): Buffer {
+  const [year = 0, month = 0, day = 0] = lockClock(tz, {}).format(Date.now()).split("-").map(Number);
+  return frameDate({ year, month, day });
+}
+
+/**
+ * A window's cloud schedule as the app records it on a FamiLock S3: the frame's `A5`–`A9` as upper-case hex, the
+ * weekday byte with its top bit set, so `FF` for a permanent code, whose frame sends `7f`.
+ */
+function famiLockSchedule({ fields: [startDay, endDay, week, startTime, endTime] }: KeypadWindow): string {
+  const hex = (b: Buffer) => b.toString("hex").toUpperCase();
+  return JSON.stringify({
+    startDay: hex(startDay!),
+    endDay: hex(endDay!),
+    week: hex(Buffer.from([week![0]! | 0x80])),
+    startTime: hex(startTime!),
+    endTime: hex(endTime!),
+  });
+}
+
+/**
+ * When a keypad code admits its holder, on the lock's own clock: wall times `YYYY-MM-DDTHH:MM` for a Time Span, days
+ * `YYYY-MM-DD` and the weekdays for a Repeated Entry, `once` for a One-Time code.
+ */
+export type KeypadValidity =
+  { starts: string; ends: string } | { starts: string; ends: string; days: readonly Weekday[] } | { once: true };
+
+/**
+ * Add a keypad code under `window` as the app does: the cloud creates the user and assigns its short id, the lock
+ * stores the code under it and answers the code's password id in `a1`, and the cloud records that id in upper-case
+ * hex with `schedule`, the window's cloud record. The frame's fields are the code in ASCII, the window's user type,
+ * `A5`–`A9` and single-use flag, the name, the short id and the window's validity. A code that is not digits rejects
+ * before anything is sent. A failure after the user is created names it and keeps it, as the app does; an add the lock
+ * does not answer may have stored the code.
+ */
+async function addPasscode(
+  users: DeviceUserDirectory,
+  exchange: NonNullable<Ff09SettingsReader["exchange"]>,
+  name: string,
+  passcode: string,
+  window: KeypadWindow,
+  schedule: string,
+): Promise<{ shortUserId: string; passwordId: string }> {
+  if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
+  const shortUserId = await users.addUser(name);
+  const remains = `cloud user ${shortUserId} remains`;
+  const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
+    Buffer.from(passcode, "ascii"),
+    Buffer.from([window.userType]),
+    ...window.fields,
+    Buffer.from([window.singleUse]),
+    Buffer.from(name, "utf8"),
+    Buffer.from(shortUserId, "hex"),
+    Buffer.from([window.validity]),
+  ]).then(
+    (reply) => {
+      if (reply.status !== 0) throw new Error(`lock.addPasscode: device result ${reply.status} (${remains})`);
+      const id = reply.fields.get(0xa1);
+      if (id?.length !== 2) throw new Error(`lock.addPasscode: the reply carries no password id (${remains})`);
+      return id.toString("hex").toUpperCase();
+    },
+    (e: Error) => {
+      throw new Error(`lock.addPasscode: ${e.message}; the lock may hold the code (${remains})`, { cause: e });
+    },
+  );
+  await users.savePassword(shortUserId, passwordId, schedule).catch((e: Error) => {
+    throw new Error(
+      `lock.addPasscode: code ${passwordId} of user ${shortUserId} is on the lock, not in the cloud: ${e.message}`,
+      { cause: e },
+    );
+  });
+  return { shortUserId, passwordId };
+}
+
+/**
+ * Change the keypad code `passwordId` as the app does: one frame carrying the code's password id and the new code in
+ * ASCII, which the lock answers with status `0`. The code keeps its user, password id and schedule, and the cloud,
+ * which never holds the code, is left as it is. A password id that is not 4 hex digits and a code that is not digits
+ * reject before anything is sent, and a lock refusal rejects with its status. A change the lock does not answer
+ * rejects with either code possibly in force.
+ */
+async function changePasscode(
+  exchange: NonNullable<Ff09SettingsReader["exchange"]>,
+  passwordId: string,
+  passcode: string,
+): Promise<void> {
+  if (!/^[0-9a-fA-F]{4}$/.test(passwordId)) throw new Error("lock.changePasscode: a password id is 4 hex digits");
+  if (!/^\d+$/.test(passcode)) throw new Error("lock.changePasscode: a passcode is digits only");
+  const reply = await exchange(KEYPAD.change, KEYPAD.apiCommand, [
+    Buffer.from(passwordId, "hex"),
+    Buffer.from(passcode, "ascii"),
+  ]);
+  if (reply.status !== 0) throw new Error(`lock.changePasscode: device result ${reply.status}`);
+}
+
+/**
+ * Delete a keypad user as the app does: the lock drops the user `shortUserId` and every code stored under it,
+ * answering status `0`, then the cloud drops the user's record and the passwords recorded under it. A lock refusal
+ * rejects with its status before the cloud is touched. A short id that is not 4 hex digits, and the acting account's
+ * own `ownShortUserId`, reject before anything is sent.
+ */
+async function deleteUser(
+  users: DeviceUserDirectory,
+  exchange: NonNullable<Ff09SettingsReader["exchange"]>,
+  ownShortUserId: string,
+  shortUserId: string,
+): Promise<void> {
+  if (!/^[0-9a-fA-F]{4}$/.test(shortUserId)) throw new Error("lock.deleteUser: a short id is 4 hex digits");
+  if (shortUserId.toLowerCase() === ownShortUserId.toLowerCase()) {
+    throw new Error("lock.deleteUser: refusing to delete the account's own user");
+  }
+  const reply = await exchange(KEYPAD.delete, KEYPAD.apiCommand, [Buffer.from(shortUserId, "hex")]);
+  if (reply.status !== 0) throw new Error(`lock.deleteUser: device result ${reply.status}`);
+  await users.deleteUser(shortUserId);
+}
+
+/**
  * Whether the device speaks the `ff09` settings frames at all. The classic Wi-Fi lock actuates over its
  * own keyed envelope and never negotiates the session key those frames ride on, so a settings write
  * aimed at it can only time out — the members are withheld there rather than offered and failing. The
@@ -190,56 +521,43 @@ const speaksFf09Settings = (ctx: CommandContext): boolean =>
   !isClassicWifiLock(ctx) && !isBluetoothLock(ctx) && !isSmartDrop(ctx);
 
 /**
- * Rain Mode's gate: the P2P video lock, and only a device that takes the `ff09` settings frame. Not the
- * LOCK_85V0: its description lists the switch, but the app's bundle builds no command for it.
- */
-const rainModeAvailable = (ctx: CommandContext): boolean =>
-  overP2p(ctx) && speaksFf09Settings(ctx) && ctx.deviceType !== DeviceType.LOCK_85V0;
-
-/**
- * Every `lock` feature, declared once.
+ * Every `lock` feature, declared once. The lock's settings are its described things (`smart_lock_*`), written as
+ * its bundle and its own settings screen send them.
  *
- * The six toggles after `setRainMode` share its confirmed frame SHAPE and are grounded in the app's own
- * JS, but none has been captured against a real device — so each is `unverified`: DECLARED, so the
- * capability documents what the lock has, and NOT installed, because a fire-and-forget write that is
- * wrong looks exactly like success. A caller sees them as optional and learns at compile time that they
- * are not settable yet; promoting one is a single edit once a capture lands.
- *
- * They carry no `param`: a setting id is not a param id, nothing reports these back, and declaring one
- * would put a wire number where the schema expects a reported value.
- *
- * Exported but NOT published: each entry states its wire id and the evidence it was confirmed on,
+ * Exported but NOT published: each entry states its wire id and its gate,
  * which the reference site does not carry.
  * @internal
  */
 export const LOCK_MEMBERS = {
   /**
-   * The lock's own state, verified on param 6000: "4" = locked, "3" = unlocked.
+   * The lock's state, "4" = locked, "3" = unlocked: on param 6000 when the lock is its own station, on param 1912
+   * (`APP_CMD_DOORLOCK_GET_STATE`) when it sits behind one.
    * `writtenElsewhere` points at the `lock`/`unlock` methods — a single `write` cannot express two
    * verbs that carry no value.
    */
   locked: {
     param: 6000,
+    readAliases: [{ paramType: 1912, available: (ctx) => ctx.homeBaseAttached ?? ctx.stationSerial !== undefined }],
     type: "bool",
     kind: "boolean",
-    provenance: "verified",
     writtenElsewhere: true,
     coerce: (raw) => String(raw).trim() === "4",
-    description: "Lock state, true=locked (verified: param 6000, 4=locked, 3=unlocked).",
+    description: "Lock state, true=locked (param 6000 on its own station, 1912 behind one; 4=locked, 3=unlocked).",
   },
   /**
    * Cell charge as a percentage, on param 1101 or smart-lock param 6001. Named `battery`
    * within this capability rather than deferring to the `battery` capability: a lock resolves as a lock,
-   * so the accessor is `dev.lock().battery`.
+   * so the accessor is `dev.lock().battery`. A standalone lock that reports 6001 reads it alone, as the app does
+   * ({@link readsStandardBattery}).
    */
   battery: {
     param: 1101,
+    readAvailable: readsStandardBattery,
     readAliases: [{ paramType: 6001 }],
     type: "number",
     unit: "%",
     kind: "percent",
-    provenance: "verified",
-    description: "Lock battery level 0-100 (verified: param 1101, alias 6001).",
+    description: "Lock battery level 0-100 (param 1101, alias 6001).",
   },
 
   /**
@@ -270,19 +588,48 @@ export const LOCK_MEMBERS = {
    * Read-modify-write the auto-lock setting: the transport GETs the device's current settings, changes
    * only `enabled` (+ `delaySeconds` if given — otherwise the current delay is preserved), and writes the
    * rest back verbatim. Works on both the T8531 video lock and the T85D0 garage/lock, which share the
-   * identical settings frame; confirmed on-device in both directions on both families.
+   * identical settings frame. `schedule`, as `getAutoLockState` reads it, is written only on a lock that is its own
+   * station, in the same frame, as its auto-lock screen sends it, and on the T8530 ({@link videoLockAutoLock}).
    *
    * **Unlike `lock`/`unlock` this can reject on a device TIMEOUT**, not just missing identity — the GET
    * step is a genuine precondition, so this one is not fire-and-forget.
    */
   setAutoLock: method(
     ({ ctx, sink }) =>
-      (enabled: boolean, delaySeconds?: number): Promise<void> => {
+      (
+        enabled: boolean,
+        delaySeconds?: number,
+        schedule?: Pick<AutoLockSnapshot, "isSchedule" | "scheduleStartTime" | "scheduleEndTime">,
+      ): Promise<void> => {
+        const times = schedule ? [schedule.scheduleStartTime, schedule.scheduleEndTime] : [];
+        if (
+          times.some(([h, m]) => !(Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h < 24 && m >= 0 && m < 60))
+        )
+          return Promise.reject(new Error(`lock.setAutoLock: schedule times must be [hour 0-23, minute 0-59]`));
+        if (isVideoSmartLock(ctx)) return sink.dispatch(videoLockAutoLock(ctx, enabled, delaySeconds, schedule));
         if (!ctx.adminUserId) {
           return Promise.reject(
             new Error(`lock.setAutoLock: missing member identity (admin_user_id) [${describeDevice(ctx)}]`),
           );
         }
+        // Its settings frame (paramType 0): enable, delay, the schedule flag, start and end ([hour, minute]) and the
+        // door-state check, each the lock's own read where not given.
+        if (nativeMqtt(ctx)) {
+          const delay = delaySeconds === undefined ? 0xa2 : u16le(delaySeconds);
+          const window = schedule
+            ? [Buffer.from([schedule.isSchedule ? 1 : 0]), ...times.map((t) => Buffer.from(t))]
+            : [0xa3, 0xa4, 0xa5];
+          return sink.dispatch(
+            serviceWrite(
+              52,
+              6015,
+              [tlv(0xa3, Buffer.from([0])), tlv(0xa4, Buffer.from([enabled ? 1 : 0]))],
+              [delay, ...window, 0xb4],
+            ),
+          );
+        }
+        if (schedule)
+          return Promise.reject(new Error(`lock.setAutoLock: no schedule write on this lock [${describeDevice(ctx)}]`));
         return sink.dispatch({
           kind: "ff09-autolock",
           adminUserId: ctx.adminUserId,
@@ -292,114 +639,68 @@ export const LOCK_MEMBERS = {
         });
       },
     "Read-modify-write the auto-lock setting, preserving the fields it does not change.",
-    (ctx) => !isVideoSmartLock(ctx) && speaksFf09Settings(ctx),
+    speaksFf09Settings,
   ),
 
   /**
-   * Toggle Rain Mode — a pure blind write, unlike `setAutoLock`: the compact frame carries only this one
-   * field, so there is no GET pass and it is fire-and-forget. Confirmed on-device end-to-end in both
-   * directions, with the app UI reflecting the new state afterward. P2P video lock only.
+   * Add a keypad code for a new user on a Smart Lock C33, C30 or C220 or a FamiLock S3: permanent, or as `when`
+   * asks, on the lock's own clock — a Time Span, a Repeated Entry or a One-Time code. An S3's One-Time code starts
+   * today on that clock, as the app adds one. A code, window or schedule that cannot be sent rejects before anything
+   * is sent. Answers the user's short id and the code's password id.
    */
-  setRainMode: method(
-    ({ ctx, sink }) =>
-      (enabled: boolean): Promise<void> =>
-        settingToggle(LOCK_SETTING_ID.RAIN_MODE, "setRainMode", enabled, ctx, sink),
-    "Toggle Rain Mode.",
-    rainModeAvailable,
+  addPasscode: provided(
+    "deviceUsers",
+    (users, { ctx, ff09Settings }) => {
+      const exchange = ff09Settings?.exchange?.bind(ff09Settings);
+      const tz = ctx.deviceTimezone;
+      const famiLock = ctx.deviceType === DeviceType.LOCK_85V0;
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange
+        ? async (name: string, passcode: string, when?: KeypadValidity) => {
+            const window = !when
+              ? PERMANENT
+              : "once" in when
+                ? oneTime(famiLock ? lockToday(tz) : Buffer.alloc(4))
+                : "days" in when
+                  ? repeatedEntry(when)
+                  : timeSpan(when);
+            const schedule = famiLock ? famiLockSchedule(window) : window.schedule(tz);
+            return addPasscode(users, exchange, name, passcode, window, schedule);
+          }
+        : undefined;
+    },
+    "Add a keypad passcode for a new user: permanent, within a time span, on repeated weekdays, or once.",
   ),
 
   /**
-   * Lock the door by a single touch on the pad, with no code. First of the six compact toggles: all
-   * `unverified` (frame shape read out of the app's JS, never captured), so no setter is installed and
-   * `setOneTouchLock` lands optional on the surface — a caller learns at compile time. `writeOnly` too:
-   * nothing reports the setting back, so there is no getter either.
+   * Change a keypad code on a Smart Lock C33, C30 or C220 or a FamiLock S3 by the password id `addPasscode` answers,
+   * keeping its user, password id and schedule.
    */
-  oneTouchLock: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    available: overP2p,
-    provenance: "apk",
-    description: "One-touch locking (setting-id 1). Wire shape confirmed in the app's own JS, NOT captured.",
-    write: (v, ctx) => settingToggleCommand(LOCK_SETTING_ID.ONE_TOUCH_LOCK, v, ctx),
-  },
+  changePasscode: provided(
+    "ff09Settings",
+    (settings, { ctx }) => {
+      const exchange = settings.exchange?.bind(settings);
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange
+        ? (passwordId: string, passcode: string) => changePasscode(exchange, passwordId, passcode)
+        : undefined;
+    },
+    "Change a keypad passcode by its password id, keeping its schedule.",
+  ),
+
   /**
-   * Pad anti-shoulder-surfing: the lock asks for extra random digits around the real code so a watcher
-   * cannot read it off worn keys. Same `unverified` + `writeOnly` + P2P-only standing as its five
-   * siblings — declared so the capability documents the lock, not installed.
+   * Delete a keypad user and every code under it from a Smart Lock C33, C30 or C220 or a FamiLock S3 and the cloud;
+   * refuses the account's own.
    */
-  scramblePasscode: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    available: overP2p,
-    provenance: "apk",
-    description:
-      "Scramble the passcode entry pad (setting-id 3). Wire shape confirmed in the app's own JS, NOT captured.",
-    write: (v, ctx) => settingToggleCommand(LOCK_SETTING_ID.SCRAMBLE_PASSCODE, v, ctx),
-  },
-  /**
-   * Whether the lock reports its Wi-Fi status — a reporting toggle, not the radio itself, on the app's
-   * own naming. Same `unverified` + `writeOnly` + P2P-only standing as its five siblings; treat the
-   * meaning as the app's label until a capture pins the behaviour.
-   */
-  wifiStatus: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    available: overP2p,
-    provenance: "apk",
-    description: "Wi-Fi status reporting (setting-id 5). Wire shape confirmed in the app's own JS, NOT captured.",
-    write: (v, ctx) => settingToggleCommand(LOCK_SETTING_ID.WIFI_STATUS, v, ctx),
-  },
-  /**
-   * Whether the lock records its own event history on-device. Same `unverified` + `writeOnly` +
-   * P2P-only standing as its five siblings — the frame shape comes from the app's JS and has never been
-   * driven against hardware.
-   */
-  logEnabled: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    available: overP2p,
-    provenance: "apk",
-    description: "Event-log recording (setting-id 6). Wire shape confirmed in the app's own JS, NOT captured.",
-    write: (v, ctx) => settingToggleCommand(LOCK_SETTING_ID.ENABLE_LOG, v, ctx),
-  },
-  /**
-   * The lock's own privacy mode — unrelated to the camera capability's privacy burst, which is a
-   * different device, a different wire and a different meaning. Same `unverified` + `writeOnly` +
-   * P2P-only standing as its five siblings.
-   */
-  privacyMode: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    available: overP2p,
-    provenance: "apk",
-    description: "Lock privacy mode (setting-id 9). Wire shape confirmed in the app's own JS, NOT captured.",
-    write: (v, ctx) => settingToggleCommand(LOCK_SETTING_ID.PRIVACY_MODE, v, ctx),
-  },
-  /**
-   * The rear-deadbolt counterpart to `oneTouchLock`, on a lock that has a second bolt — so a model with
-   * one bolt has nothing for it to drive. Last of the six compact toggles and shares their standing
-   * exactly: `unverified`, `writeOnly`, P2P-only, no setter installed.
-   */
-  oneTouchRearLock: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    available: overP2p,
-    provenance: "apk",
-    description: "One-touch rear locking (setting-id 11). Wire shape confirmed in the app's own JS, NOT captured.",
-    write: (v, ctx) => settingToggleCommand(LOCK_SETTING_ID.ONE_TOUCH_REAR_LOCK, v, ctx),
-  },
+  deleteUser: provided(
+    "deviceUsers",
+    (users, { ctx, ff09Settings }) => {
+      const exchange = ff09Settings?.exchange?.bind(ff09Settings);
+      const own = ctx.shortUserId;
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange && own
+        ? (shortUserId: string) => deleteUser(users, exchange, own, shortUserId)
+        : undefined;
+    },
+    "Delete a keypad user and every code stored under it.",
+  ),
 
   /** Read the current device-reported state; undefined means no settled locked/unlocked state. */
   refreshStatus: {
@@ -417,7 +718,8 @@ export const LOCK_MEMBERS = {
 
   /**
    * Read the device's current auto-lock settings via a live `GET_SETTINGS` round-trip — the SAME read
-   * `setAutoLock` does internally, exposed standalone with no write attached. Works over BOTH transports.
+   * `setAutoLock` does internally, exposed standalone with no write attached. Works over BOTH transports; on the
+   * T8530 it is its 1959 settings read ({@link videoLockSnapshot}).
    * A genuine request/reply query, not a passive property, so it always talks to the device.
    *
    * `answers` for that reason: the returned snapshot IS the point, so it is not a control to offer even
@@ -426,30 +728,19 @@ export const LOCK_MEMBERS = {
   getAutoLockState: {
     ...provided(
       "ff09Settings",
-      (f, { ctx }) =>
-        isVideoSmartLock(ctx) || isSmartDrop(ctx) || isBluetoothLock(ctx)
+      (f, { ctx, media }) => {
+        const query = media?.p2pQuery?.bind(media);
+        if (isVideoSmartLock(ctx)) return query && (() => query(1959).then(videoLockSnapshot));
+        return isSmartDrop(ctx) || isBluetoothLock(ctx)
           ? undefined
-          : (): Promise<AutoLockSnapshot> => f.getAutoLockState(),
+          : (): Promise<AutoLockSnapshot> => f.getAutoLockState();
+      },
       "Read the current auto-lock settings via a live round-trip.",
     ),
     answers: true,
   },
 } as const satisfies Members;
 
-/**
- * The compact toggle as a `Command` for the member `write` path, which supplies no sink. Identity is
- * re-checked by the transport; a member write cannot carry a bespoke refusal, and these are all
- * `unverified` so none is installed today.
- */
-function settingToggleCommand(settingId: number, enabled: boolean | number | string, ctx: CommandContext): Command {
-  return {
-    kind: "ff09-setting-toggle",
-    adminUserId: ctx.adminUserId ?? "",
-    deviceSn: ctx.serial ?? "",
-    settingId,
-    value: asBool(enabled),
-  };
-}
 /**
  * The `locked` boolean a `lockState` push carries, derived from which `LockPushEvent` fired: the seven
  * `*_LOCK` actions (262..268) → `true`, the six `*_UNLOCK` actions (257..261 + 269) → `false`. The rest
@@ -466,9 +757,22 @@ function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
 }
 
 /**
- * `lock` — smart lock. `locked` reports lock state via verified param 6000 (4=locked, 3=unlocked);
+ * The lock status notify (`ff09` opcode 74) a lock sends after its state changes, on secure MQTT or over its own P2P
+ * session, read as the app's `ESLCmNotify`: on status 0, tag 0xA1 is the battery and 0xA2 the raw lock state, written
+ * as-is into 6000 as the app writes its param cache.
+ */
+function notifyReport(signal: InboundSignal): Record<string, unknown> | undefined {
+  const frame = signal.source === "mqtt" || signal.source === "p2p-frame" ? signal.frame : undefined;
+  if (frame?.cmd !== FF09_STATUS_NOTIFY || frame.status !== 0) return undefined;
+  const tag = (t: number) => frame.fields.find((f) => f.tag === t)?.value[0]?.toString();
+  return { slBattery: tag(0xa1), slState: tag(0xa2) };
+}
+
+/**
+ * `lock` — smart lock. `locked` reports lock state via param 6000 (4=locked, 3=unlocked);
  * a device that reports no stable state param carries its transitions on the `lockState` event instead,
- * whose payload names the decoded `locked`.
+ * whose payload names the decoded `locked`. A lock or unlock push also lands as 6000, as the app writes the
+ * lock status notify into its param cache; the command's ack carries no state.
  */
 export const LOCK: CapabilityModule = {
   capability: "lock",
@@ -476,7 +780,9 @@ export const LOCK: CapabilityModule = {
   members: LOCK_MEMBERS,
   properties: propertiesOf(LOCK_MEMBERS),
   decodeState(signal) {
-    const report = nativeReport(signal);
+    const pushed = decodeLockTransition(signal).locked;
+    if (pushed !== undefined) return { params: { 6000: pushed ? "4" : "3" } };
+    const report = nativeReport(signal) ?? notifyReport(signal);
     if (!report) return null;
     const params: Record<number, string> = {};
     if (nativeState(report.slState) !== undefined) params[6000] = String(report.slState);

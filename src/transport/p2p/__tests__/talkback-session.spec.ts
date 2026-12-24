@@ -30,24 +30,33 @@ const ELD_UNIT_MS = 32;
 
 const eldUnit = (len: number) => Buffer.alloc(len, 0x3c);
 
-function fakeSink(opts: { startOk?: boolean } = {}): TalkbackSink & {
-  started: Array<[number, boolean]>;
-  stopped: Array<[number, boolean]>;
+/** Synthetic talkback frames: the direct 1005 / 1006 an attached camera opens and closes its speaker with. */
+const TALK = {
+  start: { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" },
+  stop: { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" },
+};
+
+function fakeSink(opts: { startOk?: boolean; startCode?: number } = {}): TalkbackSink & {
+  started: number[];
+  stopped: number[];
   frames: Array<[number, Buffer]>;
   emitGap(seq: number): void;
+  isClosed: boolean;
+  isConnected: boolean;
 } {
   const gaps = new EventEmitter();
   return {
     started: [],
     stopped: [],
     frames: [],
-    startTalkback(channel, homeBaseAttached) {
-      this.started.push([channel, homeBaseAttached]);
-      return opts.startOk ?? true;
-    },
-    stopTalkback(channel, homeBaseAttached) {
-      this.stopped.push([channel, homeBaseAttached]);
-      return true;
+    // As a session the router's request queue drives: each frame answered 0 under its command.
+    isClosed: false,
+    isConnected: true,
+    sendFrame(frame, channel) {
+      if (frame === TALK.start && opts.startOk === false) throw new Error("not connected");
+      (frame === TALK.stop ? this.stopped : this.started).push(channel);
+      const code = frame === TALK.start ? (opts.startCode ?? 0) : 0;
+      queueMicrotask(() => gaps.emit("commandResult", { commandId: frame.cmd, code, channel }));
     },
     sendAudioFrame(channel, frame) {
       this.frames.push([channel, frame]);
@@ -72,24 +81,24 @@ const settle = () => new Promise<void>((r) => process.nextTick(r));
 const quietLogger = (warn: (m: string) => void): Logger => ({ debug: () => {}, info: () => {}, error: () => {}, warn });
 
 describe("Talkback lifecycle", () => {
-  it("opens the path with the channel and topology it was built for", () => {
+  it("opens the path with its start frame on the channel it was built for", () => {
     const sink = fakeSink();
-    new Talkback(sink, { channel: 3, homeBaseAttached: true }).start("aac-lc");
-    expect(sink.started).toEqual([[3, true]]);
+    new Talkback(sink, { channel: 3, ...TALK }).start("aac-lc");
+    expect(sink.started).toEqual([3]);
   });
 
   it("throws instead of accepting audio nobody would hear when the path will not open", () => {
     const sink = fakeSink({ startOk: false });
-    expect(() => new Talkback(sink, { channel: 3, homeBaseAttached: true }).start("aac-lc")).toThrow(/could not open/);
+    expect(() => new Talkback(sink, { channel: 3, ...TALK }).start("aac-lc")).toThrow(/not connected/);
   });
 
   it("sends the stop frame and forgets queued audio on stop", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     talk.write(Buffer.concat([adtsFrame(64), adtsFrame(64), adtsFrame(64)]));
     expect(talk.pending).toBe(3);
     await talk.stop();
-    expect(sink.stopped).toEqual([[0, false]]);
+    expect(sink.stopped).toEqual([0]);
     expect(talk.pending).toBe(0);
     vi.advanceTimersByTime(AAC_FRAME_MS * 5);
     expect(sink.frames).toEqual([]);
@@ -97,7 +106,7 @@ describe("Talkback lifecycle", () => {
 
   it("is idempotent on stop", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     await talk.stop();
     await talk.stop();
     expect(sink.stopped).toHaveLength(1);
@@ -109,10 +118,10 @@ describe("Talkback lifecycle", () => {
    */
   it("is idempotent on start", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     talk.start("aac-lc");
     talk.start("aac-lc");
-    expect(sink.started).toEqual([[0, false]]);
+    expect(sink.started).toEqual([0]);
 
     talk.write(adtsFrame(64));
     vi.advanceTimersByTime(AAC_FRAME_MS);
@@ -128,7 +137,7 @@ describe("Talkback lifecycle", () => {
 describe("Talkback and an unacknowledged frame", () => {
   it("reports a gap the session abandoned", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const errors: Error[] = [];
     talk.on("error", (e) => errors.push(e));
 
@@ -140,7 +149,7 @@ describe("Talkback and an unacknowledged frame", () => {
 
   it("stops listening for gaps once the path is closed", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const errors: Error[] = [];
     talk.on("error", (e) => errors.push(e));
 
@@ -154,7 +163,7 @@ describe("Talkback and an unacknowledged frame", () => {
 describe("Talkback for a camera that plays aac-eld", () => {
   it("paces one access unit per write at 32 ms", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-eld");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-eld");
     expect(talk.codec).toBe("aac-eld");
     talk.write(eldUnit(120));
     talk.write(eldUnit(121));
@@ -168,7 +177,7 @@ describe("Talkback for a camera that plays aac-eld", () => {
 
   it("rejects an access unit longer than the device accepts", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-eld");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-eld");
     const errors: string[] = [];
     talk.on("error", (e) => errors.push(e.message));
     talk.write(eldUnit(641));
@@ -177,15 +186,15 @@ describe("Talkback for a camera that plays aac-eld", () => {
   });
 
   it("writable is object-mode only for aac-eld", () => {
-    const eld = new Talkback(fakeSink(), { channel: 0, homeBaseAttached: false }).start("aac-eld");
-    const lc = new Talkback(fakeSink(), { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const eld = new Talkback(fakeSink(), { channel: 0, ...TALK }).start("aac-eld");
+    const lc = new Talkback(fakeSink(), { channel: 0, ...TALK }).start("aac-lc");
     expect(eld.writable().writableObjectMode).toBe(true);
     expect(lc.writable().writableObjectMode).toBe(false);
   });
 
   it("writable withholds its callback at the high-water mark", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, highWaterFrames: 2 }).start("aac-eld");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, highWaterFrames: 2 }).start("aac-eld");
     const w = talk.writable();
     const done = vi.fn();
     w.write(eldUnit(100));
@@ -203,7 +212,7 @@ describe("Talkback for a camera that plays aac-eld", () => {
 describe("Talkback pacing", () => {
   it("releases exactly one frame per frame-duration tick", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 2, homeBaseAttached: true }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 2, ...TALK }).start("aac-lc");
     talk.write(Buffer.concat([adtsFrame(64), adtsFrame(64), adtsFrame(64)]));
 
     expect(sink.frames).toHaveLength(0);
@@ -216,7 +225,7 @@ describe("Talkback pacing", () => {
 
   it("does not drain a whole clip at once — the reason pacing exists", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const clip = Buffer.concat(Array.from({ length: 50 }, () => adtsFrame(64)));
     talk.write(clip);
     vi.advanceTimersByTime(AAC_FRAME_MS * 10);
@@ -232,7 +241,7 @@ describe("Talkback pacing", () => {
    */
   it("catches up after a late tick instead of losing the frames it owed", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     talk.write(Buffer.concat(Array.from({ length: 20 }, () => adtsFrame(64))));
 
     vi.advanceTimersByTime(AAC_FRAME_MS * 5);
@@ -246,7 +255,7 @@ describe("Talkback pacing", () => {
 
   it("does not owe frames for silence the source itself left", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     talk.write(adtsFrame(64));
     vi.advanceTimersByTime(AAC_FRAME_MS * 20);
     expect(sink.frames).toHaveLength(1);
@@ -258,7 +267,7 @@ describe("Talkback pacing", () => {
 
   it("reassembles frames split across writes", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const frame = adtsFrame(120);
     talk.write(frame.subarray(0, 40));
     expect(talk.pending).toBe(0);
@@ -277,7 +286,7 @@ describe("Talkback pacing", () => {
 describe("Talkback completion", () => {
   it("stays quiet while the queue empties but the input is still open", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const finished = vi.fn();
     talk.on("finished", finished);
 
@@ -292,7 +301,7 @@ describe("Talkback completion", () => {
 
   it("fires once the input has ended AND the queue has drained", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const finished = vi.fn();
     talk.on("finished", finished);
 
@@ -311,7 +320,7 @@ describe("Talkback completion", () => {
 
   it("refuses audio written after the input was declared finished", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const errors: Error[] = [];
     talk.on("error", (e) => errors.push(e));
 
@@ -325,7 +334,7 @@ describe("Talkback completion", () => {
 
   it("fires on end() when nothing is queued", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const finished = vi.fn();
     talk.on("finished", finished);
     talk.end();
@@ -335,7 +344,7 @@ describe("Talkback completion", () => {
 
   it("ends the input when a piped source finishes, with no explicit end() call", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const finished = vi.fn();
     talk.on("finished", finished);
 
@@ -358,9 +367,7 @@ describe("Talkback completion", () => {
 describe("Talkback error reporting with no listener", () => {
   it("logs instead of throwing when a rejected frame has nobody to report to", () => {
     const warn = vi.fn();
-    const talk = new Talkback(fakeSink(), { channel: 0, homeBaseAttached: false, logger: quietLogger(warn) }).start(
-      "aac-lc",
-    );
+    const talk = new Talkback(fakeSink(), { channel: 0, ...TALK, logger: quietLogger(warn) }).start("aac-lc");
     expect(() => talk.write(adtsFrame(64, { freqIndex: 4 }))).not.toThrow();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toMatch(/AAC-LC 16000 Hz mono/);
@@ -372,7 +379,7 @@ describe("Talkback error reporting with no listener", () => {
       throw new Error("socket gone");
     };
     const warn = vi.fn();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, logger: quietLogger(warn) }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, logger: quietLogger(warn) }).start("aac-lc");
     talk.write(adtsFrame(64));
     expect(() => vi.advanceTimersByTime(AAC_FRAME_MS)).not.toThrow();
     expect(warn).toHaveBeenCalledWith("socket gone");
@@ -387,7 +394,7 @@ describe("Talkback error reporting with no listener", () => {
     };
     const talk = new Talkback(fakeSink(), {
       channel: 0,
-      homeBaseAttached: false,
+      ...TALK,
       encoder,
       logger: quietLogger(warn),
     }).start("aac-lc");
@@ -401,7 +408,7 @@ describe("Talkback error reporting with no listener", () => {
 describe("Talkback input validation", () => {
   it("rejects audio the device cannot play rather than passing it through", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const errors: Error[] = [];
     talk.on("error", (e) => errors.push(e));
     talk.write(adtsFrame(64, { freqIndex: 4 }));
@@ -410,9 +417,31 @@ describe("Talkback input validation", () => {
     expect(talk.pending).toBe(0);
   });
 
+  it("takes stereo frames and refuses mono on a speaker started for stereo", () => {
+    const sink = fakeSink();
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc", undefined, 2);
+    const errors: Error[] = [];
+    talk.on("error", (e) => errors.push(e));
+    talk.write(adtsFrame(64, { channels: 2 }));
+    expect(talk.pending).toBe(1);
+    talk.write(adtsFrame(64));
+    expect(errors.map((e) => e.message)).toEqual([expect.stringMatching(/AAC-LC 16000 Hz stereo, got .* 1 channel/)]);
+    expect(talk.channels).toBe(2);
+  });
+
+  it("refuses stereo on a speaker started without a channel count", () => {
+    const sink = fakeSink();
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
+    const errors: Error[] = [];
+    talk.on("error", (e) => errors.push(e));
+    talk.write(adtsFrame(64, { channels: 2 }));
+    expect(errors.map((e) => e.message)).toEqual([expect.stringMatching(/AAC-LC 16000 Hz mono, got .* 2 channel/)]);
+    expect(talk.channels).toBe(1);
+  });
+
   it("rejects a frame longer than the device accepts", () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     const errors: Error[] = [];
     talk.on("error", (e) => errors.push(e));
     talk.write(adtsFrame(700));
@@ -422,7 +451,7 @@ describe("Talkback input validation", () => {
 
   it("ignores writes after stop", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK }).start("aac-lc");
     await talk.stop();
     talk.write(adtsFrame(64));
     expect(talk.pending).toBe(0);
@@ -434,7 +463,7 @@ describe("Talkback PCM input", () => {
     const sink = fakeSink();
     const encoded = adtsFrame(64);
     const encoder = { encode: vi.fn(async () => [encoded]) };
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, encoder }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, encoder }).start("aac-lc");
     talk.write(Buffer.alloc(2048));
     await settle();
     expect(talk.pending).toBe(1);
@@ -450,7 +479,7 @@ describe("Talkback PCM input", () => {
         throw new Error("encoder died");
       }),
     };
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, encoder }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, encoder }).start("aac-lc");
     const errors: Error[] = [];
     talk.on("error", (e) => errors.push(e));
     talk.write(Buffer.alloc(2048));
@@ -462,7 +491,7 @@ describe("Talkback PCM input", () => {
   it("closes the encoder on stop", async () => {
     const sink = fakeSink();
     const encoder = { encode: async () => [], close: vi.fn() };
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, encoder }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, encoder }).start("aac-lc");
     await talk.stop();
     expect(encoder.close).toHaveBeenCalled();
   });
@@ -487,7 +516,7 @@ describe("Talkback PCM input", () => {
         return [f];
       },
     };
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, encoder }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, encoder }).start("aac-lc");
 
     talk.write(Buffer.alloc(4));
     talk.write(Buffer.alloc(4));
@@ -513,7 +542,7 @@ describe("Talkback PCM input", () => {
         return [f];
       },
     };
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, encoder }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, encoder }).start("aac-lc");
 
     talk.write(Buffer.alloc(4));
     talk.end();
@@ -527,7 +556,7 @@ describe("Talkback PCM input", () => {
 describe("Talkback writable()", () => {
   it("withholds its callback while the queue is at the high-water mark", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, highWaterFrames: 2 }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, highWaterFrames: 2 }).start("aac-lc");
     const w = talk.writable();
 
     const done = vi.fn();
@@ -545,7 +574,7 @@ describe("Talkback writable()", () => {
 
   it("lets a write through immediately while there is room", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, highWaterFrames: 10 }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, highWaterFrames: 10 }).start("aac-lc");
     const done = vi.fn();
     talk.writable().write(adtsFrame(64), done);
     await settle();
@@ -554,7 +583,7 @@ describe("Talkback writable()", () => {
 
   it("releases a withheld writer on stop so a pipe cannot hang", async () => {
     const sink = fakeSink();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, highWaterFrames: 1 }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, highWaterFrames: 1 }).start("aac-lc");
     const done = vi.fn();
     talk.writable().write(Buffer.concat([adtsFrame(64), adtsFrame(64)]), done);
     await settle();
@@ -573,7 +602,7 @@ describe("Talkback media-session lifetime", () => {
   it("releases the media session it was holding, exactly once", async () => {
     const sink = fakeSink();
     const releaseMedia = vi.fn();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, releaseMedia }).start("aac-lc");
+    const talk = new Talkback(sink, { channel: 0, ...TALK, releaseMedia }).start("aac-lc");
     await talk.stop();
     await talk.stop();
     expect(releaseMedia).toHaveBeenCalledTimes(1);
@@ -582,7 +611,7 @@ describe("Talkback media-session lifetime", () => {
   it("releases the media session even when no audio was ever written", async () => {
     const sink = fakeSink();
     const releaseMedia = vi.fn();
-    await new Talkback(sink, { channel: 0, homeBaseAttached: false, releaseMedia }).start("aac-lc").stop();
+    await new Talkback(sink, { channel: 0, ...TALK, releaseMedia }).start("aac-lc").stop();
     expect(releaseMedia).toHaveBeenCalled();
   });
 
@@ -593,11 +622,11 @@ describe("Talkback media-session lifetime", () => {
    */
   it("releases the media session even when the session's stop frame throws", async () => {
     const sink = fakeSink();
-    sink.stopTalkback = () => {
+    const releaseMedia = vi.fn();
+    const talk = new Talkback(sink, { channel: 0, ...TALK, releaseMedia }).start("aac-lc");
+    sink.sendFrame = () => {
       throw new Error("session gone");
     };
-    const releaseMedia = vi.fn();
-    const talk = new Talkback(sink, { channel: 0, homeBaseAttached: false, releaseMedia }).start("aac-lc");
     await expect(talk.stop()).rejects.toThrow("session gone");
     expect(releaseMedia).toHaveBeenCalledTimes(1);
   });
@@ -610,9 +639,7 @@ describe("Talkback media-session lifetime", () => {
       },
     };
     const releaseMedia = vi.fn();
-    const talk = new Talkback(fakeSink(), { channel: 0, homeBaseAttached: false, encoder, releaseMedia }).start(
-      "aac-lc",
-    );
+    const talk = new Talkback(fakeSink(), { channel: 0, ...TALK, encoder, releaseMedia }).start("aac-lc");
     await expect(talk.stop()).rejects.toThrow("encoder wedged");
     expect(releaseMedia).toHaveBeenCalledTimes(1);
   });
@@ -626,7 +653,7 @@ describe("Talkback media-session lifetime", () => {
     const releaseMedia = vi.fn();
     new Talkback(sink, {
       channel: 0,
-      homeBaseAttached: false,
+      ...TALK,
       releaseMedia,
       idleTimeoutMs: 5000,
     }).start("aac-lc");
@@ -636,7 +663,7 @@ describe("Talkback media-session lifetime", () => {
 
     vi.advanceTimersByTime(1500);
     await settle();
-    expect(sink.stopped).toEqual([[0, false]]);
+    expect(sink.stopped).toEqual([0]);
     expect(releaseMedia).toHaveBeenCalledTimes(1);
   });
 
@@ -644,7 +671,7 @@ describe("Talkback media-session lifetime", () => {
     const sink = fakeSink();
     const talk = new Talkback(sink, {
       channel: 0,
-      homeBaseAttached: false,
+      ...TALK,
       idleTimeoutMs: 5000,
     }).start("aac-lc");
 
@@ -680,15 +707,24 @@ describe("Talkback wiring installed by the router", () => {
       audio?: LiveAudioFrame | null;
       model?: string | null;
       parentSn?: string;
+      startCode?: number;
+      media?: ReturnType<typeof fakeSink>;
     } = {},
   ) {
-    const sink = fakeSink();
+    const sink = fakeSink({ startCode: opts.startCode });
     const consumer = new EventEmitter() as EventEmitter & { stop: ReturnType<typeof vi.fn> };
     consumer.stop = vi.fn();
     const records = opts.model === null ? [] : [{ sn: "T8000P0000000000", model: opts.model ?? "T8410C" } as never];
     const router = new P2PCommandRouter({
       mega: {} as never,
-      logger: { warn: vi.fn() } as never,
+      logger: { warn: vi.fn(), debug: vi.fn() } as never,
+      liveFramesFor: () => ({
+        start: TALK.start,
+        stop: TALK.stop,
+        talkStart: TALK.start,
+        talkStop: TALK.stop,
+        ability: 0,
+      }),
       listDevices: () => records,
       ensureDevices: async () => {},
       onConnect: () => {},
@@ -697,16 +733,26 @@ describe("Talkback wiring installed by the router", () => {
       onLevel2Ready: () => {},
       onFrame: () => {},
     });
-    const stub = router as unknown as { resolveSession: unknown; sharedLiveSourceFor: unknown };
+    const parentSn = opts.parentSn ?? "T8000P0000000000";
+    const stub = router as unknown as {
+      resolveSession: unknown;
+      sharedLiveSourceFor: unknown;
+      liveMedia: Map<string, string>;
+      manager: { register(key: string, session: unknown): void };
+    };
     stub.resolveSession = async () => ({
       session: sink,
-      parentSn: opts.parentSn ?? "T8000P0000000000",
+      parentSn,
       channel: 0,
       accountId: "",
       homeBaseAttached: false,
     });
     stub.sharedLiveSourceFor = async () => {
       await opts.warm;
+      if (opts.media) {
+        stub.manager.register(`${parentSn}#live:0`, opts.media);
+        stub.liveMedia.set(`${parentSn}:0`, `${parentSn}#live:0`);
+      }
       return {
         attach: () => {
           const frame = opts.audio === undefined ? LC_AUDIO : opts.audio;
@@ -727,6 +773,39 @@ describe("Talkback wiring installed by the router", () => {
     return { warm, warmed };
   }
 
+  /**
+   * An attached camera with a media connection of its own plays talkback only on that connection: on the
+   * station's session every frame is acknowledged and none is heard.
+   */
+  it("sends an attached camera's talkback down its live source's own connection", async () => {
+    const media = fakeSink();
+    const { router, sink } = routerWithFakeSource({ media });
+    const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
+    await settle();
+    talk.write(adtsFrame(64));
+    vi.advanceTimersByTime(AAC_FRAME_MS);
+    await talk.stop();
+
+    expect(media.started).toEqual([0]);
+    expect(media.frames).toHaveLength(1);
+    expect(media.stopped).toEqual([0]);
+    expect(sink.started).toEqual([]);
+    expect(sink.frames).toEqual([]);
+    expect(sink.stopped).toEqual([]);
+  });
+
+  it("does not send an attached camera's stop down the station's session once its own connection closed", async () => {
+    const media = fakeSink();
+    const { router, sink } = routerWithFakeSource({ media });
+    const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
+    media.isClosed = true;
+    media.isConnected = false;
+    await talk.stop();
+    await settle();
+
+    expect(sink.stopped).toEqual([]);
+  });
+
   it("ends the talkback when the media session it rides inside ends", async () => {
     const { router, sink, consumer } = routerWithFakeSource();
     const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
@@ -735,7 +814,7 @@ describe("Talkback wiring installed by the router", () => {
     consumer.emit("stop");
     await settle();
 
-    expect(sink.stopped).toEqual([[0, false]]);
+    expect(sink.stopped).toEqual([0]);
     const before = sink.frames.length;
     vi.advanceTimersByTime(AAC_FRAME_MS * 10);
     expect(sink.frames).toHaveLength(before);
@@ -786,7 +865,7 @@ describe("Talkback wiring installed by the router", () => {
 
     await expect(second).rejects.toThrow(/already talking/);
     await expect(first).resolves.toBeDefined();
-    expect(sink.started).toEqual([[0, false]]);
+    expect(sink.started).toEqual([0]);
   });
 
   /** The mirror case: the claim is gone because everything was closed, so pacing would talk into a dead session. */
@@ -803,10 +882,22 @@ describe("Talkback wiring installed by the router", () => {
     expect(sink.started).toEqual([]);
   });
 
-  it("opens an aac-eld talkback for a camera that sends aac-eld", async () => {
-    const { router, sink } = routerWithFakeSource({ audio: ELD_AUDIO });
+  it("sends no audio and reports an error when the station refuses start_intercom, as the app's speaker fails", async () => {
+    const { router, sink } = routerWithFakeSource({ startCode: -1 });
+    const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
+    const failed = new Promise<Error>((resolve) => talk.on("error", resolve));
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await failed).message).toMatch(/did not take start_intercom/);
+    talk.write(Buffer.concat([adtsFrame(64), adtsFrame(64)]));
+    await vi.advanceTimersByTimeAsync(AAC_FRAME_MS * 4);
+    expect(sink.frames).toEqual([]);
+  });
+
+  it.each(["T8410C", "T8215"])("opens an aac-eld talkback for a %s that sends aac-eld", async (model) => {
+    const { router, sink } = routerWithFakeSource({ audio: ELD_AUDIO, model });
     const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
     expect(talk.codec).toBe("aac-eld");
+    await vi.advanceTimersByTimeAsync(0); // start_intercom answered: the mic opens
     talk.write(eldUnit(120));
     vi.advanceTimersByTime(ELD_UNIT_MS);
     expect(sink.frames).toHaveLength(1);
@@ -822,7 +913,18 @@ describe("Talkback wiring installed by the router", () => {
     const { router, sink } = routerWithFakeSource({ audio: null, model: "T8400" });
     const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
     expect(talk.codec).toBe("aac-lc");
-    expect(sink.started).toEqual([[0, false]]);
+    expect(sink.started).toEqual([0]);
+  });
+
+  it.each([
+    ["T8200", 2],
+    ["T8201", 2],
+    ["T8400", 1],
+  ] as const)("opens a %s's aac-lc talkback with %i channel(s)", async (model, channels) => {
+    const { router } = routerWithFakeSource({ audio: null, model });
+    const talk = await router.mediaProviderFor("T8000P0000000000").talkback!();
+    expect(talk.codec).toBe("aac-lc");
+    expect(talk.channels).toBe(channels);
   });
 
   it("opens aac-lc for a device with no loaded record", async () => {
@@ -871,7 +973,7 @@ describe("Talkback wiring installed by the router", () => {
     await vi.advanceTimersByTimeAsync(3000);
     const talk = await opening;
     expect(talk.codec).toBe("aac-lc");
-    expect(sink.started).toEqual([[0, false]]);
+    expect(sink.started).toEqual([0]);
   });
 
   it("refuses a talkback whose media session ends while the codec is read", async () => {
