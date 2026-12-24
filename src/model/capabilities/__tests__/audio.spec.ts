@@ -76,6 +76,16 @@ describe("audio capability module", () => {
     ]);
   });
 
+  it("keeps the member account on 1230 where the product's bundle writes the volume another way", () => {
+    expect(buildCommand("volume", 40, at(3, "T84A1", { things: things("speaker_volume") }))).toEqual({
+      kind: "set-param",
+      stationAccount: true,
+      param: 1230,
+      value: 40,
+      channel: 3,
+    });
+  });
+
   it("offers each camera control only where the product's description lists it", () => {
     const ids = ["microphone_on_off", "speaker_on_off", "speaker_volume", "audio_recording_on_off"];
     const setters = (c: CommandContext) => {

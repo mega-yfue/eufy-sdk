@@ -19,11 +19,10 @@ import type { Command } from "../../core/contracts.js";
 /**
  * The ids these builders write that the app sends through its legacy direct sender (`ZmediaUtil`), whose account
  * id is the station's member one: their commands state `stationAccount`.
- * The RTSP switch (1145) and the speaker volume (1230) are not among them: the products' settings bundles send both,
- * under the device's admin id.
  */
 const LEGACY_SENDER = new Set([
-  1011, 1207, 1210, 1235, 1246, 1249, 1250, 1251, 1255, 1271, 1276, 1401, 1403, 1410, 1507, 1609, 1610, 1706,
+  1011, 1145, 1207, 1210, 1230, 1235, 1246, 1249, 1250, 1251, 1255, 1271, 1276, 1401, 1403, 1410, 1507, 1609, 1610,
+  1706,
 ]);
 const legacy = (id: number) => LEGACY_SENDER.has(id) && { stationAccount: true as const };
 
