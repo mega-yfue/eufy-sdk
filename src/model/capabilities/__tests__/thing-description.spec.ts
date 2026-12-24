@@ -255,7 +255,52 @@ describe("conditionsPass", () => {
     );
     expect(field("device_power_supply_mode", "=", "1", { 6445: "" }), "an empty param is 1").toBe(true);
     expect(field("ai_empower", "=", "", {}), "an unreported param compares an empty value").toBe(true);
-    expect(field("view_mode", "=", "", { 1299: "1" }), "an identifier with no derivation, the same").toBe(true);
+    expect(field("unlisted_field", "=", "", { 1299: "1" }), "an identifier with no derivation, the same").toBe(true);
+  });
+
+  it("compares an unreported associated field with the property's default, as the app reads it", () => {
+    const described = parseThingsList({
+      things_list: [
+        {
+          profile: { product_code: "T0000" },
+          properties: [
+            {
+              identifier: "some_mode",
+              data_type: {
+                type: "enum",
+                specs: {
+                  defaultValue: "9",
+                  eunmList: [
+                    { value: "0", isDefault: 0 },
+                    { value: "2", isDefault: 1 },
+                  ],
+                },
+              },
+            },
+            { identifier: "no_default_mode", data_type: { type: "enum", specs: { eunmList: [{ value: "3" }] } } },
+            { identifier: "some_flag", data_type: { type: "bool", specs: { defaultValue: "true" } } },
+            { identifier: "ai_empower", data_type: { type: "int", specs: { defaultValue: "1" } } },
+            {
+              identifier: "gated_flag",
+              data_type: { type: "bool", specs: { defaultValue: "true" } },
+              available_conditions: {
+                condition_list: [{ conditions: [{ type: "device_sn", qualifier: "RE", value: "^NEVER" }] }],
+              },
+            },
+          ],
+        },
+      ],
+    }).T0000!;
+    const field = (propId: string, v: string, params: Record<number, string> = {}) =>
+      conditionsPass([[c("associated_field", "=", v, propId)]], { serial: "T0000P0000000000", params }, described);
+    expect(field("some_mode", "2"), "an enum's member marked default, not its defaultValue").toBe(true);
+    expect(field("some_mode", "9")).toBe(false);
+    expect(field("no_default_mode", ""), "an enum with no member marked default").toBe(true);
+    expect(field("some_flag", "true"), "a non-enum's defaultValue").toBe(true);
+    expect(field("gated_flag", "true"), "whatever the property's own conditions").toBe(true);
+    expect(field("absent_field", ""), "a property the description does not list").toBe(true);
+    expect(field("ai_empower", "1"), "a derived field not reported").toBe(true);
+    expect(field("ai_empower", "0", { 1299: "0" }), "a reported value over the default").toBe(true);
   });
 
   it("matches a reported param for camera_info", () => {
@@ -376,6 +421,59 @@ describe("resolveThing", () => {
     expect(at("3.3.6.0")).toBeDefined();
     expect(at("3.3.6.0")?.defaultValue).toBeUndefined();
     expect(at("3.4.0.0")?.defaultValue).toBe("1");
+  });
+});
+
+describe("resolveThing offers zoom where the description's view_mode condition holds", () => {
+  // T8416's view_mode property and set_picture_zoom action, as its description lists them.
+  const t8416 = parseThingsList({
+    things_list: [
+      {
+        profile: { product_code: "T8416" },
+        properties: [
+          {
+            access_mode: "RW",
+            available_conditions: {},
+            data_type: {
+              specs: {
+                eunmList: [
+                  { associatedValue: "0", desc: "Dual", isDefault: 0, value: "0" },
+                  { associatedValue: "12", desc: "Single", isDefault: 1, value: "1" },
+                  { isDefault: 0, value: "" },
+                ],
+              },
+              type: "ienum",
+            },
+            identifier: "view_mode",
+            read_conditions: {},
+          },
+        ],
+        actions: [
+          {
+            available_conditions: {
+              condition_list: [
+                {
+                  conditions: [{ prop_id: "view_mode", qualifier: "=", type: "associated_field", value: "1" }],
+                },
+              ],
+            },
+            identifier: "set_picture_zoom",
+            output_data: { specs: {}, type: "string" },
+          },
+        ],
+      },
+    ],
+  }).T8416!;
+  const zoom = (params: Record<number, string>) =>
+    "set_picture_zoom" in resolveThing(t8416, { serial: "T8416P0000000000", params }).actions;
+
+  it("offers it with 6243 unreported, on the property's default (single view)", () => {
+    expect(zoom({})).toBe(true);
+  });
+
+  it("offers it in single view (6243 = 0) and not in dual view (6243 = 12)", () => {
+    expect(zoom({ 6243: "0" })).toBe(true);
+    expect(zoom({ 6243: "12" })).toBe(false);
   });
 });
 

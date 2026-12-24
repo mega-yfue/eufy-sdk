@@ -8,11 +8,9 @@ const ctx = (channel = 0): CommandContext => ({ channel, codec: "camera", paramI
 
 describe("command intent builders", () => {
   it("state stationAccount on the ids the app's legacy direct sender writes, never on a bundle frame", () => {
-    expect(setScalar(1011, 1, ctx(3))).toMatchObject({ stationAccount: true });
+    expect(setScalar(1230, 40, ctx(3))).toMatchObject({ stationAccount: true });
     expect(setStationScalar(1235, 44, 255)).toMatchObject({ stationAccount: true });
     expect(setJsonRaw(1271, {}, ctx(3))).toMatchObject({ stationAccount: true });
-    for (const id of [1145, 1230])
-      expect(setScalar(id, 1, ctx(3)), "a bundle write: the admin id").not.toHaveProperty("stationAccount");
     expect(setStationScalar(1224, 1, 255), "esiotkit's house mode").not.toHaveProperty("stationAccount");
     const frame = { cmd: 1230, body: "groupA", channel: "$channel", payload: { value: "$value" }, valueKey: "value" };
     expect(frameCommand(frame, 40, ctx(3))).toEqual({ kind: "set-param", param: 1230, value: 40, channel: 3 });

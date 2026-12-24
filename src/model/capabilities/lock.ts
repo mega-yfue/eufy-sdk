@@ -6,7 +6,7 @@ import { LockPushEvent } from "../push-events.js";
 import { describeDevice } from "./access.js";
 import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
-import type { CapabilityModule, CommandContext, InboundSignal } from "./types.js";
+import type { AvailabilityContext, CapabilityModule, CommandContext, InboundSignal } from "./types.js";
 import type {
   Command,
   CommandSink,
@@ -117,6 +117,14 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
  */
 const nativeMqtt = (ctx: CommandContext): boolean =>
   lockMqttWire(ctx.model, !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined)) === "native";
+
+/**
+ * Whether a lock's charge reads on 1101. The app reads a lock behind a station on 1101 and a standalone lock on 6001,
+ * the param its status notify lands on (`ESLLockHelper.getStationLockBatteryLevel` / `getWifiLockBatteryLevel`); both
+ * write one `battery`, so a stale 1101 would overwrite it. A standalone lock that never reported 6001 keeps 1101.
+ */
+export const readsStandardBattery = (ctx: AvailabilityContext): boolean =>
+  (ctx.homeBaseAttached ?? ctx.stationSerial !== undefined) || !ctx.paramIds?.has(6001);
 
 const tlv = (tag: number, value: Buffer) => ({ tag, value });
 
@@ -548,10 +556,12 @@ export const LOCK_MEMBERS = {
   /**
    * Cell charge as a percentage, on param 1101 or smart-lock param 6001. Named `battery`
    * within this capability rather than deferring to the `battery` capability: a lock resolves as a lock,
-   * so the accessor is `dev.lock().battery`.
+   * so the accessor is `dev.lock().battery`. A standalone lock that reports 6001 reads it alone, as the app does
+   * ({@link readsStandardBattery}).
    */
   battery: {
     param: 1101,
+    readAvailable: readsStandardBattery,
     readAliases: [{ paramType: 6001 }],
     type: "number",
     unit: "%",

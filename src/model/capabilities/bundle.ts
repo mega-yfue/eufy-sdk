@@ -10,7 +10,7 @@ import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { asBool, isStationSerial } from "../../core/util.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
-import { aiotDp, setJson, setPayload } from "./access.js";
+import { aiotDp, setJson, setPayload, setScalar } from "./access.js";
 import type { AvailabilityContext, CommandContext } from "./types.js";
 import {
   completeCommand,
@@ -309,6 +309,15 @@ export function bundleEntry(identifier: string, ctx: AvailabilityContext): Bundl
       ? ownStationWrite(identifier, frames(memberOf(entry?.write, "hb2")), model)
       : undefined;
   return entry || own ? { write: own, read, override: entry?.override } : undefined;
+}
+
+/**
+ * A scalar write of `identifier` under the account id the app sends it with: the device's admin one where the product's
+ * bundle writes `identifier` with the same command, else the one {@link setScalar} states.
+ */
+export function scalarAsBundled(identifier: string, param: number, value: number, ctx: CommandContext): Command {
+  const row = Object.values(bundleEntry(identifier, ctx)?.write ?? {}).some((f) => f.cmd === param);
+  return row ? { kind: "set-param", param, value, channel: ctx.channel } : setScalar(param, value, ctx);
 }
 
 /**

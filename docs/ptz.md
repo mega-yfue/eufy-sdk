@@ -30,7 +30,9 @@ can't drift.
 
 Zoom is a **dual-lens** feature (a second telephoto camera). `zoom` is therefore present **only on
 cameras that have it** — it's `undefined` on a single-lens pan-tilt cam, so call it with `?.` (or check
-`if (ptz.zoom)`). This is resolved when the device loads — no wire call. There's no way to read the
+`if (ptz.zoom)`). This is resolved when the device loads — no wire call. Where the product's description
+offers zoom in single view only (T8170, T8170E, T8180, T8416, T8425), `zoom` is present when the device
+reports single view (param 6243) or reports no view mode. There's no way to read the
 _current_ zoom level at rest; observe changes via the `ptzNotify` event instead.
 
 ## Presets
