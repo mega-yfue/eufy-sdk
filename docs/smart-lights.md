@@ -27,7 +27,7 @@ await light.setBrightness(80); // 0–100
 
 ## Custom colour
 
-On a T8L02 with reported segment-count evidence, select one plain RGB colour independently from the
+Once the light has reported its segment count, select one plain RGB colour independently from the
 gallery-effect catalogue:
 
 ```ts
@@ -141,17 +141,9 @@ new value without fetching the device again.
 - **Some effects aren't buildable yet.** A few effects (certain nature/moods scenes) use a parameter
   shape that isn't fully mapped; `listLightEffects` marks them `buildable: false` and `setEffect`
   rejects them without sending anything to the light. This shrinks as coverage grows.
-- **`setEffect` is confirmed on one model so far.** Every light in this line offers effects; what's
-  limited is which models the SDK has confirmed it drives correctly. Only the Permanent Outdoor
-  Lights E22 has been verified on real hardware, so on the others `setEffect` rejects without sending
-  anything rather than apply something unverified. On/off and brightness work across the line, and
-  the list widens as models are verified. Note `buildable` describes the effect, not the device — on
-  a model outside that list every entry still reports `buildable: true` and `setEffect` rejects
-  regardless.
-- **`setColor` is confirmed only on T8L02.** It also requires a current reported `lightLength`, because
-  the frame addresses every segment explicitly. Other models or missing/malformed segment evidence
-  reject before publication; the SDK does not guess a family-wide length or generalize this frame to
-  another T8L0x model.
+- **`setEffect` and `setColor` are on every T8L.** The eight T8L bundles build the same effect and colour
+  frames. `setColor` requires a current reported `lightLength`, because
+  the frame addresses every segment explicitly, and rejects before publication without one.
 - **Current RGB is not reported.** A successful `setColor` is a publication acknowledgement, not a
   readable state update, so no `color` getter or synthetic event is exposed.
 - **AI scenes are list-only** (see above) — no id to apply.

@@ -239,7 +239,7 @@ See [Devices & capabilities](/devices) for how capability resolution works, and 
 
 ## Mowers
 
-The E15 robot mower (T2880) carries the `mower` capability. It is **read-only**: no write has been
+The robot mowers (E15 T2880, E18 T2801, C15 T280B) carry the `mower` capability. It is **read-only**: no write has been
 captured against a mower, so it exposes no setter.
 
 ```ts

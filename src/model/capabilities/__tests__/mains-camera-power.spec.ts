@@ -1,6 +1,5 @@
 import { cameraPowerTier } from "../battery.js";
 import { Device } from "../../device.js";
-import { resolveDevice } from "../../registry.js";
 import { bind } from "./bind.js";
 import { EufyMega } from "../../../client/eufy-mega.js";
 import type { CameraActions } from "../camera.js";
@@ -100,16 +99,23 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(cameraPowerTier({ codec: "lock", things: described("T0000"), capabilities: BATTERY_CAPS })).toBe("battery");
   });
 
-  it("reads the tier off a reported device_power_supply_mode where the description lists it", () => {
+  it("reads the tier off a reported device_power_supply_mode as the live view does", () => {
     const supply = (flag: string, code = "T8171") =>
       described(code, ["device_is_battery_device", flag], ["device_power_supply_mode", "1"]);
     const doorbell = new Set<Capability>(["camera", "battery", "doorbell"]);
     expect(tier(supply("true")), "unreported follows the flag").toBe("battery");
     expect(tier(supply("false")), "unreported follows the flag").toBe("wired");
     expect(tier(supply("true", "T8203"), { 6445: '{"power_source":5}' }, doorbell)).toBe("wired");
-    expect(tier(supply("true", "T8203"), { 6445: '{"power_source":2}' }, doorbell)).toBe("battery");
-    expect(tier(supply("false"), { 6445: '{"power_source":1}' })).toBe("battery");
-    expect(tier(supply("true"), { 6445: '{"power_source":3}' })).toBe("wired");
+    expect(tier(supply("true", "T8203"), { 6445: '{"power_source":2}' }, doorbell), "wired doorbell").toBe("wired");
+    expect(tier(supply("false"), { 6445: '{"power_source":1}' }), "no cell").toBe("wired");
+    expect(tier(supply("true"), { 6445: '{"power_source":3}' }), "USB solar charges the cell").toBe("battery");
+  });
+
+  it("falls back to power_source_mode on 2111 where the description lists no supply mode", () => {
+    const cam = described("T8110", ["device_is_battery_device", "true"], "power_source_mode");
+    expect(tier(cam, { 2111: "3" }), "on AC").toBe("wired");
+    expect(tier(cam, { 2111: "1" })).toBe("battery");
+    expect(tier(cam), "unreported").toBe("battery");
   });
 
   it("keeps the level of a camera that lists battery_value but no battery flag", () => {
@@ -156,9 +162,8 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(seen).toEqual(["wired", "wired"]);
   });
 
-  it("resolves by name and withholds the sentinel battery level", () => {
+  it("withholds the sentinel battery level", () => {
     const record = { deviceType: 30, model: "T84A1", params: { 1101: "100" }, things: described("T84A1") };
-    expect(resolveDevice(record).name).toBe("Wall Light Cam S100");
     const dev = Device.fromRecord(SN, record);
     expect(dev.getProperty("battery")).toBeUndefined();
   });

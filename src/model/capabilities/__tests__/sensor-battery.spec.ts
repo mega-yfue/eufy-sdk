@@ -60,7 +60,7 @@ const ENTRY_SENSOR_PARAMS = {
 
 describe("batteryLow on a real sensor record", () => {
   const read = (model: string, params: Record<string, string>) =>
-    Device.fromRecord("SN_SENSOR", { deviceType: 0, model, category: "eufy_security", params }).getProperties()
+    Device.fromRecord("SN_SENSOR", { deviceType: 2, model, category: "eufy_security", params }).getProperties()
       .batteryLow?.value;
 
   it("does not read the motion sensor's 1601 on an entry sensor", () => {

@@ -227,11 +227,8 @@ export const MOWER: CapabilityModule = {
   description: "Robot-mower state: battery, cutting height, settings and wear timers (read-only).",
   members: MOWER_MEMBERS,
   properties: propertiesOf(MOWER_MEMBERS),
-  /**
-   * The T2880 (E15) only: every member comes from its Tuya product schema.
-   * The E18 and C15 share the `mower` codec but neither has a schema in hand.
-   */
-  detection: { detect: (record, codec) => codec === "mower" && record.model === "T2880" },
+  /** Every robot mower: the products' descriptions and settings bundles share one data-point space. */
+  detection: { codecs: ["mower"] },
   decodeState(signal) {
     const params = pickDpParams(signal.source === "mqtt" ? signal.dpParams : undefined, MOWER_DP_IDS);
     return params ? { params } : null;

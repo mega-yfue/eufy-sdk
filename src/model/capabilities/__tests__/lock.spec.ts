@@ -295,6 +295,35 @@ describe("lock capability module", () => {
       expect(dev.getProperties().locked.value).toBe(false);
     });
 
+    const attached = (params: Record<number, string>) => {
+      const dev = Device.fromRecord("T8531K0000000000", {
+        model: "T8531",
+        name: "Smart Lock",
+        parentSn: "T8030P0000000000",
+        params,
+      });
+      dev.bindActions(
+        {
+          channel: 1,
+          codec: "lock",
+          serial: "T8531K0000000000",
+          stationSerial: "T8030P0000000000",
+          homeBaseAttached: true,
+          paramIds: new Set(Object.keys(params).map(Number)),
+        },
+        noopSink,
+      );
+      return dev.lock?.()?.locked;
+    };
+
+    it("reads a station-attached lock's state from param 1912", () => {
+      expect(attached({ 1912: "4" })).toBe(true);
+    });
+
+    it("lets param 6000 win over 1912 when an attached lock reports both", () => {
+      expect(attached({ 1912: "4", 6000: "3" })).toBe(false);
+    });
+
     it("falls back to standard param 1101 for battery if reported instead of 6001", () => {
       const dev = Device.fromRecord("T8531K0000000000", {
         model: "T8531",
@@ -594,6 +623,29 @@ describe("lock capability — keypad passcodes", () => {
     );
     expect(has(c33Ctx, { ff09Settings })).toBe(false);
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
+  });
+
+  it("changes a code with one frame under its password id, leaving the cloud as it is", async () => {
+    const { acts, ff09Settings, order } = keypad(answer(0));
+
+    await acts.changePasscode!("000a", "24681357");
+
+    expect(ff09Settings.exchange).toHaveBeenCalledWith(0x26, 6012, [
+      Buffer.from([0x00, 0x0a]),
+      Buffer.from("24681357", "ascii"),
+    ]);
+    expect(order).toEqual(["exchange"]);
+  });
+
+  it("rejects a change the lock refuses, and sends nothing for a bad password id or a bad code", async () => {
+    await expect(keypad(answer(5)).acts.changePasscode!("000a", "2468")).rejects.toThrow(
+      "lock.changePasscode: device result 5",
+    );
+
+    const { acts, order } = keypad(answer(0));
+    await expect(acts.changePasscode!("0a", "2468")).rejects.toThrow(/4 hex digits/);
+    await expect(acts.changePasscode!("000a", "24a8")).rejects.toThrow(/digits only/);
+    expect(order).toEqual([]);
   });
 
   it("deletes a user on the lock, then its cloud record", async () => {

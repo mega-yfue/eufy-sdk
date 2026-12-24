@@ -8,8 +8,8 @@
  *  - a set of composable **capabilities** (axis A — what the device exposes), each of which
  *    contributes a property schema (and, later, command behaviour).
  *
- * A device's `{ codec, capabilities }` is resolved by a 3-tier lookup
- * (exact model row → category default → inference). New SKUs in a known family need no code.
+ * A device's `{ codec, capabilities }` is resolved from its codec (device_type or model code) plus
+ * detection over what the record reports. New SKUs in a known family need no code.
  *
  * This file is the integration contract: every other `src/model/*` module imports from here.
  */
@@ -88,6 +88,8 @@ export type Capability =
   | "mower"
   // SmartDrop parcel box: open the lid.
   | "smart_drop"
+  // A dog camera's treat launcher: time of the last toss.
+  | "treat"
   // eufy_life smart lighting (own secure-MQTT DP namespace) — the T8L0x line's on/off/brightness/
   // effect control. Distinct from the camera-floodlight `light` capability above.
   | "smart_light"
@@ -330,23 +332,6 @@ export type {
 } from "./capabilities/types.js";
 
 /**
- * A curated registry row (tier 1). Keyed by model (T-code) in the registry. Everything is
- * optional except `codec` — capabilities can also come from the category default or inference.
- */
-export interface RegistryEntry {
-  codec: Codec;
-  /** Capabilities to attach in addition to the codec's baseline. */
-  caps?: Capability[];
-  /** Pretty display name. */
-  name?: string;
-  /**
-   * Per-device one-off behaviour. Quarantined to this row — the escape hatch that replaces
-   * subclassing. Keys are command names; values are device-specific implementations.
-   */
-  overrides?: Record<string, unknown>;
-}
-
-/**
  * The minimal slice of a cloud device record the model needs to classify + infer. The real
  * record (`EufyDevice.raw`) has far more; we read only these.
  */
@@ -381,14 +366,14 @@ export interface CloudRecord {
   things?: ThingDescription;
 }
 
-/** The fully-resolved device shape produced by the 3-tier resolver. */
+/** The fully-resolved device shape produced by the resolver. */
 export interface ResolvedDevice {
   codec: Codec;
   capabilities: Capability[];
   /** Merged, de-duplicated property schema from all resolved capabilities. */
   properties: PropertySpec[];
-  /** Display name (curated row → inferred → model code). */
+  /** Display name (inferred T-code → raw model code). */
   name: string;
   /** How the codec/caps were resolved, for diagnostics. */
-  source: "model" | "category" | "inferred";
+  source: "category" | "inferred";
 }

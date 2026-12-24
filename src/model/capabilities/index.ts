@@ -46,16 +46,7 @@ export { SirenVolume, type SirenVolumeValue } from "./siren.js";
  * that value reflecting its own setter.
  */
 export { unobservableMembers, unreflectedMembers } from "./members.js";
-export {
-  WorkingMode,
-  PowerSource,
-  resolveWorkingMode,
-  resolveWorkingModeValue,
-  cameraPowerTier,
-  WORKING_MODE_MAPS,
-  type WorkingModeName,
-  type PowerSourceName,
-} from "./battery.js";
+export { PowerSource, cameraPowerTier, type PowerSourceName } from "./battery.js";
 import { LIGHT } from "./light.js";
 import { SMART_LIGHT } from "./smart-light.js";
 import { PTZ } from "./ptz.js";
@@ -89,6 +80,7 @@ export type {
 } from "./thing-description.js";
 import { DISPLAY } from "./display.js";
 import { LOCATE } from "./locate.js";
+import { TREAT } from "./treat.js";
 import { INFO } from "./info.js";
 
 // Per-capability typed action objects. Type-only — no runtime coupling. These feed the
@@ -116,6 +108,7 @@ import type { DisplayActions } from "./display.js";
 import type { SuctionActions } from "./suction.js";
 import type { MowerActions } from "./mower.js";
 import type { LocateActions } from "./locate.js";
+import type { TreatActions } from "./treat.js";
 import type { DeviceInfo } from "./info.js";
 import type { CusPushAlarmType } from "../push-events.js";
 
@@ -147,6 +140,7 @@ const MODULES: CapabilityModule[] = [
   SUCTION,
   MOWER,
   LOCATE,
+  TREAT,
   DISPLAY,
   LINK,
   INFO,
@@ -828,7 +822,7 @@ export interface DeviceActionMap {
   ptz: PtzActions;
   /** Floodlight/spotlight: `on`/`off`/`set`, `setBrightness`/`setColorTemp`/`setEnabled`, `setAutoSpotlight`. */
   light: LightActions;
-  /** eufy_life smart light (T8L0x): `on`/`off`, `setBrightness`, T8L02 `setColor`, `setEffect(lightId)`. */
+  /** eufy_life smart light (T8L0x): `on`/`off`, `setBrightness`, `setColor`, `setEffect(lightId)`. */
   smartLight: SmartLightActions;
   /** Camera: `on`/`off`, privacy, status LED; `snapshot`/`live`/`record` when bound to a live client. */
   camera: CameraActions;
@@ -868,6 +862,8 @@ export interface DeviceActionMap {
   mower: MowerActions;
   /** RoboVac locate (find-robot beep): `locating`; `locate(on?)`. */
   locate: LocateActions;
+  /** Dog-camera treat launcher (read-only): `lastTossAt`. */
+  treat: TreatActions;
   /** Smart Display (read-only): `battery`. No display write is captured. */
   display: DisplayActions;
   /** Identity metadata (read-only): `{ manufacturer, model, serialNumber, name, deviceType?, firmwareVersion?, hardwareVersion? }`. */
@@ -1096,6 +1092,7 @@ export type {
   SuctionActions,
   MowerActions,
   LocateActions,
+  TreatActions,
 };
 /**
  * The member table each `*Actions` type is DERIVED from (`LockActions = Surface<typeof LOCK_MEMBERS>`),
@@ -1116,6 +1113,7 @@ export { LINK_MEMBERS } from "./link.js";
 export { LEAK_MEMBERS } from "./leak.js";
 export { LIGHT_MEMBERS } from "./light.js";
 export { LOCATE_MEMBERS } from "./locate.js";
+export { TREAT_MEMBERS } from "./treat.js";
 export { LOCK_MEMBERS } from "./lock.js";
 export { MOTION_MEMBERS } from "./motion.js";
 export { PTZ_MEMBERS } from "./ptz.js";

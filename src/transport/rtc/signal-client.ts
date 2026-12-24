@@ -1,6 +1,7 @@
 /**
  * The vendor app's native RTC signalling client, up to registration: UDP to the device record's signalling
- * server on port 5062, every datagram in the type-8 wrapper of {@link wrapRtcPacket}.
+ * server on port 5062 (15062 or 55062 after a call failover), every datagram in the type-8 wrapper of
+ * {@link wrapRtcPacket}.
  *
  * 1. DISCOVER (kind 9, no body) at once and every 20 s until a reply settles it. A 200 reply carries JSON body
  *    kind 2: `server_addr` (`"self"` keeps the server, another address becomes the server), `timestamp`,
@@ -36,8 +37,10 @@
  *
  * Call failover (`WebrtcApp_ReportCallNoTrying` → `ClientSwitchServerOnCallTimeout`): a call that draws neither 100 nor
  * 200 within {@link NOREPLY_WAIT_S} of its start second is hung up. Unless the server answered a reg 200 or a CALL 100
- * in the last 8 s, no CALL went out in the last 20 s, or the client switched in the last 3 s, that counts a round, marks
- * the server's DISCOVER UDP record failed and switches to the best other DISCOVER UDP record: a new socket, which becomes
+ * in the last 8 s, no CALL went out in the last 20 s, or the client switched in the last 3 s, that counts a round and
+ * rotates the server's port: a new socket to the same server on each other policy port in a random order
+ * (`rtc_port_rotator`, a round per server that a reg 200 or a server switch ends). With the round spent, it marks the
+ * server's DISCOVER UDP record failed and switches to the best other DISCOVER UDP record: a new socket, which becomes
  * the login address, and a reg whose 200 logs in again. A 100 or 200 ends the rounds. Once failures have run 30 s without
  * a reg 200 or CALL 100, at most once per 30 s, it rediscovers instead: a new socket to the best other DNS record and a
  * DISCOVER (with no such record, the switch and then a DISCOVER). A DISCOVER reply that keeps the server but adds DISCOVER
@@ -107,8 +110,8 @@ import {
   wrapRtcPacket,
 } from "./packet.js";
 
-/** The UDP port of the app's signalling port policy. */
-export const RTC_SIGNAL_PORT = 5062;
+/** The app's UDP signalling port policy: the first by default, the others for a call failover's port rotation. */
+const RTC_SIGNAL_PORTS = [5062, 15062, 55062];
 const DISCOVER_INTERVAL_MS = 20_000;
 const WORK_PROTOCOL = 2;
 const P2P_TYPE: Record<number, string> = { [RtcCallType.PRIV1]: "priv1", [RtcCallType.PM]: "priv_p2p" };
@@ -261,6 +264,10 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
    * rediscover; the rounds without a 100; whether the next reg 200 logs in again after a switch.
    */
   private readonly fo = { sent: 0, alive: 0, switched: 0, run: 0, rediscovered: 0, rounds: 0, relogin: false };
+  /** The port rotation round: its server's ip and the policy ports it has yet to try. */
+  private rot?: { ip: string; left: number[] };
+  /** Each record's port once a rotation moved it off the first policy port (`rtc_server_manager_set_port`). */
+  private readonly ports = new Map<RtcServer, number>();
   private readonly calls = new Map<string, RtcCall>();
   private readonly callSockets = new Map<number, Socket>();
 
@@ -452,7 +459,11 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
 
   private send(packet: Buffer, socket = this.socket, host = this.host): void {
     this.trace(`sent ${describe(packet)} on the ${socket === this.socket ? "signalling" : "call"} socket`);
-    socket.send(wrapRtcPacket(packet), this.opts.port ?? RTC_SIGNAL_PORT, host);
+    socket.send(wrapRtcPacket(packet), this.port, host);
+  }
+
+  private get port(): number {
+    return this.ports.get(this.endpoint) ?? this.opts.port ?? RTC_SIGNAL_PORTS[0]!;
   }
 
   private get domain(): string {
@@ -495,8 +506,9 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   }
 
   /**
-   * `ClientSwitchServerOnCallTimeout`: count the round, mark the server failed, and switch to the best other DISCOVER
-   * UDP record or, once the fail run is {@link REDISCOVER_MS} old, rediscover (see the module doc).
+   * `ClientSwitchServerOnCallTimeout`: count the round, rotate the port, or with the round spent mark the server
+   * failed and switch to the best other DISCOVER UDP record or, once the fail run is {@link REDISCOVER_MS} old,
+   * rediscover (see the module doc).
    */
   private callTimeout(): void {
     const now = Date.now();
@@ -505,6 +517,14 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
     f.switched = now;
     f.rounds++;
     const ip = this.endpoint.ip;
+    if (this.rot?.ip !== ip) {
+      const left = RTC_SIGNAL_PORTS.filter((p) => p !== this.port);
+      if (randomInt(2)) left.reverse();
+      this.rot = { ip, left };
+    }
+    const port = this.rot.left.shift();
+    if (port !== undefined) return void (this.ports.set(this.endpoint, port), this.reset(this.endpoint));
+    this.rot = undefined;
     const failed = this.map.get(this.key(1, 0, ip));
     if (failed) this.failedAt.set(failed, now);
     const next = this.choose(1, ip);
@@ -814,6 +834,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       if (body.length && header[41] === RtcBody.KEEP_ALIVE) this.contactId = readNullTerminatedString(body, "latin1");
       const relogin = this.fo.relogin;
       Object.assign(this.fo, { alive: Date.now(), run: 0, rediscovered: 0, relogin: false });
+      this.rot = undefined;
       if (this.registered && !relogin) return;
       this.registered = true;
       clearTimeout(this.retryTimer);

@@ -555,7 +555,7 @@ describe("motion — indoor sensitivity reported as a per-sensor list", () => {
     const logger = { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() };
     const dev = new Device(
       "T8000P0000000000",
-      { codec: "camera", capabilities: ["motion"], properties: [spec], name: "cam", source: "model" },
+      { codec: "camera", capabilities: ["motion"], properties: [spec], name: "cam", source: "category" },
       logger,
     );
     return { dev, warn };

@@ -11,6 +11,7 @@ import type { EufyDevice } from "../../../core/types.js";
  * `head.cmd = mqttCmdCode`. Synthetic identity.
  */
 const SN = "T8531Q0000000000";
+const LIGHT = { sn: "T8L02Q0000000000", category: "eufy_life", model: "T8L02", raw: { device_new_pn: "T8L02" } };
 const ADMIN = "0000000000000000000000000000000000000000";
 
 function lockRouter(member: { admin_user_id: string } | null = { admin_user_id: ADMIN }, accountId = ADMIN) {
@@ -24,7 +25,7 @@ function lockRouter(member: { admin_user_id: string } | null = { admin_user_id: 
   const mqtt = Object.assign(new EventEmitter(), { id: "client-1", publish: vi.fn(async () => {}) });
   const router = new MqttCommandRouter({
     mega: {} as never,
-    listDevices: () => [dev],
+    listDevices: () => [dev, LIGHT as unknown as EufyDevice],
     ensureDevices: async () => {},
     onCommandAck: (info) => acks.push(info),
     onError: () => {},
@@ -134,6 +135,30 @@ describe("a bundle mqtt-dp write to a lock", () => {
     expect(await send({ cmd: 8, cmd_status: 3 })).toBe(true);
     expect(await send({ cmd: 8, cmd_status: 5 })).toBe(false);
     expect(await send()).toBe(false);
+  });
+});
+
+/** Only `getMqttBleResultData`, the ff09 `trans` wait, feeds the app's `MqttDownlinkWatchdog` request window. */
+describe("the downlink watchdog's request window", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("is held open by an ff09 lock write, never by a JSON write or a light DP write", async () => {
+    const { router, mqtt } = lockRouter();
+    const json = { kind: "mqtt-json", mqttCmdCode: 9, cmd: 1235, payload: {}, timeoutS: 1 } as const;
+    const dp = { kind: "mqtt-dp", mqttCmdCode: 9, cmdCode: 0x23, fields: [], encrypt: false, timeoutS: 1 } as const;
+    for (const [sn, cmd] of [
+      [SN, dp],
+      [SN, json],
+      [SN, { ...json, lockService: true }],
+      [LIGHT.sn, dp],
+    ] as const) {
+      const p = router.dispatchCommand(sn, cmd);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await p;
+    }
+    const held = mqtt.publish.mock.calls.map((call) => "reply" in ((call as unknown[])[2] as object));
+    expect(held).toEqual([true, false, false, false]);
   });
 });
 

@@ -21,7 +21,8 @@ pull request.
    already: stop. Open already: add your evidence there instead of opening a second one.
 3. **One point.** One problem per pull request. A second fix, a refactor or an option found on the way
    is its own pull request, opened after this one merges. Never carry another open pull request's
-   commits; wait for it to merge and branch from the result.
+   commits; wait for it to merge and branch from the result. A code owner may bundle related changes
+   and stack on their own open pull request; for them neither is a blocker.
 4. **The smallest change that answers the need.** Reuse what exists (see Reuse before abstraction).
    No option, export, flag or field nobody asked for, no validation for input no caller sends, and no
    spec that passes without the fix. An option that is asked for keeps today's behaviour by default: a

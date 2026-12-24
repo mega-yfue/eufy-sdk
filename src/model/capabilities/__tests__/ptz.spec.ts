@@ -120,12 +120,12 @@ describe("ptz capability module", () => {
   });
 
   describe("detection", () => {
-    it("without a description, a preset param or a pan-tilt deviceType is the evidence", () => {
+    it("without a description, a preset param is the evidence, never a pan-tilt deviceType", () => {
       for (const p of [6090, 6091, 6092, 6210]) {
         expect(detectCapabilities({ model: "T0000", params: { [p]: "0" } }, "camera")).toContain("ptz");
       }
       for (const deviceType of [31, 35, 111]) {
-        expect(detectCapabilities({ model: "T0000", deviceType, params: {} }, "camera")).toContain("ptz");
+        expect(detectCapabilities({ model: "T0000", deviceType, params: {} }, "camera")).not.toContain("ptz");
       }
     });
     it("detects from the description alone, whatever the deviceType and params", () => {

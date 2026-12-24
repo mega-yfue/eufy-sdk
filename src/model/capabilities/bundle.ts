@@ -112,6 +112,7 @@ export interface BundleFrame extends SessionFrame {
  */
 interface BundleRead {
   order: string;
+  /** Each param's raw → value; `default` answers a raw the table does not list (`doValueConvertToUIIndex`). */
   map?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /**
    * A quality config read (2730/2731): `param` reports `base64(JSON {cur_mode, mode_0:{quality}, mode_1:
@@ -532,8 +533,8 @@ function newerThan(a: string, b: string): boolean {
  * `model` under `parentSn` (its own serial when it is its own station), with the ability the app reads off the
  * first of `params` (the parent's, then the device's) whose param 1103 is an integer
  * (`DefaultLiveMediaStrategy.getDeviceAbilityData`). A product given the parent's `firmware_main_version`
- * (`parentFirmware`) takes its `<topology>>4.2.0.0` frames above that version. `undefined` for a product the
- * bundles give no live view.
+ * (`parentFirmware`) takes its `<topology>>4.2.0.0` frames above that version. A product no bundle covers that the
+ * app opens on its legacy player has the generator's legacy rows. `undefined` for a product with neither.
  */
 export function liveFrames(
   model: string,
@@ -608,7 +609,7 @@ const base64Keys = (read: BundleRead): BundleRead => ({
     map: Object.fromEntries(
       Object.entries(read.map).map(([p, m]) => [
         p,
-        Object.fromEntries(Object.entries(m).map(([k, v]) => [base64OfHex(k), v])),
+        Object.fromEntries(Object.entries(m).map(([k, v]) => [k === "default" ? k : base64OfHex(k), v])),
       ]),
     ),
   }),
@@ -851,14 +852,15 @@ const valueOn = (read: BundleRead, param: number, raw: string, other: RawOf = ()
     const text = typeof v === "object" ? JSON.stringify(v) : String(v);
     return keyed(read.field.map?.[text] ?? text);
   }
-  return keyed(read.map?.[param] ? read.map[param][raw] : raw);
+  const map = read.map?.[param];
+  return keyed(map ? (map[raw] ?? map.default) : raw);
 };
 
 /** The raw `param` holds for the identifier's `value`: its map key, the value itself, none on a decoded param. */
 const rawOn = (read: BundleRead, param: number, value: string): string | undefined => {
   if ([read.quality, read.field, read.text].some((d) => d?.param === param)) return undefined;
   const map = read.map?.[param];
-  return map ? Object.keys(map).find((raw) => keyed(map[raw]) === value) : value;
+  return map ? Object.keys(map).find((raw) => raw !== "default" && keyed(map[raw]) === value) : value;
 };
 
 /** The frame `write` sends for the identifier's `value`, or its `*` template. */
@@ -1846,16 +1848,34 @@ function readParams(identifiers: readonly string[], enumRead: boolean): [param: 
 }
 
 /**
+ * A setting written as the frame the product's settings bundle sends for `identifier`, its value as
+ * `value` gives it; present where the bundle sends one.
+ */
+export const wired = (identifier: string, value: (v: boolean | number | string) => string | undefined) => ({
+  thing: [identifier],
+  available: (ctx: AvailabilityContext) => bundleEntry(identifier, ctx)?.write !== undefined,
+  write: (v: boolean | number | string, ctx: CommandContext) => {
+    const raw = value(v);
+    return raw === undefined ? undefined : thingWrite(identifier, raw, ctx);
+  },
+});
+
+/**
  * A member's fields for the thing `identifiers` its bundle-written value is (the first the description
  * lists wins), its getter on `param`, to spread into its declaration. Without a description, or where the
  * product's bundle writes nothing on this topology, the member is absent.
  *
  * A boolean member writes `"1"`/`"0"` and reads each param with the polarity the bundle's map gives it. An
  * `enumerated` member's value is the app's UI value, the description's own: it reads `map[raw]` (a quality
- * config through its decoder) and writes the UI values this topology has a frame for, labelled as the
- * description names them, a `bool` property's 0/1 as Off/On.
+ * config through its decoder) and writes the UI values this topology has a frame for, labelled `names(ctx)[value]`
+ * where the app titles the value itself, else as the description names it, a `bool` property's 0/1 as Off/On.
  */
-export function bundled(identifiers: readonly string[], param: number, enumerated = false) {
+export function bundled(
+  identifiers: readonly string[],
+  param: number,
+  enumerated = false,
+  names: (ctx: AvailabilityContext) => Record<number, string> = () => ({}),
+) {
   const id = (ctx: AvailabilityContext) => identifiers.find((i) => ctx.things?.properties[i]);
   const entry = (ctx: AvailabilityContext) => {
     const i = id(ctx);
@@ -1900,7 +1920,8 @@ export function bundled(identifiers: readonly string[], param: number, enumerate
       const members = listed(ctx)?.length
         ? listed(ctx)!
         : writeDomain(ctx).map((v) => ({ value: String(v), desc: "" }));
-      const options = members.map((m) => [Number(m.value), m.desc.trim()] as const);
+      const titles = names(ctx);
+      const options = members.map((m) => [Number(m.value), titles[Number(m.value)] ?? m.desc.trim()] as const);
       const named = options.filter(([, label]) => label);
       return named.length ? Object.fromEntries(named) : undefined;
     },

@@ -790,6 +790,16 @@ describe("one payload, many reads — DP 176 settings and DP 168 consumables", (
     expect(acts.staFilterTrayHours).toBe(1);
   });
 
+  it("reads the basin and filter tray at fields 12 and 13 when 41 and 43 are absent", () => {
+    const report = frame(sub(1, [...sub(1, int(1, 10)), ...sub(12, int(1, 3)), ...sub(13, [])]));
+    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(undefined, undefined, dps), {
+      rawDp: byteCodec,
+      read: (name) => (name === "sideBrushHours" ? { value: report } : undefined),
+    });
+    expect(acts.robDirtyWaterBasinHours).toBe(3);
+    expect(acts.staFilterTrayHours).toBe(0);
+  });
+
   it("reads the basin and filter tray when the Duration counts durMins", () => {
     // The shape the parts arrive in on a device that reports minutes (field 22), not hours.
     const minutes = frame(sub(1, [...sub(1, int(22, 600)), ...sub(41, int(22, 90)), ...sub(43, int(22, 30))]));

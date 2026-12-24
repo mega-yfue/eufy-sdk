@@ -219,9 +219,10 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 
 /**
  * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
- * read one back by its password id (QUERY_PW, the code in `a1`), and delete a user with every code stored under it.
+ * change one or read it back by its password id (QUERY_PW, the code in `a1`), and delete a user with every code
+ * stored under it.
  */
-const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
+const KEYPAD = { add: 0x24, change: 0x26, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
 
 /**
  * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
@@ -468,6 +469,27 @@ async function addPasscode(
 }
 
 /**
+ * Change the keypad code `passwordId` as the app does: one frame carrying the code's password id and the new code in
+ * ASCII, which the lock answers with status `0`. The code keeps its user, password id and schedule, and the cloud,
+ * which never holds the code, is left as it is. A password id that is not 4 hex digits and a code that is not digits
+ * reject before anything is sent, and a lock refusal rejects with its status. A change the lock does not answer
+ * rejects with either code possibly in force.
+ */
+async function changePasscode(
+  exchange: NonNullable<Ff09SettingsReader["exchange"]>,
+  passwordId: string,
+  passcode: string,
+): Promise<void> {
+  if (!/^[0-9a-fA-F]{4}$/.test(passwordId)) throw new Error("lock.changePasscode: a password id is 4 hex digits");
+  if (!/^\d+$/.test(passcode)) throw new Error("lock.changePasscode: a passcode is digits only");
+  const reply = await exchange(KEYPAD.change, KEYPAD.apiCommand, [
+    Buffer.from(passwordId, "hex"),
+    Buffer.from(passcode, "ascii"),
+  ]);
+  if (reply.status !== 0) throw new Error(`lock.changePasscode: device result ${reply.status}`);
+}
+
+/**
  * Delete a keypad user as the app does: the lock drops the user `shortUserId` and every code stored under it,
  * answering status `0`, then the cloud drops the user's record and the passwords recorded under it. A lock refusal
  * rejects with its status before the cloud is touched. A short id that is not 4 hex digits, and the acting account's
@@ -509,17 +531,19 @@ const speaksFf09Settings = (ctx: CommandContext): boolean =>
  */
 export const LOCK_MEMBERS = {
   /**
-   * The lock's own state, on param 6000: "4" = locked, "3" = unlocked.
+   * The lock's state, "4" = locked, "3" = unlocked: on param 6000 when the lock is its own station, on param 1912
+   * (`APP_CMD_DOORLOCK_GET_STATE`) when it sits behind one.
    * `writtenElsewhere` points at the `lock`/`unlock` methods — a single `write` cannot express two
    * verbs that carry no value.
    */
   locked: {
     param: 6000,
+    readAliases: [{ paramType: 1912, available: (ctx) => ctx.homeBaseAttached ?? ctx.stationSerial !== undefined }],
     type: "bool",
     kind: "boolean",
     writtenElsewhere: true,
     coerce: (raw) => String(raw).trim() === "4",
-    description: "Lock state, true=locked (param 6000, 4=locked, 3=unlocked).",
+    description: "Lock state, true=locked (param 6000 on its own station, 1912 behind one; 4=locked, 3=unlocked).",
   },
   /**
    * Cell charge as a percentage, on param 1101 or smart-lock param 6001. Named `battery`
@@ -644,6 +668,21 @@ export const LOCK_MEMBERS = {
         : undefined;
     },
     "Add a keypad passcode for a new user: permanent, within a time span, on repeated weekdays, or once.",
+  ),
+
+  /**
+   * Change a keypad code on a Smart Lock C33, C30 or C220 or a FamiLock S3 by the password id `addPasscode` answers,
+   * keeping its user, password id and schedule.
+   */
+  changePasscode: provided(
+    "ff09Settings",
+    (settings, { ctx }) => {
+      const exchange = settings.exchange?.bind(settings);
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange
+        ? (passwordId: string, passcode: string) => changePasscode(exchange, passwordId, passcode)
+        : undefined;
+    },
+    "Change a keypad passcode by its password id, keeping its schedule.",
   ),
 
   /**

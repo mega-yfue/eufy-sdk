@@ -106,7 +106,8 @@ export function setPayloadJson(
 
 /**
  * A product bundle's frame as the app's sender builds it, its `$…` tokens filled, each once, from `tokens` (with
- * `$channel`, `$userId` and `$now` given): `json1700` as `{commandType: subCmd, data: payload}`, `json1350` as the
+ * `$channel`, `$userId` and `$now` given): `json1700` as `{commandType: subCmd, data: payload}`, or `{commandType}`
+ * alone for a frame with no payload (the legacy player's `P2PModel` with no data, which Gson drops), `json1350` as the
  * `{account_id, cmd: subCmd, mChannel, mValue3, payload}` envelope, `json` as the payload itself on header channel
  * `payload.mChannel`, and a `native` body as `[u32 channel]`, followed for layout `0x2db020` by the key and a NUL
  * when the key is 256 characters. Throws for a frame no sender carries.
@@ -142,7 +143,7 @@ export function renderFrame(
   const key = payload.cryptoKey;
   const body =
     frame.body === "json1700"
-      ? json({ commandType: frame.subCmd, data: payload })
+      ? json(frame.payload === undefined ? { commandType: frame.subCmd } : { commandType: frame.subCmd, data: payload })
       : frame.body === "json1350"
         ? json({ account_id: userId, cmd: frame.subCmd, mChannel: channel, mValue3: frame.mValue3 ?? 0, payload })
         : frame.body === "json"

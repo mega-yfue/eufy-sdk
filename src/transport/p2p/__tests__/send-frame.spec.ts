@@ -96,6 +96,12 @@ describe("sendFrame", () => {
     });
   });
 
+  it("sends a 1700 with no payload as {commandType} alone, the legacy player's talk P2PModel", () => {
+    const { session, frame } = connected();
+    session.sendFrame({ cmd: 1700, body: "json1700", subCmd: 1001 }, 2, "user");
+    expect(frame().plain.toString().replace(/\0+$/, "")).toBe('{"commandType":1001}');
+  });
+
   it("fills $entryType with the start's LiveTypeAndroid value, 0 for the plain player", () => {
     const { session, frame } = connected();
     const entry = () => JSON.parse(frame().plain.toString().replace(/\0+$/, "")).data.entrytype;
@@ -103,6 +109,17 @@ describe("sendFrame", () => {
     expect(entry()).toBe(0);
     session.sendFrame(START_1700, 2, "user", 0, 9);
     expect(entry()).toBe(9);
+  });
+
+  it("fills a legacy start's $msgId with a fresh 1..255 each call, as the legacy player's Random.nextInt(1, 256)", () => {
+    const { session, frame } = connected();
+    const legacy: SessionFrame = { cmd: 1700, body: "json1700", subCmd: 1000, payload: { msg_id: "$msgId" } };
+    const ids = Array.from({ length: 64 }, () => {
+      session.sendFrame(legacy, 2, "user");
+      return JSON.parse(frame().plain.toString().replace(/\0+$/, "")).data.msg_id as number;
+    });
+    expect(ids.every((n) => Number.isInteger(n) && n >= 1 && n <= 255)).toBe(true);
+    expect(new Set(ids).size).toBeGreaterThan(1);
   });
 
   it("sends a 1350 params-as-body as the payload itself on its mChannel, counter bumped", () => {

@@ -35,6 +35,7 @@ const EXPECTED_ACCESSORS = [
   "leak",
   "light",
   "locate",
+  "treat",
   "lock",
   "motion",
   "ptz",

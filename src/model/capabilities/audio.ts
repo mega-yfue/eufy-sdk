@@ -1,10 +1,9 @@
-import { isUntriedDoorbell, isHomeBase, HOMEBASE_TYPES } from "../device-family.js";
-import { setScalar, setPayload, isCameraCodec, hasCapability } from "./access.js";
+import { isHomeBase, HOMEBASE_TYPES } from "../device-family.js";
+import { setScalar, setPayload, isCameraCodec, hasCapability, percentToLevel } from "./access.js";
 import { described } from "./thing-description.js";
-import { bundled } from "./bundle.js";
+import { bundled, wired } from "./bundle.js";
 import { propertiesOf, type Members, type Surface } from "./members.js";
-import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
-import type { Command } from "../../core/contracts.js";
+import type { AvailabilityContext, CapabilityModule } from "./types.js";
 
 /**
  * The P2P **feature-command ids** this audio capability drives — the outer-cmd IS the param id on the
@@ -22,12 +21,12 @@ export const AUDIO_CMD = {
   /** Audio recording (app `DOORBELL_AUDIO_RECORDING_SWITCH`), `{channel, record_mute}` in the `1350` envelope. */
   AUDIO_RECORDING: 1288,
   /**
-   * Doorbell ringtone/chime volume 0..100 (app `DOORBELL_RINGTONE_VOLUME`): same direct-binary 136-byte struct, signCode 8. Doorbell-only: this capability adds it when
-   * the device is a doorbell.
+   * Doorbell ringtone/chime volume 0..100 (app `DOORBELL_RINGTONE_VOLUME`), written as the product's settings bundle
+   * sends `device_audio_ringtone_volume`. Doorbell-only: this capability adds it when the device is a doorbell.
    */
   DOORBELL_RINGTONE_VOLUME: 1708,
   /**
-   * HomeBase voice **prompt** volume 0..100 (app `APP_CMD_SET_PROMPT_VOLUME`): the `1350` SET_PAYLOAD wrapper on ch0 with `payload:{value}`. Station-only.
+   * HomeBase voice **prompt** volume (app `APP_CMD_SET_PROMPT_VOLUME`): the `1350` SET_PAYLOAD wrapper on ch0 with `payload:{value}`. Station-only.
    */
   HUB_PROMPT_VOLUME: 1292,
 } as const;
@@ -42,21 +41,17 @@ export const AUDIO_CMD = {
  */
 export type AudioActions = Surface<typeof AUDIO_MEMBERS>;
 
-/** Camera/doorbell audio write — the direct-binary 136-byte struct (signCode 8). */
-function audioCommand(param: number, value: number, ctx: CommandContext): Command {
-  return setScalar(param, value, ctx);
-}
-
 /** `microphone_on_off`, `speaker_on_off` and `audio_recording_on_off` as each product's settings bundle sends them. */
 const MICROPHONE = bundled(["microphone_on_off"], AUDIO_CMD.AUDIO_MICROPHONE);
 const SPEAKER = bundled(["speaker_on_off"], AUDIO_CMD.AUDIO_SPEAKER);
 const RECORDING = bundled(["audio_recording_on_off"], AUDIO_CMD.AUDIO_RECORDING);
+const RINGTONE = wired("device_audio_ringtone_volume", (v) => String(Number(v)));
 
 /**
  * Every general audio feature, declared once and family-gated across cameras, doorbells, and HomeBases.
  *
- * Camera side: the volumes (1230/1708) are a direct-binary `[u32 channel][u32 value][account_id pad→128]`;
- * the switches are written as the product's settings bundle sends them. HomeBase prompt volume `1292`
+ * Camera side: the speaker volume (1230) is a direct-binary `[u32 channel][u32 value][account_id pad→128]`;
+ * the switches and the doorbell ringtone volume are written as the product's settings bundle sends them. HomeBase prompt volume `1292`
  * rides the `1350` SET_PAYLOAD wrapper on channel 0 with `payload:{value}` and is not cloud-reflected.
  *
  * Exported but NOT published: each entry states its wire id and its gate,
@@ -93,7 +88,7 @@ export const AUDIO_MEMBERS = {
     max: 100,
     intentNames: ["volume"],
     description: "Speaker volume 0..100 (1230 DOORBELL_AUDIO_VOLUME).",
-    write: (v, ctx) => audioCommand(AUDIO_CMD.SPEAKER_VOLUME, Number(v), ctx),
+    write: (v, ctx) => setScalar(AUDIO_CMD.SPEAKER_VOLUME, Number(v), ctx),
   },
   /** Record audio with video, written and read with each param's polarity as the product's bundle states it. */
   audioRecording: {
@@ -105,7 +100,8 @@ export const AUDIO_MEMBERS = {
   /**
    * Doorbell ring/chime loudness — WRITE-ONLY here on purpose. The READ property `ringtoneVolume` (1708)
    * lives on the `doorbell` capability: 1708 leaks onto non-doorbell cameras, so it cannot be an `audio`
-   * property (which spans all cameras) without over-surfacing junk. Audio owns the write.
+   * property (which spans all cameras) without over-surfacing junk. Audio owns the write: the frame the
+   * product's settings bundle sends for `device_audio_ringtone_volume`, none where it sends nothing.
    */
   ringtoneVolume: {
     param: AUDIO_CMD.DOORBELL_RINGTONE_VOLUME,
@@ -113,13 +109,16 @@ export const AUDIO_MEMBERS = {
     unit: "%",
     kind: "percent",
     writeOnly: true,
-    available: (ctx: AvailabilityContext) => hasCapability(ctx, "doorbell") && !isUntriedDoorbell(ctx),
+    ...RINGTONE,
+    available: (ctx: AvailabilityContext) => hasCapability(ctx, "doorbell") && RINGTONE.available(ctx),
     min: 0,
     max: 100,
-    description: "Doorbell ring/chime volume 0..100 (1708 DOORBELL_RINGTONE_VOLUME).",
-    write: (v, ctx) => audioCommand(AUDIO_CMD.DOORBELL_RINGTONE_VOLUME, Number(v), ctx),
+    description: "Doorbell ring/chime volume 0..100, as the product's settings bundle sends it.",
   },
-  /** HomeBase voice-prompt volume uses the 1350 SET_PAYLOAD wrapper on channel 0 and has no cloud readback. */
+  /**
+   * HomeBase voice-prompt volume: a percentage, sent as a level on the range its description lists
+   * (`prompt_volume_value`), in the 1350 SET_PAYLOAD wrapper on channel 0. It has no cloud readback.
+   */
   promptVolume: {
     param: AUDIO_CMD.HUB_PROMPT_VOLUME,
     type: "number",
@@ -130,7 +129,8 @@ export const AUDIO_MEMBERS = {
     min: 0,
     max: 100,
     description: "HomeBase voice-prompt volume 0..100 (1292 APP_CMD_SET_PROMPT_VOLUME).",
-    write: (v, ctx) => setPayload(AUDIO_CMD.HUB_PROMPT_VOLUME, { value: Number(v) }, ctx),
+    write: (v, ctx) =>
+      setPayload(AUDIO_CMD.HUB_PROMPT_VOLUME, { value: percentToLevel("prompt_volume_value", Number(v), ctx) }, ctx),
   },
 } as const satisfies Members;
 
@@ -138,7 +138,7 @@ export const AUDIO: CapabilityModule = {
   capability: "audio",
   description:
     "Audio/volume controls, family-gated: camera/doorbell mic (1240) / speaker (1241) / volume (1230) " +
-    "+ doorbell ringtone volume (1708); HomeBase voice-prompt volume (1292).",
+    "+ doorbell ringtone volume; HomeBase voice-prompt volume (1292).",
   members: AUDIO_MEMBERS,
   properties: propertiesOf(AUDIO_MEMBERS),
   // Cameras/doorbells: proven by the mic/speaker switch params (NOT 1230 alone — the hub reports 1230

@@ -1,4 +1,3 @@
-import { DeviceType } from "../device-types.js";
 import { setJson, setPayload } from "./access.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import { bundled, bundleEntry, thingWrite } from "./bundle.js";
@@ -176,23 +175,6 @@ function hasZoomEvidence(ctx: CommandContext): boolean {
 }
 
 const PRESET_EVIDENCE_PARAMS = [1029, 6090, 6091, 6092, 6210];
-
-/**
- * Vendor deviceTypes of the pan-tilt cameras. An Indoor PT reports no PT param, so without a description
- * its deviceType is the evidence.
- */
-const PT_DEVICE_TYPES: readonly number[] = [
-  DeviceType.OUTDOOR_PT_CAMERA,
-  DeviceType.INDOOR_PT_CAMERA,
-  DeviceType.INDOOR_PT_CAMERA_1080,
-  DeviceType.CAMERA_4G_S330,
-  DeviceType.INDOOR_PT_CAMERA_C220,
-  DeviceType.INDOOR_PT_CAMERA_C210,
-  DeviceType.INDOOR_PT_CAMERA_C220_V2,
-  DeviceType.INDOOR_PT_CAMERA_C220_V3,
-  DeviceType.FLOODLIGHT_CAMERA_8425,
-  DeviceType.CAMERA_POE_S4,
-];
 
 /** Models whose app 360 button sends `rotate_type` 0; `rotate360` binds on these alone. */
 const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"]);
@@ -523,15 +505,13 @@ export const PTZ: CapabilityModule = {
   /**
    * The app offers pan and tilt where the product's description lists `ptz_action_control`, the action
    * its bundle sends as `INDOOR_ROTATE` (6030); a fixed SoloCam or a video smart lock reports preset
-   * params and lists none. Without a description, a pan-tilt deviceType or a preset param is the
-   * evidence. Never the device's name: that is what its owner typed.
+   * params and lists none. Without a description, a preset param is the evidence. Never the device's name: that is what its owner typed.
    */
   detection: {
     detect: (record) =>
       record.things
         ? "ptz_action_control" in record.things.actions
-        : PT_DEVICE_TYPES.includes(record.deviceType ?? -1) ||
-          PRESET_EVIDENCE_PARAMS.some((p) => Object.hasOwn(record.params ?? {}, p)),
+        : PRESET_EVIDENCE_PARAMS.some((p) => Object.hasOwn(record.params ?? {}, p)),
   },
   emits: ["ptzNotify"],
   /**

@@ -1,4 +1,4 @@
-import { asBool, clamp, structuralEqual, u16be, u16le, u32be, u32le } from "../util.js";
+import { asBool, clamp, isStationSerial, structuralEqual, u16be, u16le, u32be, u32le } from "../util.js";
 
 describe("asBool", () => {
   it("treats explicit true-ish values as true", () => {
@@ -89,5 +89,11 @@ describe("structuralEqual", () => {
     expect(structuralEqual([1, 2], [2, 1])).toBe(false);
     expect(structuralEqual([1, 2], [1, 2, 3])).toBe(false);
     expect(structuralEqual([1, 2], { 0: 1, 1: 2 })).toBe(false); // array vs object
+  });
+});
+
+describe("isStationSerial", () => {
+  it("counts the app's T90H1 station prefix", () => {
+    expect(isStationSerial("T90H10000000000")).toBe(true);
   });
 });
