@@ -527,7 +527,9 @@ export class P2PCommandRouter {
       waitedMs = Date.now() - t0;
       this.traceOnStation(
         session,
-        session.isConnected ? { phase: "session-connected", waitedMs } : { phase: "session-unreachable", waitedMs },
+        session.isConnected
+          ? { phase: "session-connected", waitedMs, ...session.peerPath }
+          : { phase: "session-unreachable", waitedMs },
       );
     }
     signal?.throwIfAborted();

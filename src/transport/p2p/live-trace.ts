@@ -57,8 +57,17 @@ export type LiveTrace =
    * actually happens, so its absence states that the session was already connected.
    */
   | { phase: "session-connect-wait"; waitMs: number }
-  /** The session connected, after this long. */
-  | { phase: "session-connected"; waitedMs: number }
+  /**
+   * The session connected, after this long, and by which path. On P2P `route` is `lan` where the connected peer
+   * answered the local lookup and `remote` otherwise; on RTC it is the selected ICE pair's type. `peerLocal` states
+   * whether that peer's address is on a subnet of one of this host's interfaces.
+   */
+  | {
+      phase: "session-connected";
+      waitedMs: number;
+      route: "lan" | "remote" | "host" | "srflx" | "relay";
+      peerLocal: boolean;
+    }
   /**
    * The session did not connect within its wait, so nothing on this station can be attempted.
    *
