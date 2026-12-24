@@ -610,28 +610,12 @@ describe("lock capability — keypad passcodes", () => {
     expect(noZone.order).toEqual([]);
   });
 
-  it("reads an add the lock did not answer back under the short id, and says what it may hold", async () => {
-    const code = Buffer.from("13572468").toString("hex");
-    const lost = (readBack: () => Promise<Ff09Reply>) =>
-      keypad(async (op) => (op === 0x24 ? Promise.reject(new Error("no ff09 0x24 reply")) : readBack()));
-
-    const stored = lost(async () => answer(0, code));
-    await expect(stored.acts.addPasscode!("Guest", "13572468")).resolves.toEqual({
-      shortUserId: "0007",
-      passwordId: "0007",
-    });
-    expect(vi.mocked(stored.ff09Settings.exchange!).mock.calls[1]).toEqual([0x27, 6012, [Buffer.from("0007", "hex")]]);
-    expect(stored.order).toEqual(["addUser", "exchange", "exchange", "savePassword"]);
-
-    const empty = lost(async () => answer(1));
-    await expect(empty.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
-      "no ff09 0x24 reply; the lock holds no such code under 0007 (cloud user 0007 remains)",
+  it("rejects an add the lock did not answer without querying it, keeping the cloud user", async () => {
+    const lost = keypad(() => Promise.reject(new Error("no ff09 0x24 reply")));
+    await expect(lost.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
+      "no ff09 0x24 reply; the lock may hold the code (cloud user 0007 remains)",
     );
-    const silent = lost(() => Promise.reject(new Error("no ff09 0x27 reply")));
-    await expect(silent.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
-      "the lock may hold it under 0007, answering no read-back (cloud user 0007 remains)",
-    );
-    expect([empty, silent].map((k) => vi.mocked(k.deviceUsers.savePassword).mock.calls.length)).toEqual([0, 0]);
+    expect(lost.order).toEqual(["addUser", "exchange"]);
   });
 
   it("is present only on a C33, C30, C220 or S3 bound to the cloud's users and an ff09 exchange", () => {
