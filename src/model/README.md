@@ -27,7 +27,7 @@ supplies it at `bindActions`, the capability keeps the semantics, and neither si
 
 **Value semantics (`kind`) — what a value MEANS, not how it is stored.** Every `PropertySpec` carries a
 `kind` (`ValueKind` in `types.ts`) beside its `type`: `boolean`, `percent`, `celsius`, `dbm`, `seconds`,
-`megabytes`, `degrees`, `scalar`, `bitfield`, `enum`, `identifier`, `timestamp`, `text`. `type` says a
+`megabytes`, `scalar`, `bitfield`, `enum`, `identifier`, `timestamp`, `text`. `type` says a
 value is a number; `kind` says whether that number is a battery percentage, a temperature, a duration or
 an instant — a distinction nothing else in the schema makes, and one a caller cannot re-derive. The union
 is deliberately **open** (`KnownValueKind | (string & {})`), so modelling a new kind never breaks a
@@ -40,8 +40,8 @@ reports whole, and the unit rule is what caught `lastSeen` declaring `unit: "s"`
 A property whose stored value is a structured payload declares NO `kind` — the semantic value is a field
 inside it, so the kind goes on the member that decodes it (`decodedKind`, plus `decodedValues` for an enum), which
 is also the only place either is legal without a `decode`. Same evidence bar as everything else: annotate
-what the wire is known to mean, never a plausible-looking unit. `megabytes`/`degrees` stay as the device
-reports them — converting is inventing.
+what the wire is known to mean, never a plausible-looking unit. `megabytes` stays as the device
+reports it — converting is inventing.
 
 **Imports:** `../core` only (types + the `contracts` boundary). NEVER `../transport`, NEVER
 `../client` — and that holds for specs too: `guard-decorrelation.sh` has no `__tests__` exemption, so a

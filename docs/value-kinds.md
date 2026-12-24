@@ -25,16 +25,16 @@ different questions and a host almost always wants the first.
 
 ## The vocabulary
 
-| kind                                                                                     | what a host does with it                                       |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `boolean`                                                                                | show a switch or a state, never a number                       |
-| `percent`, `celsius`, `dbm`, `seconds`, `minutes`, `millimetres`, `megabytes`, `degrees` | render with the matching unit, which the property also carries |
-| `scalar`                                                                                 | a bare number in no unit — show it as-is                       |
-| `bitfield`                                                                               | several flags packed in one number, not a magnitude            |
-| `enum`                                                                                   | look the value up in the option set shipped with it            |
-| `identifier`                                                                             | an opaque id — display or pass through, never compute on       |
-| `timestamp`                                                                              | an instant in unix seconds — format as a date                  |
-| `text`                                                                                   | show as text, no further promise                               |
+| kind                                                                          | what a host does with it                                       |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `boolean`                                                                     | show a switch or a state, never a number                       |
+| `percent`, `celsius`, `dbm`, `seconds`, `minutes`, `millimetres`, `megabytes` | render with the matching unit, which the property also carries |
+| `scalar`                                                                      | a bare number in no unit — show it as-is                       |
+| `bitfield`                                                                    | several flags packed in one number, not a magnitude            |
+| `enum`                                                                        | look the value up in the option set shipped with it            |
+| `identifier`                                                                  | an opaque id — display or pass through, never compute on       |
+| `timestamp`                                                                   | an instant in unix seconds — format as a date                  |
+| `text`                                                                        | show as text, no further promise                               |
 
 Three of these are close enough to confuse, so the distinction each time:
 
@@ -52,7 +52,7 @@ Three of these are close enough to confuse, so the distinction each time:
 ## Values are never converted
 
 A reading comes out exactly as the device reports it. Temperatures stay Celsius, storage stays
-megabytes, angles stay degrees. Converting inside the SDK would mean inventing a number the device
+megabytes. Converting inside the SDK would mean inventing a number the device
 never sent, and a host that wants Fahrenheit knows its own audience better than we do — the kind is
 what tells you a conversion is even meaningful.
 
