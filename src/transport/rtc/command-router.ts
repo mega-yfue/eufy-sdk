@@ -527,7 +527,7 @@ export class RtcCommandRouter {
     const deadline = AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(signal ? [signal] : [])]);
     await this.loggedIn(sn, st, deadline, signal);
     try {
-      const flag = kcpMulti(sn, route.sdkVersion) ? 3 : 0;
+      const flag = kcpMulti(sn, route.sdkVersion) ? 1 : 0;
       if (!st.data) await sleep(Math.max(0, st.sleepUntil - Date.now()), undefined, { signal: deadline });
       let data = st.data;
       if (!data) {
