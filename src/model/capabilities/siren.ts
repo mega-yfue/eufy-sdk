@@ -1,7 +1,7 @@
 import { asBool, coerceEnumValue, enumLabels, isStationSerial } from "../../core/util.js";
 import { HOMEBASE_TYPES, isHomeBase } from "../device-family.js";
 import { BATTERY_PARAM } from "./battery.js";
-import { setPayload, setStationScalar } from "./access.js";
+import { percentToLevel, setPayload, setStationScalar } from "./access.js";
 import { bundled, thingRead, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
@@ -259,7 +259,7 @@ export const SIREN_MEMBERS = {
     description: "Do-not-disturb (1828 APP_CMD_SENSOR_NOT_DISTURB).",
   },
 
-  /** HomeBase alarm volume is a percentage on a station-scalar wire, unlike standalone level 1-3. */
+  /** HomeBase alarm volume: a percentage, sent as a level on the range its description lists (`alarm_volume_value`). */
   alarmVolume: {
     param: SIREN_CMD.HUB_SPK_VOLUME,
     type: "number",
@@ -271,7 +271,8 @@ export const SIREN_MEMBERS = {
     min: 0,
     max: 100,
     description: "HomeBase alarm volume 0..100 (1235 CMD_SET_HUB_SPK_VOLUME).",
-    write: (v) => setStationScalar(SIREN_CMD.HUB_SPK_VOLUME, Number(v), STATION_CHANNEL),
+    write: (v, ctx) =>
+      setStationScalar(SIREN_CMD.HUB_SPK_VOLUME, percentToLevel("alarm_volume_value", Number(v), ctx), STATION_CHANNEL),
   },
   /** HomeBase alarm tones, the ones the product's description lists (`alarm_tones_mode`), else both. */
   alarmTone: {

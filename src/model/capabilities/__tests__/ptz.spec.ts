@@ -84,15 +84,16 @@ describe("ptz capability module", () => {
   });
 
   describe("motionTracking (6016)", () => {
-    const listing = (...identifiers: string[]) =>
+    const listingFor = (product: string, ...identifiers: string[]) =>
       parseThingsList({
         things_list: [
           {
-            profile: { product_code: "T8410" },
+            profile: { product_code: product },
             properties: identifiers.map((identifier) => ({ identifier, data_type: { type: "bool" } })),
           },
         ],
-      }).T8410!;
+      })[product]!;
+    const listing = (...identifiers: string[]) => listingFor("T8410", ...identifiers);
     const available = PTZ_MEMBERS.motionTracking.available!;
 
     const t8410 = () => ({ ...ctx(), model: "T8410", things: listing("motion_track_status") }) as CommandContext;
@@ -102,6 +103,16 @@ describe("ptz capability module", () => {
       expect(available({ ...ctx(0, [6016]), model: "T8410", things: listing("ptz_action_control") })).toBe(false);
     });
 
+    it("is offered where the description lists ai_tracking_status, on the same 6016 write", () => {
+      const t8171 = { ...ctx(), model: "T8171", things: listingFor("T8171", "ai_tracking_status") } as CommandContext;
+      expect(available(t8171)).toBe(true);
+      expect(PTZ_MEMBERS.motionTracking.write!(true, t8171)).toMatchObject({
+        kind: "set-json",
+        param: 6016,
+        data: { value: 1 },
+      });
+    });
+
     it("without a description, is absent whatever the camera reported", () => {
       expect(available({ ...ctx(0, [6016]), model: "T8410" })).toBe(false);
       expect(available(ctx())).toBe(false);
@@ -109,12 +120,12 @@ describe("ptz capability module", () => {
   });
 
   describe("detection", () => {
-    it("without a description, a preset param or a pan-tilt deviceType is the evidence", () => {
+    it("without a description, a preset param is the evidence, never a pan-tilt deviceType", () => {
       for (const p of [6090, 6091, 6092, 6210]) {
         expect(detectCapabilities({ model: "T0000", params: { [p]: "0" } }, "camera")).toContain("ptz");
       }
       for (const deviceType of [31, 35, 111]) {
-        expect(detectCapabilities({ model: "T0000", deviceType, params: {} }, "camera")).toContain("ptz");
+        expect(detectCapabilities({ model: "T0000", deviceType, params: {} }, "camera")).not.toContain("ptz");
       }
     });
     it("detects from the description alone, whatever the deviceType and params", () => {
@@ -149,6 +160,15 @@ describe("ptz capability module", () => {
       });
       const down = rotateCommand(PtzDirection.down, ctx(0)) as Extract<Command, { kind: "set-json" }>;
       expect(down.data).toMatchObject({ rotate_type: 4, zoom: 1.0 });
+    });
+
+    it("sends the frame the product's bundle builds: 1350 on a T8423 behind a HomeBase, 1700 without zoom on a T8410", () => {
+      const t8423 = rotateCommand(PtzDirection.up, { ...ctx(2), model: "T8423", stationSerial: "T8010P0000000000" });
+      expect(t8423).toMatchObject({ kind: "set-payload", cmd: PTZ_CMD.PTZ_ROTATE, channel: 2 });
+      expect(JSON.stringify(t8423)).toContain('"rotate_type":3');
+      const t8410 = rotateCommand(PtzDirection.left, { ...ctx(0), model: "T8410" });
+      expect(JSON.stringify(t8410)).toContain('"rotate_type":1');
+      expect(JSON.stringify(t8410)).not.toContain("zoom");
     });
 
     it("maps the 360° sweep to rotate_type 0 on the same rotate frame", () => {
@@ -312,8 +332,8 @@ describe("ptz capability module", () => {
     it("rotate360 dispatches the rotate frame with rotate_type 0", async () => {
       const { acts, sent } = bind<PtzActions>("ptz", { ...ctx(3), model: "T8410" });
       await acts.rotate360!();
-      expect(sent).toEqual([
-        { kind: "set-json", param: PTZ_CMD.PTZ_ROTATE, data: { cmd_type: 1, rotate_type: 0, zoom: 1.0 }, channel: 3 },
+      expect(sent).toMatchObject([
+        { kind: "set-json", param: PTZ_CMD.PTZ_ROTATE, data: { cmd_type: 1, rotate_type: 0 }, channel: 3 },
       ]);
     });
 

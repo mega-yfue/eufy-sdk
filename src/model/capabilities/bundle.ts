@@ -10,9 +10,15 @@ import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { asBool, isStationSerial } from "../../core/util.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
-import { aiotDp, setJson, setPayload } from "./access.js";
+import { aiotDp, setJson, setPayload, setScalar } from "./access.js";
 import type { AvailabilityContext, CommandContext } from "./types.js";
-import { reflectCommand, type Command, type LiveFrames, type SessionFrame } from "../../core/contracts.js";
+import {
+  completeCommand,
+  reflectCommand,
+  type Command,
+  type LiveFrames,
+  type SessionFrame,
+} from "../../core/contracts.js";
 import type { ThingMember } from "./thing-description.js";
 import DATA from "./bundle-wires.generated.json" with { type: "json" };
 import TIMEZONES from "./timezones.json" with { type: "json" };
@@ -106,6 +112,7 @@ export interface BundleFrame extends SessionFrame {
  */
 interface BundleRead {
   order: string;
+  /** Each param's raw → value; `default` answers a raw the table does not list (`doValueConvertToUIIndex`). */
   map?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /**
    * A quality config read (2730/2731): `param` reports `base64(JSON {cur_mode, mode_0:{quality}, mode_1:
@@ -302,6 +309,15 @@ export function bundleEntry(identifier: string, ctx: AvailabilityContext): Bundl
       ? ownStationWrite(identifier, frames(memberOf(entry?.write, "hb2")), model)
       : undefined;
   return entry || own ? { write: own, read, override: entry?.override } : undefined;
+}
+
+/**
+ * A scalar write of `identifier` under the account id the app sends it with: the device's admin one where the product's
+ * bundle writes `identifier` with the same command, else the one {@link setScalar} states.
+ */
+export function scalarAsBundled(identifier: string, param: number, value: number, ctx: CommandContext): Command {
+  const row = Object.values(bundleEntry(identifier, ctx)?.write ?? {}).some((f) => f.cmd === param);
+  return row ? { kind: "set-param", param, value, channel: ctx.channel } : setScalar(param, value, ctx);
 }
 
 /**
@@ -526,8 +542,8 @@ function newerThan(a: string, b: string): boolean {
  * `model` under `parentSn` (its own serial when it is its own station), with the ability the app reads off the
  * first of `params` (the parent's, then the device's) whose param 1103 is an integer
  * (`DefaultLiveMediaStrategy.getDeviceAbilityData`). A product given the parent's `firmware_main_version`
- * (`parentFirmware`) takes its `<topology>>4.2.0.0` frames above that version. `undefined` for a product the
- * bundles give no live view.
+ * (`parentFirmware`) takes its `<topology>>4.2.0.0` frames above that version. A product no bundle covers that the
+ * app opens on its legacy player has the generator's legacy rows. `undefined` for a product with neither.
  */
 export function liveFrames(
   model: string,
@@ -602,7 +618,7 @@ const base64Keys = (read: BundleRead): BundleRead => ({
     map: Object.fromEntries(
       Object.entries(read.map).map(([p, m]) => [
         p,
-        Object.fromEntries(Object.entries(m).map(([k, v]) => [base64OfHex(k), v])),
+        Object.fromEntries(Object.entries(m).map(([k, v]) => [k === "default" ? k : base64OfHex(k), v])),
       ]),
     ),
   }),
@@ -624,14 +640,28 @@ const ZONES = TIMEZONES as unknown as Readonly<Record<string, readonly [rule: st
 /**
  * `timezone_set` as the app's own code writes it: the id sent as `<rule>|1.<sn>|<id>` (`""` for an id not
  * in its table), through `timezone_set_redirect` where the description lists it, else in a 1215 string body
- * with the station's member account id, on 255 under a station, else on the parent's channel.
+ * with the station's member account id, on 255 under a station, else on the parent's channel. The rule is the
+ * non-blank `timezone` the cloud answers `app/help/dst` (`{city: id}`, help module) with, else the table's.
  */
 function timezoneWrite(id: string, ctx: CommandContext): Command | undefined {
   const zone = ZONES[id];
-  const value = zone ? `${zone[0]}|1.${zone[1]}|${id}` : "";
-  if (ctx.things?.properties.timezone_set_redirect) return thingWrite("timezone_set_redirect", value, ctx);
-  const channel = isStationSerial(ctx.stationSerial ?? ctx.serial ?? "") ? 255 : (ctx.stationChannel ?? ctx.channel);
-  return { kind: "p2p-string", cmd: 1215, value, channel, stationAccount: true };
+  const write = (rule = zone?.[0]): Command | undefined => {
+    const value = zone ? `${rule}|1.${zone[1]}|${id}` : "";
+    if (ctx.things?.properties.timezone_set_redirect) return thingWrite("timezone_set_redirect", value, ctx);
+    const channel = isStationSerial(ctx.stationSerial ?? ctx.serial ?? "") ? 255 : (ctx.stationChannel ?? ctx.channel);
+    return { kind: "p2p-string", cmd: 1215, value, channel, stationAccount: true };
+  };
+  const cmd = write();
+  if (!zone || !cmd) return cmd;
+  return completeCommand(cmd, (cloud) =>
+    cloud({ kind: "cloud-request", method: "POST", domain: "help", path: "app/help/dst", body: { city: id } }).then(
+      (r) => {
+        const rule = (r as { timezone?: unknown } | undefined)?.timezone;
+        return (typeof rule === "string" && rule.trim() && write(rule)) || cmd;
+      },
+      () => cmd,
+    ),
+  );
 }
 
 /** A reported zone as the app maps it to an id: by its `|1.` sn, else its rule or id, else its last `|` part. */
@@ -831,14 +861,15 @@ const valueOn = (read: BundleRead, param: number, raw: string, other: RawOf = ()
     const text = typeof v === "object" ? JSON.stringify(v) : String(v);
     return keyed(read.field.map?.[text] ?? text);
   }
-  return keyed(read.map?.[param] ? read.map[param][raw] : raw);
+  const map = read.map?.[param];
+  return keyed(map ? (map[raw] ?? map.default) : raw);
 };
 
 /** The raw `param` holds for the identifier's `value`: its map key, the value itself, none on a decoded param. */
 const rawOn = (read: BundleRead, param: number, value: string): string | undefined => {
   if ([read.quality, read.field, read.text].some((d) => d?.param === param)) return undefined;
   const map = read.map?.[param];
-  return map ? Object.keys(map).find((raw) => keyed(map[raw]) === value) : value;
+  return map ? Object.keys(map).find((raw) => raw !== "default" && keyed(map[raw]) === value) : value;
 };
 
 /** The frame `write` sends for the identifier's `value`, or its `*` template. */
@@ -1191,7 +1222,7 @@ function setProto(b: Uint8Array, sets: ReadonlyMap<string, unknown>): number[] |
       [...sets].flatMap(([p, v]) => (p.startsWith(`${key}.`) ? [[p.slice(key.length + 1), v]] : [])),
     );
     const v = sets.get(key);
-    // ponytail: a negative int32 (ten bytes in google-protobuf) is not written; add it when a template takes one.
+    // A negative int32 (ten bytes in google-protobuf) is not written; add it when a template takes one.
     const x = Number(v);
     const w = new RawDpWriter();
     const list = sets.get(String(field));
@@ -1516,7 +1547,7 @@ const privacyRect = (v: unknown, input: Row, td: Td) => {
   }
 };
 /** `DeviceMotionDetectionParser` v4/v7 (T8217 `{5,4}`, T85M0 `{5,6}`): type → bit, the two bits it owns being 0x8003. */
-// ponytail: one table for both products; read the mapping off the description's associatedValues if a third differs.
+// One table for both products; read the mapping off the description's associatedValues if a third differs.
 const HB3_TYPES: Record<number, number> = { 4: 0x8000, 5: 3, 6: 0x8000 };
 /** `doMotionDetectionTypeToCMDValue_HB3_V3`: the selection's bits over cached param `id`'s others; `strict`, a non-string throws. */
 const hb3 =
@@ -1826,16 +1857,34 @@ function readParams(identifiers: readonly string[], enumRead: boolean): [param: 
 }
 
 /**
+ * A setting written as the frame the product's settings bundle sends for `identifier`, its value as
+ * `value` gives it; present where the bundle sends one.
+ */
+export const wired = (identifier: string, value: (v: boolean | number | string) => string | undefined) => ({
+  thing: [identifier],
+  available: (ctx: AvailabilityContext) => bundleEntry(identifier, ctx)?.write !== undefined,
+  write: (v: boolean | number | string, ctx: CommandContext) => {
+    const raw = value(v);
+    return raw === undefined ? undefined : thingWrite(identifier, raw, ctx);
+  },
+});
+
+/**
  * A member's fields for the thing `identifiers` its bundle-written value is (the first the description
  * lists wins), its getter on `param`, to spread into its declaration. Without a description, or where the
  * product's bundle writes nothing on this topology, the member is absent.
  *
  * A boolean member writes `"1"`/`"0"` and reads each param with the polarity the bundle's map gives it. An
  * `enumerated` member's value is the app's UI value, the description's own: it reads `map[raw]` (a quality
- * config through its decoder) and writes the UI values this topology has a frame for, labelled as the
- * description names them, a `bool` property's 0/1 as Off/On.
+ * config through its decoder) and writes the UI values this topology has a frame for, labelled `names(ctx)[value]`
+ * where the app titles the value itself, else as the description names it, a `bool` property's 0/1 as Off/On.
  */
-export function bundled(identifiers: readonly string[], param: number, enumerated = false) {
+export function bundled(
+  identifiers: readonly string[],
+  param: number,
+  enumerated = false,
+  names: (ctx: AvailabilityContext) => Record<number, string> = () => ({}),
+) {
   const id = (ctx: AvailabilityContext) => identifiers.find((i) => ctx.things?.properties[i]);
   const entry = (ctx: AvailabilityContext) => {
     const i = id(ctx);
@@ -1880,7 +1929,8 @@ export function bundled(identifiers: readonly string[], param: number, enumerate
       const members = listed(ctx)?.length
         ? listed(ctx)!
         : writeDomain(ctx).map((v) => ({ value: String(v), desc: "" }));
-      const options = members.map((m) => [Number(m.value), m.desc.trim()] as const);
+      const titles = names(ctx);
+      const options = members.map((m) => [Number(m.value), titles[Number(m.value)] ?? m.desc.trim()] as const);
       const named = options.filter(([, label]) => label);
       return named.length ? Object.fromEntries(named) : undefined;
     },

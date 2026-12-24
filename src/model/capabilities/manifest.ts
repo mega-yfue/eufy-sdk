@@ -100,7 +100,7 @@ export interface DeviceManifest {
   name: string;
   /** Model / T-code ("T8410"), when the record states one. */
   model?: string;
-  /** The model's own display name ("Indoor Cam Pan & Tilt") — the product, not this unit. */
+  /** The product, not this unit, as the resolver names it: its T-code ("T8410"). */
   modelName: string;
   codec: Codec;
   source: ResolvedDevice["source"];

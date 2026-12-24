@@ -2,7 +2,6 @@ import { Device } from "../device.js";
 import { buildCommand } from "../capabilities/index.js";
 import { LIGHT_CMD } from "../capabilities/light.js";
 import { PtzDirection } from "../capabilities/ptz.js";
-import { DeviceType } from "../device-types.js";
 import type { CommandContext, CloudRecord } from "../types.js";
 import type { Command, CommandSink } from "../../core/contracts.js";
 
@@ -16,19 +15,19 @@ import type { Command, CommandSink } from "../../core/contracts.js";
  * Test values are read straight from the modules (not hardcoded ids), so a module change can't
  * leave a stale copy here.
  */
-const PT_DEVICE_TYPE = DeviceType.OUTDOOR_PT_CAMERA;
+const PRESET_PARAM = 6090; // presence ⇒ `ptz` without a description
 const SPOTLIGHT_PARAM = LIGHT_CMD.FLOODLIGHT_SWITCH; // presence ⇒ `light`
 const makeDevice = (rec: Parameters<typeof Device.fromRecord>[1]) => Device.fromRecord("SN1", rec);
 
 describe("Device.bindActions → fluent device.<cap>() accessors", () => {
   it("exposes an action object only for a capability the device HAS, and dispatches through the sink", async () => {
-    const dev = makeDevice({ deviceType: PT_DEVICE_TYPE, model: "T8410", category: "eufy_security", params: {} });
+    const dev = makeDevice({ model: "T8410", category: "eufy_security", params: { [PRESET_PARAM]: "0" } });
     // Unbound: no action objects yet.
     expect(dev.ptz?.()).toBeUndefined();
 
     const sent: Command[] = [];
     const sink: CommandSink = { dispatch: async (c) => void sent.push(c) };
-    dev.bindActions({ channel: 0, codec: "camera", deviceType: PT_DEVICE_TYPE, paramIds: new Set() }, sink);
+    dev.bindActions({ channel: 0, codec: "camera", paramIds: new Set([PRESET_PARAM]) }, sink);
 
     expect(dev.ptz?.()).toBeDefined(); // has ptz
     expect(dev.light?.()).toBeUndefined(); // no spotlight → no light
@@ -38,23 +37,22 @@ describe("Device.bindActions → fluent device.<cap>() accessors", () => {
 });
 
 describe("buildCommand is gated on detected capabilities (no silent no-op)", () => {
-  const ctx = (deviceType: number, paramIds: number[]): CommandContext => ({
+  const ctx = (paramIds: number[]): CommandContext => ({
     channel: 0,
     codec: "camera",
-    deviceType,
-    paramIds: new Set(paramIds),
+    paramIds: new Set([PRESET_PARAM, ...paramIds]),
   });
 
   it("refuses an action for a capability the device lacks → setProperty throws", () => {
     // A pan-tilt cam with no spotlight param: HAS ptz, NOT light.
-    const noSpotlight = ctx(PT_DEVICE_TYPE, []);
+    const noSpotlight = ctx([]);
     expect(buildCommand("light", true, noSpotlight)).toBeUndefined(); // → CapabilityNotSupportedError
     expect(buildCommand("rotate", "left", noSpotlight)).toBeDefined(); // its real capability resolves
   });
 
   it("resolves the action when the device HAS the capability", () => {
     // Reports a spotlight param → `light` is detected → buildCommand produces a command.
-    const spotlight = { ...ctx(PT_DEVICE_TYPE, [SPOTLIGHT_PARAM]), model: "T8423" };
+    const spotlight = { ...ctx([SPOTLIGHT_PARAM]), model: "T8423" };
     expect(buildCommand("light", true, spotlight)).toBeDefined();
   });
 });
@@ -128,13 +126,13 @@ describe("device identity — the unit's name vs the product's", () => {
     const dev = Device.fromRecord("T8410P0000000000", { ...rec, name: "Dining room" });
     expect(dev.name).toBe("Dining room");
     expect(dev.model).toBe("T8410");
-    expect(dev.modelName).toBe("Indoor Cam Pan & Tilt");
-    expect(dev.describe()).toMatchObject({ name: "Dining room", model: "T8410", modelName: "Indoor Cam Pan & Tilt" });
+    expect(dev.modelName).toBe("T8410");
+    expect(dev.describe()).toMatchObject({ name: "Dining room", model: "T8410", modelName: "T8410" });
   });
 
-  it("falls back to the model's display name when the record carries no device name", () => {
+  it("falls back to the model code when the record carries no device name", () => {
     const dev = Device.fromRecord("T8410P0000000000", rec);
-    expect(dev.name).toBe("Indoor Cam Pan & Tilt");
-    expect(dev.modelName).toBe("Indoor Cam Pan & Tilt");
+    expect(dev.name).toBe("T8410");
+    expect(dev.modelName).toBe("T8410");
   });
 });

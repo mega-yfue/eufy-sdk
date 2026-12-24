@@ -65,9 +65,6 @@ const has = (set: ReadonlySet<number>, t: number | undefined): boolean => t !== 
 
 /** HomeBase-family hub (has a speaker/alarm) — a station EXCLUDING the NVRs, per `HOMEBASE_TYPES`. */
 export const isHomeBase = (ctx: FamilyContext): boolean => has(HOMEBASE_TYPES, ctx.deviceType);
-/** Gets `doorbell` but has run no doorbell write: the C30/C31 and the video locks T85V0/T85M0/T8530. */
-export const isUntriedDoorbell = (ctx: FamilyContext): boolean =>
-  ["T8223", "T8224", "T85V0", "T85M0", "T8530"].includes(ctx.model ?? "");
 
 /**
  * Whether a vacuum uses the **Anker AIoT MQTT** transport (modern DP 150–180 protobuf scheme).

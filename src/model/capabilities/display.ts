@@ -9,7 +9,7 @@ import { propertiesOf, type Members, type Surface } from "./members.js";
  * get another way:
  *
  *  - 8005 and 8006 restate the model's retail name and code, which `info` already answers from the
- *    curated registry and the cloud record. Their evidence IS that agreement, so a getter beside `info`
+ *    cloud record. Their evidence IS that agreement, so a getter beside `info`
  *    would offer a caller a second spelling of what it just read. They are named in the display param
  *    dictionary, which is what makes them readable off `getProperties()`.
  *  - 8003 is version-shaped and nothing confirms what it means, so it is `unexposed`: in the schema with

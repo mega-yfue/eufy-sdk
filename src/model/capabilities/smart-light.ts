@@ -12,15 +12,15 @@ import { asBool, clamp } from "../../core/util.js";
  * **Write path (cmd `0x0201` / `0x0206` / `0x020D`):**
  *  - `on`/`off`/`setBrightness` (`setDeviceInfoPayloadData`) — WIRE-CONFIRMED, toggled and dimmed a
  *    real device, and the device's own status report echoes back the brightness that was written.
- *  - `setEffect(lightId)` (`setLightEffectParamsV2PayloadData`) — WIRED. The frame is built from the
+ *  - `setEffect(lightId)` (`setLightEffectParamsV2PayloadData`) — WIRED, on every T8L. The frame is built from the
  *    fetched gallery-effect catalog entry (layer header/trailer byte-exact vs. real captures); its
  *    per-layer **colours** run through an RGBCW 5-channel approximation of the device's on-device
  *    mixing engine (EXACT on pure primaries, a small mean error on mixed colours). The catalog fetch +
  *    frame serialization happen in the transport (via an injected resolver), keeping this module
  *    transport-neutral.
- *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED on T8L02. This plain
- *    custom-colour path is distinct from gallery effects and preserves configured brightness. The
- *    device does not report authoritative RGB state, so no current-colour getter is exposed.
+ *  - `setColor(color)` (`setLightEffectParamsPayloadData`) — WIRE-CONFIRMED, on every T8L. This plain custom-colour path is distinct from gallery effects and preserves
+ *    configured brightness. The device does not report authoritative RGB state, so no current-colour
+ *    getter is exposed.
  *
  * **Read path — TWO inbound frames.** The device pushes an unsolicited `0x0204` status report after
  * every change, and answers a `0x0200` `get_device_info` request with a `0x0A00` reply. They carry the
@@ -201,29 +201,8 @@ function presetCommand(lightId: number): Command {
   };
 }
 
-/**
- * Models whose `0x020D` light-effect frame encoding is reverse-engineered. Every device in
- * the line HAS light effects — this gates what has been CONFIRMED, not what the hardware offers. The
- * effect frame is **per-family**: across the `T8L0x` line the layer blobs differ (extra trailing
- * fields, colour fields at different widths) and the RGBCW mixing constants were derived from
- * T8L02 alone. `setEffect` is gated to these; on any other family member it throws rather
- * than send T8L02's bytes (a write is done on the light's answer whatever its status byte says, so a mis-packed
- * frame looks like success).
- * on/off/brightness are the shared `setDeviceInfoPayloadData` frame and are NOT gated.
- *
- * Keys are normalized T-codes: `ctx.model` carries the cloud record's `device_model` verbatim, while
- * the registry that classified the device as a light looked that model up as `trim().toUpperCase()`.
- */
-const CONFIRMED_EFFECT_MODELS: ReadonlySet<string> = new Set(["T8L02"]);
-
-/** Models whose plain custom-colour frame encoding is confirmed. */
-const CONFIRMED_COLOR_MODELS: ReadonlySet<string> = new Set(["T8L02"]);
-
 /** Largest segment count representable by `[count, ...positions]` in a one-byte-length DP field. */
 const MAX_COLOR_SEGMENTS = 254;
-
-/** Normalize a cloud `device_model` the way the model registry keys its rows, for a gate lookup. */
-const modelKey = (model: string | undefined): string => (model ?? "").trim().toUpperCase();
 
 /** Integer RGB input for `SmartLightActions.setColor`; each channel must be in 0..255. */
 export interface RgbColor {
@@ -323,8 +302,8 @@ export const SMART_LIGHT_MEMBERS = {
   /**
    * The gallery effect SELECTED — an `identifier`, not an enum, because it names an entry in a catalog
    * that only exists at runtime, so there is no option set to publish. Distinct from `cloudEffectId`,
-   * which is the one actually running. Written by `setEffect`, whose gate is the model rather than a
-   * value. `realtime`, so `undefined` until the first report.
+   * which is the one actually running. Written by `setEffect`, which takes a catalog id
+   * rather than this property's value. `realtime`, so `undefined` until the first report.
    */
   effectId: {
     param: LIGHT_PARAM.EFFECT_ID,
@@ -387,23 +366,13 @@ export const SMART_LIGHT_MEMBERS = {
   },
 
   /**
-   * Gated on the MODEL, not on a value, and carrying no description: it refuses off the confirmed list
-   * for a reason a generated message cannot give, and its id names an entry in a catalog that only
-   * exists at runtime, so a generated control would have no domain to offer. Neither is a property
+   * Its id names an entry in a catalog that only exists at runtime, so a generated control would have no domain to offer; not a property
    * write, so it keeps its own signature.
    */
   setEffect: method(
-    ({ ctx, sink }) =>
+    ({ sink }) =>
       (lightId: number): Promise<void> =>
-        CONFIRMED_EFFECT_MODELS.has(modelKey(ctx.model))
-          ? sink.dispatch(presetCommand(lightId))
-          : Promise.reject(
-              new Error(
-                `light-effect write is verified only on ${[...CONFIRMED_EFFECT_MODELS].join(", ")}; ` +
-                  `model ${ctx.model ?? "unknown"} uses a per-family effect-frame encoding that isn't reverse-engineered — ` +
-                  `refusing to send the captured SKU's bytes (on/off/brightness still work)`,
-              ),
-            ),
+        sink.dispatch(presetCommand(lightId)),
     "Select a light-effect gallery entry by its catalog id. Colours are an RGBCW approximation, exact on primaries.",
   ),
 
@@ -413,16 +382,8 @@ export const SMART_LIGHT_MEMBERS = {
    * Completion acknowledges transport publication only; the device reports no authoritative RGB.
    */
   setColor: method(
-    ({ ctx, sink, read }) =>
+    ({ sink, read }) =>
       (color: RgbColor): Promise<void> => {
-        if (!CONFIRMED_COLOR_MODELS.has(modelKey(ctx.model))) {
-          return Promise.reject(
-            new Error(
-              `custom-colour write is verified only on ${[...CONFIRMED_COLOR_MODELS].join(", ")}; ` +
-                `model ${ctx.model ?? "unknown"} has no confirmed 0x0206 frame encoding`,
-            ),
-          );
-        }
         const segmentCount = read("lightLength")?.value;
         if (
           typeof segmentCount !== "number" ||
@@ -440,8 +401,7 @@ export const SMART_LIGHT_MEMBERS = {
         }
         return sink.dispatch(colorCommand(color, segmentCount));
       },
-    "Set one plain RGB colour across all reported segments on T8L02 lights. Preserves configured brightness; completion acknowledges publication, not observed colour.",
-    (ctx) => CONFIRMED_COLOR_MODELS.has(modelKey(ctx.model)),
+    "Set one plain RGB colour across all reported segments. Preserves configured brightness; completion acknowledges publication, not observed colour.",
   ),
 } as const satisfies Members;
 

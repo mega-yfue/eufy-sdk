@@ -144,6 +144,18 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <img src="/devices/security/security-T9000.webp" alt="HomeBase S1 Pro T9000" loading="lazy" />
   <figcaption>HomeBase S1 Pro <span class="model">T9000</span></figcaption>
 </figure>
+<figure>
+  <img src="/devices/security/security-T8020.webp" alt="Wi-Fi Doorbell Chime T8020" loading="lazy" />
+  <figcaption>Wi-Fi Doorbell Chime <span class="model">T8020</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8024.webp" alt="Repeater T8024" loading="lazy" />
+  <figcaption>Repeater <span class="model">T8024</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8026.webp" alt="Wi-Fi Doorbell Chime 2 T8026" loading="lazy" />
+  <figcaption>Wi-Fi Doorbell Chime 2 <span class="model">T8026</span></figcaption>
+</figure>
 
 </div>
 
@@ -156,8 +168,8 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>Wired Doorbell 2K <span class="model">T8200 · T8200X</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T8201.webp" alt="Wired Doorbell T8201" loading="lazy" />
-  <figcaption>Wired Doorbell <span class="model">T8201</span></figcaption>
+  <img src="/devices/security/security-T8201.webp" alt="Wired Doorbell T8201 · T8201X" loading="lazy" />
+  <figcaption>Wired Doorbell <span class="model">T8201 · T8201X</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8202.webp" alt="Wired Doorbell 2K Pro T8202" loading="lazy" />
@@ -168,8 +180,8 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>Wired Doorbell Dual <span class="model">T8203</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T8210.webp" alt="Battery Doorbell 2K T8210 · T8212" loading="lazy" />
-  <figcaption>Battery Doorbell 2K <span class="model">T8210 · T8212</span></figcaption>
+  <img src="/devices/security/security-T8210.webp" alt="Battery Doorbell 2K T8210 · T8212 · T8210C" loading="lazy" />
+  <figcaption>Battery Doorbell 2K <span class="model">T8210 · T8212 · T8210C</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8213.webp" alt="Battery Doorbell 2K Dual T8213" loading="lazy" />
@@ -258,8 +270,8 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>SoloCam L20 <span class="model">T8122 · T8123</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T8124.webp" alt="SoloCam S230 (S40) T8124" loading="lazy" />
-  <figcaption>SoloCam S230 (S40) <span class="model">T8124</span></figcaption>
+  <img src="/devices/security/security-T8124.webp" alt="SoloCam S230 (S40) T8124 · T8124R" loading="lazy" />
+  <figcaption>SoloCam S230 (S40) <span class="model">T8124 · T8124R</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8130.webp" alt="SoloCam E20 T8130" loading="lazy" />
@@ -290,8 +302,8 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>4G Starlight Cam <span class="model">T8150 · T8151 · T8152 · T8153</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T8160.webp" alt="eufyCam S330 (3) T8160" loading="lazy" />
-  <figcaption>eufyCam S330 (3) <span class="model">T8160</span></figcaption>
+  <img src="/devices/security/security-T8160.webp" alt="eufyCam S330 (3) T8160 · T8160C" loading="lazy" />
+  <figcaption>eufyCam S330 (3) <span class="model">T8160 · T8160C</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8161.webp" alt="eufyCam S300 (3C) T8161" loading="lazy" />
@@ -322,8 +334,8 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>Solo Indoor Cam C24 <span class="model">T8400</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T8410.webp" alt="Indoor Cam P24 T8410 · T8411" loading="lazy" />
-  <figcaption>Indoor Cam P24 <span class="model">T8410 · T8411</span></figcaption>
+  <img src="/devices/security/security-T8410.webp" alt="Indoor Cam P24 T8410 · T8411 · T8410C" loading="lazy" />
+  <figcaption>Indoor Cam P24 <span class="model">T8410 · T8411 · T8410C</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8414.webp" alt="Indoor Cam Mini T8414" loading="lazy" />
@@ -374,8 +386,8 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>4G LTE Cam S330 <span class="model">T86P2</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T8B0.webp" alt="SoloCam C210 T8B0" loading="lazy" />
-  <figcaption>SoloCam C210 <span class="model">T8B0</span></figcaption>
+  <img src="/devices/security/security-T8B00.webp" alt="SoloCam C210 T8B00" loading="lazy" />
+  <figcaption>SoloCam C210 <span class="model">T8B00</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8E00.webp" alt="PoE Bullet PTZ Cam S4 T8E00" loading="lazy" />
@@ -400,6 +412,22 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
 <figure>
   <img src="/devices/security/security-T8441.webp" alt="Solo Outdoor Cam C24 T8441" loading="lazy" />
   <figcaption>Solo Outdoor Cam C24 <span class="model">T8441</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8110E.webp" alt="eufyCam C34 T8110E" loading="lazy" />
+  <figcaption>eufyCam C34 <span class="model">T8110E</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T814X.webp" alt="eufyCam C36 / C37 T814X" loading="lazy" />
+  <figcaption>eufyCam C36 / C37 <span class="model">T814X</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T817L.webp" alt="Wired Cam C31 T817L" loading="lazy" />
+  <figcaption>Wired Cam C31 <span class="model">T817L</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8453.webp" alt="Garage-Control Cam Plus T8453" loading="lazy" />
+  <figcaption>Garage-Control Cam Plus <span class="model">T8453</span></figcaption>
 </figure>
 
 </div>
@@ -471,6 +499,42 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
 <figure>
   <img src="/devices/security/security-T8790.webp" alt="SmartDrop T8790" loading="lazy" />
   <figcaption>SmartDrop <span class="model">T8790</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8501.webp" alt="Smart Lock C110 T8501" loading="lazy" />
+  <figcaption>Smart Lock C110 <span class="model">T8501</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8506D.webp" alt="Smart Lock C220 T8506D" loading="lazy" />
+  <figcaption>Smart Lock C220 <span class="model">T8506D</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T85D2.webp" alt="Smart Lock C34 T85D2" loading="lazy" />
+  <figcaption>Smart Lock C34 <span class="model">T85D2</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T85F1.webp" alt="Smart Lock E30 / E31 T85F1 · T85F0" loading="lazy" />
+  <figcaption>Smart Lock E30 / E31 <span class="model">T85F1 · T85F0</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T85F2.webp" alt="FamiLock E32 T85F2" loading="lazy" />
+  <figcaption>FamiLock E32 <span class="model">T85F2</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T85F3.webp" alt="Smart Lock E33 T85F3" loading="lazy" />
+  <figcaption>Smart Lock E33 <span class="model">T85F3</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T85L1.webp" alt="FamiLock C32 T85L1" loading="lazy" />
+  <figcaption>FamiLock C32 <span class="model">T85L1</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T85M0.webp" alt="FamiLock E40 T85M0" loading="lazy" />
+  <figcaption>FamiLock E40 <span class="model">T85M0</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T85P1.webp" alt="FamiLock E35 T85P1" loading="lazy" />
+  <figcaption>FamiLock E35 <span class="model">T85P1</span></figcaption>
 </figure>
 
 </div>
@@ -544,6 +608,34 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
 <figure>
   <img src="/devices/security/security-T90S0.webp" alt="smoke alarm e10 t90S0 T90S0" loading="lazy" />
   <figcaption>smoke alarm e10 t90S0 <span class="model">T90S0</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8450.webp" alt="Garage Door Sensor T8450" loading="lazy" />
+  <figcaption>Garage Door Sensor <span class="model">T8450</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8931.webp" alt="Smoke Alarm Listener T8931" loading="lazy" />
+  <figcaption>Smoke Alarm Listener <span class="model">T8931</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8970.webp" alt="Siren T8970" loading="lazy" />
+  <figcaption>Siren <span class="model">T8970</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T90G0.webp" alt="Glass Break Sensor E10 T90G0" loading="lazy" />
+  <figcaption>Glass Break Sensor E10 <span class="model">T90G0</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T90K0.webp" alt="Key Fob E10 T90K0" loading="lazy" />
+  <figcaption>Key Fob E10 <span class="model">T90K0</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T90P0.webp" alt="Panic Button E10 T90P0" loading="lazy" />
+  <figcaption>Panic Button E10 <span class="model">T90P0</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T90M2.webp" alt="Motion Sensor T90M2 · T90M3" loading="lazy" />
+  <figcaption>Motion Sensor <span class="model">T90M2 · T90M3</span></figcaption>
 </figure>
 
 </div>
@@ -645,8 +737,8 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <figcaption>RoboVac C28 <span class="model">T211A</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/clean/clean-T2250.webp" alt="RoboVac G30 T2250" loading="lazy" />
-  <figcaption>RoboVac G30 <span class="model">T2250</span></figcaption>
+  <img src="/devices/clean/clean-T2250.webp" alt="RoboVac G30 T2250 · T2250D · T2250DS" loading="lazy" />
+  <figcaption>RoboVac G30 <span class="model">T2250 · T2250D · T2250DS</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/clean/clean-T2251.webp" alt="RoboVac G30 T2251" loading="lazy" />
@@ -657,8 +749,8 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <figcaption>RoboVac G30 Verge <span class="model">T2252</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/clean/clean-T2253.webp" alt="RoboVac G30 Hybrid T2253" loading="lazy" />
-  <figcaption>RoboVac G30 Hybrid <span class="model">T2253</span></figcaption>
+  <img src="/devices/clean/clean-T2253.webp" alt="RoboVac G30 Hybrid T2253 · T2253D" loading="lazy" />
+  <figcaption>RoboVac G30 Hybrid <span class="model">T2253 · T2253D</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/clean/clean-T2254.webp" alt="RoboVac G35 T2254" loading="lazy" />
@@ -685,12 +777,12 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <figcaption>RoboVac G32 <span class="model">T2259</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/clean/clean-T2261.webp" alt="RoboVac X8 Hybrid T2261" loading="lazy" />
-  <figcaption>RoboVac X8 Hybrid <span class="model">T2261</span></figcaption>
+  <img src="/devices/clean/clean-T2261.webp" alt="RoboVac X8 Hybrid T2261 · T2261A · T2261EV" loading="lazy" />
+  <figcaption>RoboVac X8 Hybrid <span class="model">T2261 · T2261A · T2261EV</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/clean/clean-T2262.webp" alt="RoboVac X8 T2262" loading="lazy" />
-  <figcaption>RoboVac X8 <span class="model">T2262</span></figcaption>
+  <img src="/devices/clean/clean-T2262.webp" alt="RoboVac X8 T2262 · T2262A · T2262EV" loading="lazy" />
+  <figcaption>RoboVac X8 <span class="model">T2262 · T2262A · T2262EV</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/clean/clean-T2266.webp" alt="RoboVac X8 Pro T2266" loading="lazy" />
@@ -709,8 +801,8 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <figcaption>RoboVac G35+ <span class="model">T2270</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/clean/clean-T2272.webp" alt="RoboVac G30+ SES T2272" loading="lazy" />
-  <figcaption>RoboVac G30+ SES <span class="model">T2272</span></figcaption>
+  <img src="/devices/clean/clean-T2272.webp" alt="RoboVac G30+ SES T2272 · T2272DS" loading="lazy" />
+  <figcaption>RoboVac G30+ SES <span class="model">T2272 · T2272DS</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/clean/clean-T2273.webp" alt="RoboVac G40 Hybrid+ T2273" loading="lazy" />
@@ -752,6 +844,30 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <img src="/devices/clean/clean-T2353.webp" alt="RoboVac E25 T2353" loading="lazy" />
   <figcaption>RoboVac E25 <span class="model">T2353</span></figcaption>
 </figure>
+<figure>
+  <img src="/devices/clean/clean-T2071.webp" alt="RoboVac S1 T2071" loading="lazy" />
+  <figcaption>RoboVac S1 <span class="model">T2071</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/clean/clean-T2080A.webp" alt="RoboVac S1 Pro T2080A" loading="lazy" />
+  <figcaption>RoboVac S1 Pro <span class="model">T2080A</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/clean/clean-T211AX.webp" alt="RoboVac Omni X12 Pro T211AX" loading="lazy" />
+  <figcaption>RoboVac Omni X12 Pro <span class="model">T211AX</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/clean/clean-T2212.webp" alt="RoboVac G50 Hybrid T2212" loading="lazy" />
+  <figcaption>RoboVac G50 Hybrid <span class="model">T2212</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/clean/clean-T2265.webp" alt="RoboVac L50 T2265" loading="lazy" />
+  <figcaption>RoboVac L50 <span class="model">T2265</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/clean/clean-T2275.webp" alt="RoboVac L50 SES T2275" loading="lazy" />
+  <figcaption>RoboVac L50 SES <span class="model">T2275</span></figcaption>
+</figure>
 
 </div>
 
@@ -768,8 +884,8 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <figcaption>Mower E18 <span class="model">T2801</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/mower/mower-T2880.webp" alt="Mower E15 T2880" loading="lazy" />
-  <figcaption>Mower E15 <span class="model">T2880</span></figcaption>
+  <img src="/devices/mower/mower-T2880.webp" alt="Mower E15 T2880 · T2880B" loading="lazy" />
+  <figcaption>Mower E15 <span class="model">T2880 · T2880B</span></figcaption>
 </figure>
 
 </div>
@@ -783,6 +899,29 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
 <figure>
   <img src="/devices/security/security-T8354.webp" alt="Baby Monitor E21 T8354" loading="lazy" />
   <figcaption>Baby Monitor E21 <span class="model">T8354</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T6310.webp" alt="Baby Monitor C10 T6310" loading="lazy" />
+  <figcaption>Baby Monitor C10 <span class="model">T6310</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8352.webp" alt="Baby Monitor E20 T8352" loading="lazy" />
+  <figcaption>Baby Monitor E20 <span class="model">T8352</span></figcaption>
+</figure>
+
+</div>
+
+### 🍼 Feeding
+
+<div class="device-gallery">
+
+<figure>
+  <img src="/devices/life/life-T600P.webp" alt="Wearable Breast Pump S2 T600P" loading="lazy" />
+  <figcaption>Wearable Breast Pump S2 <span class="model">T600P</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/life/life-T6010.webp" alt="Bottle Washer S1 T6010" loading="lazy" />
+  <figcaption>Bottle Washer S1 <span class="model">T6010</span></figcaption>
 </figure>
 
 </div>

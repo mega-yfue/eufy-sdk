@@ -26,10 +26,8 @@ import {
   xorAddress,
 } from "../stun.js";
 
-vi.mock("node:dns/promises", () => ({
-  lookup: (host: string) =>
-    host.includes(".google.") ? Promise.reject(new Error("offline")) : Promise.resolve({ address: host }),
-}));
+const lookup = vi.hoisted(() => vi.fn((host: string) => Promise.resolve({ address: host })));
+vi.mock("node:dns/promises", () => ({ lookup }));
 vi.mock("node:os", async (orig) => ({
   ...(await orig<typeof import("node:os")>()),
   networkInterfaces: () => ({ lo: [{ family: "IPv4", internal: false, address: "127.0.0.1" }] }),
@@ -136,6 +134,7 @@ describe("IceAgent roles", () => {
     await vi.waitFor(() =>
       expect(seen.slice(0, 4)).toEqual(["controlling", "controlling", "controlled", "controlled"]),
     );
+    expect(lookup).not.toHaveBeenCalledWith(expect.stringContaining(".google."), expect.anything());
   });
 });
 
@@ -271,7 +270,7 @@ describe("priv1", () => {
     } as never);
     const client = new RtcSignalClient({ sn: SN, did: "XXXXXXX-000000-XXXXX", lic: "AAAAAA", host: "127.0.0.1" });
     client.sessionKey = KEY;
-    const channel = priv1(client, { sn: SN, version: 1, flag: 3 });
+    const channel = priv1(client, { sn: SN, version: 1, flag: 1 });
     const uuid = sent[0]!.p.body.toString("latin1", 6, 42);
     const station = (kind: number, json: object, status = 0) => {
       const h = rtcHeader({ kind, sn: SN, seq: 42, route: 9, ts: TS });

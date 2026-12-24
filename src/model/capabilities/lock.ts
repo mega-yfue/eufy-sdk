@@ -1,11 +1,12 @@
 import { isBluetoothLock, isClassicWifiLock, isSmartDrop, isVideoSmartLock, lockMqttWire } from "../device-family.js";
 import { DeviceType } from "../device-types.js";
+import { WEEKDAYS, type Weekday } from "../weekdays.js";
 import { u16le } from "../../core/util.js";
 import { LockPushEvent } from "../push-events.js";
 import { describeDevice } from "./access.js";
 import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
-import type { CapabilityModule, CommandContext, InboundSignal } from "./types.js";
+import type { AvailabilityContext, CapabilityModule, CommandContext, InboundSignal } from "./types.js";
 import type {
   Command,
   CommandSink,
@@ -117,6 +118,14 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
 const nativeMqtt = (ctx: CommandContext): boolean =>
   lockMqttWire(ctx.model, !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined)) === "native";
 
+/**
+ * Whether a lock's charge reads on 1101. The app reads a lock behind a station on 1101 and a standalone lock on 6001,
+ * the param its status notify lands on (`ESLLockHelper.getStationLockBatteryLevel` / `getWifiLockBatteryLevel`); both
+ * write one `battery`, so a stale 1101 would overwrite it. A standalone lock that never reported 6001 keeps 1101.
+ */
+export const readsStandardBattery = (ctx: AvailabilityContext): boolean =>
+  (ctx.homeBaseAttached ?? ctx.stationSerial !== undefined) || !ctx.paramIds?.has(6001);
+
 const tlv = (tag: number, value: Buffer) => ({ tag, value });
 
 /**
@@ -218,32 +227,40 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 
 /**
  * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
- * read one back by its password id (QUERY_PW, the code in `a1`), and delete a user with every code stored under it.
+ * change one, and delete a user with every code stored under it.
  */
-const KEYPAD = { add: 0x24, readBack: 0x27, delete: 0x2d, apiCommand: 6012 } as const;
+const KEYPAD = { add: 0x24, change: 0x26, delete: 0x2d, apiCommand: 6012 } as const;
 
-/** The locks that take keypad codes over `ff09`: the Smart Lock C33 and C30 and the FamiLock S3. */
+/**
+ * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
+ * them over its own P2P session.
+ */
 const KEYPAD_LOCKS: readonly (number | undefined)[] = [
   DeviceType.LOCK_85L0,
   DeviceType.LOCK_85D0,
+  DeviceType.LOCK_8506,
   DeviceType.LOCK_85V0,
 ];
 
 /**
- * A code's window: its frame fields `A5`–`A9` and validity `AD`, and the cloud schedule the app records for it on a
- * C33 or C30, whose instants fall on the lock's clock `tz`.
+ * A code's window: its frame's user type `A4`, fields `A5`–`A9`, single-use `AA` and validity `AD`, and the cloud
+ * schedule recorded for it on a C33, C30 or C220, whose instants fall on the lock's clock `tz`.
  */
 interface KeypadWindow {
+  userType: number;
   fields: Buffer[];
+  singleUse: number;
   validity: number;
   schedule(tz: string | undefined): string;
 }
 
 /**
- * A permanent code's window: in the frame, start date `00000000`, end date `ffffffff`, every weekday `7f` and
- * `00:00` to no end time `ffff` (`A5`–`A9`), validity `0` (`AD`); in the cloud, the unbounded schedule.
+ * A permanent code's window: in the frame, user type `4`, start date `00000000`, end date `ffffffff`, every weekday
+ * `7f` and `00:00` to no end time `ffff` (`A5`–`A9`), single-use `0`, validity `0`; in the cloud, the unbounded
+ * schedule.
  */
 const PERMANENT: KeypadWindow = {
+  userType: 4,
   fields: [
     Buffer.from([0, 0, 0, 0]),
     Buffer.from([0xff, 0xff, 0xff, 0xff]),
@@ -251,6 +268,7 @@ const PERMANENT: KeypadWindow = {
     Buffer.from([0, 0]),
     Buffer.from([0xff, 0xff]),
   ],
+  singleUse: 0,
   validity: 0,
   schedule: () =>
     JSON.stringify({
@@ -262,16 +280,23 @@ const PERMANENT: KeypadWindow = {
 };
 
 /**
- * The instant, in seconds, that `wall` (a wall time read as UTC, in seconds) names in the zone the app maps the lock's
- * reported `tz` to ({@link timezoneRead}). Throws on a zone it maps to none.
+ * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}), its days `YYYY-MM-DD`.
+ * Throws on a zone it maps to none.
  */
-function onLockClock(tz: string | undefined, wall: number): number {
-  let clock: Intl.DateTimeFormat;
+function lockClock(tz: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   try {
-    clock = new Intl.DateTimeFormat("en-US", { timeZone: timezoneRead(tz ?? ""), timeZoneName: "longOffset" });
+    return new Intl.DateTimeFormat("en-CA", { ...options, timeZone: timezoneRead(tz ?? "") });
   } catch {
     throw new Error(`lock.addPasscode: the lock's zone ${JSON.stringify(tz)} is not one the app maps`);
   }
+}
+
+/**
+ * The instant, in seconds, that `wall` (a wall time read as UTC, in seconds) names on the lock's clock `tz`
+ * ({@link lockClock}).
+ */
+function onLockClock(tz: string | undefined, wall: number): number {
+  const clock = lockClock(tz, { timeZoneName: "longOffset" });
   const offset = (at: number) => {
     const [, sign = "+", h = "0", m = "0"] = /GMT([+-])(\d{2}):(\d{2})/.exec(clock.format(at * 1000)) ?? [];
     return (sign === "-" ? -1 : 1) * (Number(h) * 3600 + Number(m) * 60);
@@ -288,20 +313,25 @@ function wallTime(text: string) {
   return { year, month, day, hour, minute, at, midnight: at - hour * 3600 - minute * 60 };
 }
 
+/** A day as the frame spells it: `u16 LE year ‖ month ‖ day`. */
+const frameDate = (t: { year: number; month: number; day: number }) =>
+  Buffer.from([t.year & 0xff, t.year >> 8, t.month, t.day]);
+
 /**
- * A Time Span's window as the app adds one: in the frame, each date as `u16 LE year ‖ month ‖ day`, every weekday
- * `ff`, each time as `[hour, minute]`, validity `2`; in the cloud, the first day's midnight and the last day's
+ * A Time Span's window as the app adds one: in the frame, each date as {@link frameDate}, every weekday `ff`, each
+ * time as `[hour, minute]`, validity `2`; in the cloud, the first day's midnight and the last day's
  * 23:59:59 as instants on the lock's clock `tz`, `periodic` 255 and the times as `HH:MM`. Throws on a bound that is
  * not a whole minute of a real date or an end not after its start; its schedule throws on a zone
- * {@link onLockClock} maps to none.
+ * {@link lockClock} maps to none.
  */
 function timeSpan(span: { starts: string; ends: string }): KeypadWindow {
   const [s, e] = [wallTime(span.starts), wallTime(span.ends)];
   if (!s || !e || e.at <= s.at) throw new Error(`lock.addPasscode: ${JSON.stringify(span)} is not a time span`);
   return {
+    ...PERMANENT,
     fields: [
-      Buffer.from([s.year & 0xff, s.year >> 8, s.month, s.day]),
-      Buffer.from([e.year & 0xff, e.year >> 8, e.month, e.day]),
+      frameDate(s),
+      frameDate(e),
       Buffer.from([0xff]),
       Buffer.from([s.hour, s.minute]),
       Buffer.from([e.hour, e.minute]),
@@ -315,6 +345,57 @@ function timeSpan(span: { starts: string; ends: string }): KeypadWindow {
         timePeriods: [{ periodic: 255, startTime: span.starts.slice(11), endTime: span.ends.slice(11) }],
       }),
   };
+}
+
+/**
+ * A Repeated Entry's window as the app adds one: in the frame, each `YYYY-MM-DD` day as {@link frameDate}, the
+ * `days` as a mask in {@link WEEKDAYS} order with the top bit set (Monday, Wednesday and Friday are `aa`), all day
+ * (`0000` to `ffff`), validity `1`; in the cloud, the first day's midnight and the last day's 23:59:59 as instants on
+ * the lock's clock `tz`, `periodic` the frame's weekday byte and `0:0` to `-1:-1`. Throws on a bound that is not a
+ * real day, an end before its start, no weekday or one not in {@link WEEKDAYS}; its schedule throws on a zone
+ * {@link lockClock} maps to none.
+ */
+function repeatedEntry(entry: { starts: string; ends: string; days: readonly Weekday[] }): KeypadWindow {
+  const [s, e] = [wallTime(`${entry.starts}T00:00`), wallTime(`${entry.ends}T00:00`)];
+  const known = entry.days.length > 0 && entry.days.every((d) => WEEKDAYS.includes(d));
+  if (!s || !e || e.at < s.at || !known)
+    throw new Error(`lock.addPasscode: ${JSON.stringify(entry)} is not a repeated entry`);
+  const week = entry.days.reduce((mask, d) => mask | (1 << WEEKDAYS.indexOf(d)), 0x80);
+  return {
+    ...PERMANENT,
+    fields: [frameDate(s), frameDate(e), Buffer.from([week]), Buffer.from([0, 0]), Buffer.from([0xff, 0xff])],
+    validity: 1,
+    schedule: (tz) =>
+      JSON.stringify({
+        startDate: onLockClock(tz, s.midnight),
+        endDate: onLockClock(tz, e.midnight + 86399),
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: week, startTime: "0:0", endTime: "-1:-1" }],
+      }),
+  };
+}
+
+/**
+ * A One-Time code's window as the app adds one: user type `5`, start date `starts`, the permanent code's end date
+ * and times, every weekday `ff`, single-use `1`, validity `0`; in the cloud, the unbounded schedule.
+ */
+const oneTime = (starts: Buffer): KeypadWindow => ({
+  ...PERMANENT,
+  userType: 5,
+  fields: [
+    starts,
+    Buffer.from([0xff, 0xff, 0xff, 0xff]),
+    Buffer.from([0xff]),
+    Buffer.from([0, 0]),
+    Buffer.from([0xff, 0xff]),
+  ],
+  singleUse: 1,
+});
+
+/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}. */
+function lockToday(tz: string | undefined): Buffer {
+  const [year = 0, month = 0, day = 0] = lockClock(tz, {}).format(Date.now()).split("-").map(Number);
+  return frameDate({ year, month, day });
 }
 
 /**
@@ -333,33 +414,36 @@ function famiLockSchedule({ fields: [startDay, endDay, week, startTime, endTime]
 }
 
 /**
- * Add a keypad code as the app does: the cloud creates the user and assigns its short id, the lock stores the code
- * under it and answers the code's password id in `a1`, and the cloud records that id in upper-case hex with the
- * window's schedule as `spell` writes it. The frame's fields are the code in ASCII, user type `4`, the window's
- * `A5`–`A9`, `0`, the name, the short id and the window's validity. The window is {@link PERMANENT}, or the
- * {@link timeSpan} `span` gives. A code, span or schedule that cannot be sent rejects before anything is sent. An
- * add the lock does not answer in time is read back under the short id, the password id the lock answers an add
- * with: the code there completes the add. A failure after the user is created names it, and what the lock may hold;
- * a lock refusal leaves it holding no code, as the app does.
+ * When a keypad code admits its holder, on the lock's own clock: wall times `YYYY-MM-DDTHH:MM` for a Time Span, days
+ * `YYYY-MM-DD` and the weekdays for a Repeated Entry, `once` for a One-Time code.
+ */
+export type KeypadValidity =
+  { starts: string; ends: string } | { starts: string; ends: string; days: readonly Weekday[] } | { once: true };
+
+/**
+ * Add a keypad code under `window` as the app does: the cloud creates the user and assigns its short id, the lock
+ * stores the code under it and answers the code's password id in `a1`, and the cloud records that id in upper-case
+ * hex with `schedule`, the window's cloud record. The frame's fields are the code in ASCII, the window's user type,
+ * `A5`–`A9` and single-use flag, the name, the short id and the window's validity. A code that is not digits rejects
+ * before anything is sent. A failure after the user is created names it and keeps it, as the app does; an add the lock
+ * does not answer may have stored the code.
  */
 async function addPasscode(
   users: DeviceUserDirectory,
   exchange: NonNullable<Ff09SettingsReader["exchange"]>,
   name: string,
   passcode: string,
-  span: { starts: string; ends: string } | undefined,
-  spell: (window: KeypadWindow) => string,
+  window: KeypadWindow,
+  schedule: string,
 ): Promise<{ shortUserId: string; passwordId: string }> {
   if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
-  const window = span ? timeSpan(span) : PERMANENT;
-  const schedule = spell(window);
   const shortUserId = await users.addUser(name);
   const remains = `cloud user ${shortUserId} remains`;
   const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
     Buffer.from(passcode, "ascii"),
-    Buffer.from([4]),
+    Buffer.from([window.userType]),
     ...window.fields,
-    Buffer.from([0]),
+    Buffer.from([window.singleUse]),
     Buffer.from(name, "utf8"),
     Buffer.from(shortUserId, "hex"),
     Buffer.from([window.validity]),
@@ -370,15 +454,8 @@ async function addPasscode(
       if (id?.length !== 2) throw new Error(`lock.addPasscode: the reply carries no password id (${remains})`);
       return id.toString("hex").toUpperCase();
     },
-    async (e: Error) => {
-      const held = await exchange(KEYPAD.readBack, KEYPAD.apiCommand, [Buffer.from(shortUserId, "hex")]).catch(
-        () => undefined,
-      );
-      if (held?.status === 0 && held.fields.get(0xa1)?.toString("ascii") === passcode) return shortUserId.toUpperCase();
-      const lock = held
-        ? `holds no such code under ${shortUserId}`
-        : `may hold it under ${shortUserId}, answering no read-back`;
-      throw new Error(`lock.addPasscode: ${e.message}; the lock ${lock} (${remains})`, { cause: e });
+    (e: Error) => {
+      throw new Error(`lock.addPasscode: ${e.message}; the lock may hold the code (${remains})`, { cause: e });
     },
   );
   await users.savePassword(shortUserId, passwordId, schedule).catch((e: Error) => {
@@ -388,6 +465,27 @@ async function addPasscode(
     );
   });
   return { shortUserId, passwordId };
+}
+
+/**
+ * Change the keypad code `passwordId` as the app does: one frame carrying the code's password id and the new code in
+ * ASCII, which the lock answers with status `0`. The code keeps its user, password id and schedule, and the cloud,
+ * which never holds the code, is left as it is. A password id that is not 4 hex digits and a code that is not digits
+ * reject before anything is sent, and a lock refusal rejects with its status. A change the lock does not answer
+ * rejects with either code possibly in force.
+ */
+async function changePasscode(
+  exchange: NonNullable<Ff09SettingsReader["exchange"]>,
+  passwordId: string,
+  passcode: string,
+): Promise<void> {
+  if (!/^[0-9a-fA-F]{4}$/.test(passwordId)) throw new Error("lock.changePasscode: a password id is 4 hex digits");
+  if (!/^\d+$/.test(passcode)) throw new Error("lock.changePasscode: a passcode is digits only");
+  const reply = await exchange(KEYPAD.change, KEYPAD.apiCommand, [
+    Buffer.from(passwordId, "hex"),
+    Buffer.from(passcode, "ascii"),
+  ]);
+  if (reply.status !== 0) throw new Error(`lock.changePasscode: device result ${reply.status}`);
 }
 
 /**
@@ -432,25 +530,29 @@ const speaksFf09Settings = (ctx: CommandContext): boolean =>
  */
 export const LOCK_MEMBERS = {
   /**
-   * The lock's own state, on param 6000: "4" = locked, "3" = unlocked.
+   * The lock's state, "4" = locked, "3" = unlocked: on param 6000 when the lock is its own station, on param 1912
+   * (`APP_CMD_DOORLOCK_GET_STATE`) when it sits behind one.
    * `writtenElsewhere` points at the `lock`/`unlock` methods — a single `write` cannot express two
    * verbs that carry no value.
    */
   locked: {
     param: 6000,
+    readAliases: [{ paramType: 1912, available: (ctx) => ctx.homeBaseAttached ?? ctx.stationSerial !== undefined }],
     type: "bool",
     kind: "boolean",
     writtenElsewhere: true,
     coerce: (raw) => String(raw).trim() === "4",
-    description: "Lock state, true=locked (param 6000, 4=locked, 3=unlocked).",
+    description: "Lock state, true=locked (param 6000 on its own station, 1912 behind one; 4=locked, 3=unlocked).",
   },
   /**
    * Cell charge as a percentage, on param 1101 or smart-lock param 6001. Named `battery`
    * within this capability rather than deferring to the `battery` capability: a lock resolves as a lock,
-   * so the accessor is `dev.lock().battery`.
+   * so the accessor is `dev.lock().battery`. A standalone lock that reports 6001 reads it alone, as the app does
+   * ({@link readsStandardBattery}).
    */
   battery: {
     param: 1101,
+    readAvailable: readsStandardBattery,
     readAliases: [{ paramType: 6001 }],
     type: "number",
     unit: "%",
@@ -541,29 +643,52 @@ export const LOCK_MEMBERS = {
   ),
 
   /**
-   * Add a keypad code for a new user on a Smart Lock C33 or C30 or a FamiLock S3: permanent, or within `span`, wall
-   * times `YYYY-MM-DDTHH:MM` on the lock's own clock. Answers the user's short id and the code's password id.
+   * Add a keypad code for a new user on a Smart Lock C33, C30 or C220 or a FamiLock S3: permanent, or as `when`
+   * asks, on the lock's own clock — a Time Span, a Repeated Entry or a One-Time code. An S3's One-Time code starts
+   * today on that clock, as the app adds one. A code, window or schedule that cannot be sent rejects before anything
+   * is sent. Answers the user's short id and the code's password id.
    */
   addPasscode: provided(
     "deviceUsers",
     (users, { ctx, ff09Settings }) => {
       const exchange = ff09Settings?.exchange?.bind(ff09Settings);
-      const spell = !KEYPAD_LOCKS.includes(ctx.deviceType)
-        ? undefined
-        : ctx.deviceType === DeviceType.LOCK_85V0
-          ? famiLockSchedule
-          : (window: KeypadWindow) => window.schedule(ctx.deviceTimezone);
-      return spell && exchange
-        ? (name: string, passcode: string, span?: { starts: string; ends: string }) =>
-            addPasscode(users, exchange, name, passcode, span, spell)
+      const tz = ctx.deviceTimezone;
+      const famiLock = ctx.deviceType === DeviceType.LOCK_85V0;
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange
+        ? async (name: string, passcode: string, when?: KeypadValidity) => {
+            const window = !when
+              ? PERMANENT
+              : "once" in when
+                ? oneTime(famiLock ? lockToday(tz) : Buffer.alloc(4))
+                : "days" in when
+                  ? repeatedEntry(when)
+                  : timeSpan(when);
+            const schedule = famiLock ? famiLockSchedule(window) : window.schedule(tz);
+            return addPasscode(users, exchange, name, passcode, window, schedule);
+          }
         : undefined;
     },
-    "Add a keypad passcode for a new user: permanent, or within a time span.",
+    "Add a keypad passcode for a new user: permanent, within a time span, on repeated weekdays, or once.",
   ),
 
   /**
-   * Delete a keypad user and every code under it from a Smart Lock C33 or C30 or a FamiLock S3 and the cloud; refuses
-   * the account's own.
+   * Change a keypad code on a Smart Lock C33, C30 or C220 or a FamiLock S3 by the password id `addPasscode` answers,
+   * keeping its user, password id and schedule.
+   */
+  changePasscode: provided(
+    "ff09Settings",
+    (settings, { ctx }) => {
+      const exchange = settings.exchange?.bind(settings);
+      return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange
+        ? (passwordId: string, passcode: string) => changePasscode(exchange, passwordId, passcode)
+        : undefined;
+    },
+    "Change a keypad passcode by its password id, keeping its schedule.",
+  ),
+
+  /**
+   * Delete a keypad user and every code under it from a Smart Lock C33, C30 or C220 or a FamiLock S3 and the cloud;
+   * refuses the account's own.
    */
   deleteUser: provided(
     "deviceUsers",

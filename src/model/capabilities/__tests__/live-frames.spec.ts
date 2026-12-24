@@ -61,6 +61,33 @@ describe("liveFrames", () => {
     expect(liveFrames("T8122", HB2, [undefined, {}])!.ability).toBe(0);
   });
 
+  it("starts the legacy player's products, which no bundle carries, on their strategy's frames, talking where traced", () => {
+    for (const model of ["T7200", "T7203", "T8360", "T8440"]) {
+      const f = liveFrames(model, OWN(model), [])!;
+      expect(f.start).toMatchObject({
+        cmd: 1700,
+        subCmd: 1000,
+        payload: { encryptkey: "$key", msg_id: "$msgId", streamtype: 0 },
+      });
+      expect(f.stop).toMatchObject({ cmd: 1004, body: "native", layout: "u32-ch" });
+    }
+    for (const model of ["T8152", "T8153"])
+      expect(liveFrames(model, OWN(model), [])!.start).toMatchObject({
+        cmd: 1003,
+        layout: "0x2db020",
+        counter: "bump",
+      });
+    for (const model of ["T8440", "T8152"]) {
+      const f = liveFrames(model, OWN(model), [])!;
+      expect([f.talkStart, f.talkStop]).toMatchObject([
+        { cmd: 1700, subCmd: 1001 },
+        { cmd: 1700, subCmd: 1002 },
+      ]);
+      expect(f.talkStart).not.toHaveProperty("payload");
+    }
+    expect(liveFrames("T7200", OWN("T7200"), [])!.talkStart).toBeUndefined();
+  });
+
   it("gives a product the bundles have no live view for nothing", () => {
     expect(liveFrames("T8500", OWN("T8500"), [])).toBeUndefined();
   });

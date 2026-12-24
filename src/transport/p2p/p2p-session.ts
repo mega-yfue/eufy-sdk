@@ -23,6 +23,7 @@ import {
   createDecipheriv,
   generateKeyPairSync,
   privateDecrypt,
+  randomInt,
   type KeyObject,
 } from "node:crypto";
 import {
@@ -68,6 +69,7 @@ import {
 import { CommandType } from "./commands.js";
 import { decodeFrame } from "./frame.js";
 import { renderFrame, setPayloadJson } from "./write-commands.js";
+import { onHostSubnet } from "./lan-ip.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { CMD_DATABASE, CMD_DATABASE_IMAGE, DB_QUERY, DB_TABLE_TIMEOUT_MS, fullTableQuery } from "./database-wire.js";
@@ -421,6 +423,8 @@ export class P2PSession extends EventEmitter {
   /** Whether a short receive buffer has been reported, so a reconnect does not repeat the same warning. */
   private receiveBufferReported = false;
   private connectAddress?: Address;
+  /** The address that answered this connect's local lookup under the station's device id. */
+  private lanHost?: string;
   private seqNumber = 0;
   /**
    * Sequence counter for frames sent on the **video** data-type channel, which the device tracks
@@ -716,6 +720,12 @@ export class P2PSession extends EventEmitter {
     return this.connected;
   }
 
+  /** The path the session connected by, for its live trace; only once {@link isConnected}. */
+  get peerPath(): { route: "lan" | "remote"; peerLocal: boolean } {
+    const { host } = this.connectAddress!;
+    return { route: host === this.lanHost ? "lan" : "remote", peerLocal: onHostSubnet(host) };
+  }
+
   /** Whether {@link close} has run since the last {@link connect}: this session will not connect again on its own. */
   get isClosed(): boolean {
     return this.closed;
@@ -763,6 +773,7 @@ export class P2PSession extends EventEmitter {
     this.closed = false;
     this.connectionGeneration += 1;
     this.ackedAt = undefined;
+    this.lanHost = undefined;
     this.resetInboundSequencing();
     this.resetSlots();
     this.heldNotifies = undefined;
@@ -1028,8 +1039,10 @@ export class P2PSession extends EventEmitter {
     if (hasHeader(msg, ResponseMessageType.LOCAL_LOOKUP_RESP)) {
       // A pre-connect response to the local lookup is "device here, hole-punch it". Every device on the LAN
       // answers the broadcast with its own device id, so only the one naming this session's is followed.
-      if (!this.connected && msg.subarray(4, 24).equals(p2pDidToBuffer(this.cfg.p2pDid)))
+      if (!this.connected && msg.subarray(4, 24).equals(p2pDidToBuffer(this.cfg.p2pDid))) {
+        this.lanHost = rinfo.address;
         this.beginCheckCam({ host: rinfo.address, port: rinfo.port }, socket);
+      }
     } else if (hasHeader(msg, ResponseMessageType.LOOKUP_ADDR)) {
       if (!this.connected) {
         const addr = parseLookupAddr(msg);
@@ -1425,9 +1438,9 @@ export class P2PSession extends EventEmitter {
   }
 
   /**
-   * Send one frame of a product's bundle as {@link renderFrame} builds it, with `$entryType` and the media `$key`:
-   * the app's `getCrypto`, the session's P-256 point once a gateway info came as version 8 or for an `ability` of 128
-   * up, else the RSA modulus. Header byte 14 is the frame's `counter` ({@link headerCounter}). Sealed by the session,
+   * Send one frame of a product's bundle as {@link renderFrame} builds it, with `$entryType`, the media `$key` (the
+   * app's `getCrypto`: the session's P-256 point once a gateway info came as version 8 or for an `ability` of 128
+   * up, else the RSA modulus) and `$msgId`, the legacy player's `Random.nextInt(1, 256)` (`CountLiveTimeHelper.start`). Header byte 14 is the frame's `counter` ({@link headerCounter}). Sealed by the session,
    * sent once and resent by DRW ({@link sendCommandDatagram}).
    */
   sendFrame(frame: SessionFrame, channel: number, userId = "", ability = 0, entryType = 0): void {
@@ -1437,6 +1450,7 @@ export class P2PSession extends EventEmitter {
     const { cmd, body, header } = renderFrame(frame, channel, userId, {
       $entryType: () => entryType,
       $key: () => ((keyed = true), ecc ? this.mediaEccPair().point : this.rsaModulus()),
+      $msgId: () => randomInt(1, 256),
     });
     const streamId = this.headerCounter(
       frame.counter === "bump" || frame.counter === "current" ? frame.counter : undefined,

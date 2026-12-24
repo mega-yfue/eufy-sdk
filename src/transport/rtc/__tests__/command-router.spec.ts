@@ -86,6 +86,7 @@ function layers(onFrame?: RtcCommandRouterDeps["onFrame"], sessionPerCamera?: bo
     call: vi.fn(() => ({ uuid: "pm-call", ...CALL })),
     hangup: vi.fn(),
     close: vi.fn(),
+    loggedIn: true,
   });
   const data = Object.assign(new EventEmitter(), {
     connected: true,
@@ -144,7 +145,7 @@ describe("RtcCommandRouter on the native layers", () => {
       JSON.stringify({ account_id: "synthetic-admin", cmd: 1214, mChannel: 3, mValue3: 0, payload: { x: 1 } }),
       3,
     );
-    expect(priv1.mock.calls[0]![1]).toMatchObject({ sn: ROUTE.stationSn, version: 4100, flag: 3 });
+    expect(priv1.mock.calls[0]![1]).toMatchObject({ sn: ROUTE.stationSn, version: 4100, flag: 1 });
     router.close();
   });
 
@@ -171,6 +172,18 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(data.command).toHaveBeenCalledExactlyOnceWith(1145, buildDirectBinaryBody(1, "synthetic-admin", 3), 3);
     data.command.mockResolvedValue(Buffer.from(new Int32Array([-1]).buffer));
     await expect(router.readRtspUrl(ROUTE, 3)).rejects.toMatchObject({ code: -1 });
+    router.close();
+  });
+
+  it("reads a table from a 1306 notify whose JSON ends in a NUL", async () => {
+    const { router, data } = layers();
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction } = JSON.parse(body as string).payload;
+      const reply = Buffer.from(JSON.stringify({ transaction, data: [{ id: 1 }] }) + "\0");
+      queueMicrotask(() => data.emit("notify", 1306, reply, head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readTable(ROUTE, "synthetic_table", { timeoutMs: 100 })).resolves.toEqual([{ id: 1 }]);
     router.close();
   });
 
@@ -311,6 +324,78 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("goes on with a new PM call when its call is hung up under a login since lost, not when the login still holds", async () => {
+    const { router, signal, agent, pmIce } = layers();
+    const calls = ["first", "second", "third"].map((uuid, i) => ({ uuid, ...CALL, audio: 10 + i }));
+    const agents = calls.map(() =>
+      Object.assign(new EventEmitter(), { connected: false, write: vi.fn(), close: vi.fn() }),
+    );
+    calls.forEach((c, i) => {
+      signal.call.mockReturnValueOnce(c);
+      pmIce.mockReturnValueOnce(agents[i] as unknown as IceAgent);
+    });
+    const errors: Error[] = [];
+    const consumer = await router.mediaProviderFor(ROUTE).live();
+    consumer.on("error", (e) => errors.push(e));
+
+    signal.loggedIn = false;
+    agents[0]!.emit("close");
+    await new Promise((r) => setImmediate(r));
+    expect(signal.call).toHaveBeenCalledTimes(1);
+    signal.loggedIn = true;
+    signal.emit("login", "contact");
+    await vi.waitFor(() => expect(signal.call).toHaveBeenCalledTimes(2));
+
+    signal.emit("login", "contact");
+    agents[1]!.emit("close");
+    await vi.waitFor(() => expect(signal.call).toHaveBeenCalledTimes(3));
+    agents[2]!.connected = true;
+    agents[2]!.emit("connected");
+    expect(agents[2]!.write.mock.calls[0]![0].readUInt32BE(4)).toBe(12);
+    showView(agents[2]!);
+    expect(errors).toEqual([]);
+    consumer.stop();
+    router.close();
+    expect(signal.hangup).toHaveBeenLastCalledWith("third");
+
+    const held = layers();
+    held.agent.connected = false;
+    const refused = await held.router.mediaProviderFor(ROUTE).live();
+    refused.on("error", (e) => errors.push(e));
+    held.agent.emit("close");
+    expect([held.signal.call.mock.calls.length, errors.length]).toEqual([1, 1]);
+    held.router.close();
+
+    const ended = layers();
+    ended.agent.connected = false;
+    await ended.router.mediaProviderFor(ROUTE).live();
+    ended.signal.loggedIn = false;
+    ended.agent.emit("close");
+    ended.router.close();
+    ended.signal.loggedIn = true;
+    ended.signal.emit("login", "contact");
+    await new Promise((r) => setImmediate(r));
+    expect(ended.signal.call).toHaveBeenCalledTimes(1);
+    expect(agent.write).not.toHaveBeenCalled();
+  });
+
+  it("sends a command over a new PRIV1 call when its call is hung up under a login since lost", async () => {
+    const { router, signal, data, priv1 } = layers();
+    const refused = Object.assign(new EventEmitter(), { connected: false, close: vi.fn() });
+    priv1.mockReturnValueOnce(refused as unknown as RtcDataChannel);
+    const sent = router.dispatchCommand(ROUTE, { kind: "set-param", param: 1035, value: 1, channel: 3 });
+    await vi.waitFor(() => expect(priv1).toHaveBeenCalledTimes(1));
+    signal.loggedIn = false;
+    refused.emit("close");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(priv1).toHaveBeenCalledTimes(1);
+    signal.loggedIn = true;
+    signal.emit("login", "contact");
+    await expect(sent).resolves.toBe(true);
+    expect([priv1.mock.calls.length, data.command.mock.calls.length]).toEqual([2, 1]);
+    router.close();
+  });
+
   it("starts a live view on a PM call with the start JSON over ANKE, under the data channel's counter", async () => {
     const { router, signal, agent, priv1, pmIce } = layers();
     await router.dispatchCommand(
@@ -328,6 +413,39 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
     expect(agent.close).toHaveBeenCalled();
     expect(signal.hangup).toHaveBeenCalledWith("pm-call");
+  });
+
+  it("keeps the data channel open during a live view and closes it afterward, unless a command used it", async () => {
+    for (const commanded of [false, true]) {
+      const { router, data, agent, priv1 } = layers();
+      const starting = router.mediaProviderFor(ROUTE).live();
+      await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+      showView(agent);
+      const view = await starting;
+      expect(priv1).toHaveBeenCalledOnce();
+      if (commanded) await router.dispatchCommand(ROUTE, { kind: "set-param", param: 1145, value: 1, channel: 3 });
+      expect(data.close).not.toHaveBeenCalled();
+      vi.useFakeTimers();
+      view.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(agent.close).toHaveBeenCalled();
+      expect(data.close).toHaveBeenCalledTimes(commanded ? 0 : 1);
+      vi.useRealTimers();
+      router.close();
+    }
+  });
+
+  it("opens the data channel again if it closes during a live view", async () => {
+    const { router, data, agent, priv1 } = layers();
+    const starting = router.mediaProviderFor(ROUTE).live();
+    await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+    showView(agent);
+    const view = await starting;
+    expect(priv1).toHaveBeenCalledOnce();
+    data.emit("close");
+    await vi.waitFor(() => expect(priv1).toHaveBeenCalledTimes(2));
+    view.stop();
+    router.close();
   });
 
   it("lets the station's answer set the PM remote description but on a T8223 to 3319 and a T8224 below 3420", async () => {
@@ -527,8 +645,9 @@ describe("RtcCommandRouter on the native layers", () => {
     await vi.waitFor(() => expect(data.command).toHaveBeenLastCalledWith(1005, u32(3), 3, 0));
     const eld = Buffer.from("one eld unit");
     talk.write(eld);
-    await vi.waitFor(() => expect((agent.write.mock.calls.at(-1)![0] as Buffer)[1]).toBe(0x80 | 103));
-    const rtp = agent.write.mock.calls.at(-1)![0] as Buffer;
+    const spoken = () => agent.write.mock.calls.map(([p]) => p as Buffer).find((p) => p[1] === (0x80 | 103));
+    await vi.waitFor(() => expect(spoken()).toBeDefined());
+    const rtp = spoken()!;
     expect([rtp[0], rtp.readUInt32BE(8), rtp.subarray(12)]).toEqual([0x80, CALL.audio, eld]);
     await talk.stop();
     expect(data.command).toHaveBeenLastCalledWith(1006, u32(3), 3, 0);
@@ -560,9 +679,10 @@ describe("RtcCommandRouter on the native layers", () => {
 
   it("a failed start_intercom sends no stop_intercom until the talkback is stopped, as the app's player sits in Failed", async () => {
     const { router, agent, data, priv1 } = layers();
-    priv1.mockImplementationOnce(() => {
+    const refused = () => {
       throw new Error("no data channel");
-    });
+    };
+    priv1.mockImplementationOnce(refused).mockImplementationOnce(refused);
     const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;
     const talkStop = { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" } as const;
     const route = { ...ROUTE, version: 4000, live: { ...NVR_LIVE!, talkStart, talkStop } };

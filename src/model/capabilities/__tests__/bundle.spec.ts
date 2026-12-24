@@ -717,6 +717,18 @@ test("reads a hex-encoded data point by the base64 the SDK holds it in", async (
   vi.doUnmock("../bundle-wires.generated.json");
 });
 
+it("reads a raw its table does not list as the table's default, and never writes the default key", async () => {
+  const { bundle } = await over({
+    view_mode: {
+      T0001: { read: { standalone: { order: "6243", map: { 6243: { "12": "0", "0": "1", default: "1" } } } } },
+    },
+  });
+  const c = ctx("T0001", { things: things({ view_mode: ["0", "1"] }) });
+  const read = (raw: string) => bundle.thingRead("view_mode", c, (p) => (p === 6243 ? raw : undefined));
+  expect([read("12"), read("0"), read("5")]).toEqual(["0", "1", "1"]);
+  expect(bundle.thingReadback("view_mode", "1", c)).toEqual({ param: 6243, raw: "0" });
+});
+
 describe("the regenerated data's forms", () => {
   it("picks a quality config's tier as the app does: base64 JSON by cur_mode or mode_0, a bare int as is", () => {
     const b64 = (cfg: unknown) => Buffer.from(JSON.stringify(cfg)).toString("base64");
@@ -1323,6 +1335,26 @@ test("timezone_set: written, read and reflected as the app's own code does, redi
   expect(read(undefined)).toBeUndefined();
   const own = index.thingValue("timezone_set", { ...standalone, deviceTimezone: berlin }, () => undefined);
   expect(own, "the device record's zone when 1215 is unreported").toBe("Europe/Berlin");
+});
+
+test("timezone_set: the rule is the one the cloud answers app/help/dst with, else the table's", async () => {
+  vi.resetModules();
+  const index = await import("../index.js");
+  const { commandCompletion } = await import("../../../core/contracts.js");
+  const cmd = index.buildCommand(
+    "timezone_set",
+    "Europe/Berlin",
+    ctx("T8410", { things: things({ timezone_set: ["0"] }) }),
+  )!;
+  const complete = commandCompletion(cmd)!;
+  const asked: unknown[] = [];
+  const sent = await complete(async (req) => (asked.push(req), { timezone: "XST-1XDT,M4.1.0,M9.1.0/3" }));
+  expect(asked).toEqual([
+    { kind: "cloud-request", method: "POST", domain: "help", path: "app/help/dst", body: { city: "Europe/Berlin" } },
+  ]);
+  expect(sent).toMatchObject({ cmd: 1215, value: "XST-1XDT,M4.1.0,M9.1.0/3|1.1375|Europe/Berlin", channel: 3 });
+  expect(await complete(async () => ({ timezone: " " }))).toBe(cmd);
+  expect(await complete(() => Promise.reject(new Error("offline")))).toBe(cmd);
 });
 
 describe("legacy floodlight writes the app sends in Java", () => {

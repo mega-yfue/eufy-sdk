@@ -267,7 +267,7 @@ describe("RtcSignalClient servers", () => {
     avgRtt,
   });
   const expired = { aes: "A".repeat(16), contactId: "synthetic-contact", addr: "192.0.2.7", authTimestamp: 1 };
-  let sent: { socket: Socket; host: string; kind: number }[];
+  let sent: { socket: Socket; host: string; port: number; kind: number }[];
   let client: RtcSignalClient;
   beforeEach(() => {
     sent = [];
@@ -275,10 +275,11 @@ describe("RtcSignalClient servers", () => {
     vi.spyOn(Socket.prototype, "send").mockImplementation(function (
       this: Socket,
       msg: unknown,
-      _p: unknown,
+      port: unknown,
       host: unknown,
     ) {
-      sent.push({ socket: this, host: host as string, kind: parseRtcDatagram(msg as Buffer)!.header.readUInt16LE(4) });
+      const kind = parseRtcDatagram(msg as Buffer)!.header.readUInt16LE(4);
+      sent.push({ socket: this, host: host as string, port: port as number, kind });
     } as never);
   });
   afterEach(() => {
@@ -286,6 +287,14 @@ describe("RtcSignalClient servers", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+  /** A 200 DISCOVER reply naming `server_addr` and `saddrs`, received on `socket`. */
+  function discoverReply(socket: Socket, server_addr: string, saddrs: string[] = []): void {
+    const h = rtcHeader({ kind: 9, sn: SN, seq: 1, route: 0, ts: TS });
+    [h[14], h[41]] = [1, 2];
+    h.writeUInt16LE(200, 16);
+    const reply = JSON.stringify({ server_addr, timestamp: 0, saddrs });
+    socket.emit("message", wrapRtcPacket(rtcPacket(h, 2, Buffer.from(reply))));
+  }
 
   it("restarts on the cached servers: ties go to the lowest ip, DISCOVER switches, a CALL takes a backup", async () => {
     const cached = [server(0, "192.0.2.1"), server(0, "192.0.2.0", 0, 0, "other.example.com")];
@@ -308,11 +317,7 @@ describe("RtcSignalClient servers", () => {
       "00 192.0.2.1",
     ]);
     vi.setSystemTime(Date.now() + 40);
-    const h = rtcHeader({ kind: 9, sn: SN, seq: 1, route: 0, ts: TS });
-    [h[14], h[41]] = [1, 2];
-    h.writeUInt16LE(200, 16);
-    const reply = JSON.stringify({ server_addr: "192.0.2.5", timestamp: 0, saddrs: ["192.0.2.3"] });
-    sent[0]!.socket.emit("message", wrapRtcPacket(rtcPacket(h, 2, Buffer.from(reply))));
+    discoverReply(sent[0]!.socket, "192.0.2.5", ["192.0.2.3"]);
     expect(sent[1]).toMatchObject({ host: "192.0.2.5", kind: 1 });
     expect(sent[1]!.socket).not.toBe(sent[0]!.socket);
     client.call(6);
@@ -330,21 +335,20 @@ describe("RtcSignalClient servers", () => {
     expect(tokens.at(-1)).toMatchObject(expired);
   });
 
-  /** A quick-logged-in client on DISCOVER UDP .3, .5 and the login's .7, DNS .9; its hung-up calls. */
-  async function failover(): Promise<string[]> {
+  /** A client on DISCOVER UDP .3, .5 and the login's .7, DNS .9, quick-logged-in unless `quick` is false; its hung-up calls. */
+  async function failover(quick = true): Promise<string[]> {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 1_700_000_000_000 });
-    const fresh = {
-      ...expired,
-      authTimestamp: 1_700_000_000 - 60,
-      servers: [server(1, "192.0.2.3"), server(1, "192.0.2.5")],
-    };
     client = new RtcSignalClient({
       sn: SN,
       did: DID,
       lic: LIC,
       host: "192.0.2.9",
       domain: "sig.example.com",
-      token: fresh,
+      token: {
+        ...expired,
+        authTimestamp: quick ? 1_700_000_000 - 60 : 1,
+        servers: [server(1, "192.0.2.3"), server(1, "192.0.2.5")],
+      },
     });
     await client.start();
     const hangups: string[] = [];
@@ -360,38 +364,34 @@ describe("RtcSignalClient servers", () => {
     return { uuid, call, signalling: sent.slice(n).filter((s) => s.socket !== call.socket) };
   }
 
-  it("a CALL without Trying hangs up after 5 s, then 10 s, each time logging in on the best other server", async () => {
+  it("a CALL without Trying hangs up after 5, 10, then 20 s: the server's two other ports, then a login on the next", async () => {
     const hangups = await failover();
     const a = unanswered(4_999);
-    expect([a.call.host, hangups]).toEqual(["192.0.2.3", []]);
+    expect([a.call.host, a.call.port, hangups]).toEqual(["192.0.2.3", 5062, []]);
     vi.advanceTimersByTime(1);
     expect(hangups).toEqual([a.uuid]);
-    const b = unanswered(9_999);
-    expect(b.call.host).toBe("192.0.2.5");
-    expect(b.signalling).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(hangups).toEqual([a.uuid, b.uuid]);
-    const regs = sent.filter((s) => s.kind === 1);
-    expect(regs.map((s) => s.host)).toEqual(["192.0.2.5", "192.0.2.7"]);
-    expect(regs[1]!.socket).not.toBe(regs[0]!.socket);
+    const b = unanswered(10_000);
+    const c = unanswered(20_000);
+    expect([b.call.host, c.call.host, [b.call.port, c.call.port].sort()]).toEqual([
+      "192.0.2.3",
+      "192.0.2.3",
+      [15062, 55062],
+    ]);
+    expect([...b.signalling, hangups.length]).toEqual([3]);
+    expect(c.signalling.map((s) => `${s.kind} ${s.host}:${s.port}`)).toEqual(["1 192.0.2.5:5062"]);
   });
 
   it("30 s of CALLs without Trying since the last login rediscover from the DNS server", async () => {
     await failover();
-    unanswered(5_000);
-    unanswered(10_000);
+    for (const ms of [5_000, 10_000, 20_000, 20_000, 20_000]) unanswered(ms);
     const c = unanswered(20_000);
     expect(c.signalling.map((s) => `${s.kind} ${s.host}`)).toEqual(["9 192.0.2.9"]);
   });
 
   it("during a fail run, a DISCOVER reply that adds servers switches to the best other one", async () => {
     await failover();
-    unanswered(8_000);
-    const h = rtcHeader({ kind: 9, sn: SN, seq: 1, route: 0, ts: TS });
-    [h[14], h[41]] = [1, 2];
-    h.writeUInt16LE(200, 16);
-    const reply = JSON.stringify({ server_addr: "self", timestamp: 0, saddrs: ["192.0.2.1"] });
-    sent.at(-1)!.socket.emit("message", wrapRtcPacket(rtcPacket(h, 2, Buffer.from(reply))));
+    for (const ms of [5_000, 10_000, 23_000]) unanswered(ms);
+    discoverReply(sent.at(-1)!.socket, "self", ["192.0.2.1"]);
     expect(sent.filter((s) => s.kind === 1).map((s) => s.host)).toEqual(["192.0.2.5", "192.0.2.5", "192.0.2.1"]);
   });
 
@@ -406,6 +406,17 @@ describe("RtcSignalClient servers", () => {
     client.hangup(uuid);
     const c = unanswered(5_000);
     expect(hangups.at(-1)).toBe(c.uuid);
+  });
+
+  it("a server that leaves the reg unanswered 6 s after a settled DISCOVER fails, and the client logs in on the next", async () => {
+    await failover(false);
+    discoverReply(sent[0]!.socket, "self");
+    const regs = () => sent.filter((s) => s.kind === 1).map((s) => s.host);
+    vi.advanceTimersByTime(5_999);
+    expect(regs()).toEqual(["192.0.2.9"]);
+    vi.advanceTimersByTime(1);
+    expect(regs()).toEqual(["192.0.2.9", "192.0.2.3"]);
+    expect(sent.at(-1)!.socket).not.toBe(sent[0]!.socket);
   });
 
   it("keeps 8 of a type and protocol: a 9th drops the last of that type with the highest mean rtt", async () => {

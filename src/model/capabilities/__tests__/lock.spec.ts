@@ -1,4 +1,4 @@
-import { LOCK, type LockActions } from "../lock.js";
+import { LOCK, type KeypadValidity, type LockActions } from "../lock.js";
 import { isBluetoothLock, isClassicWifiLock } from "../../device-family.js";
 import { parseThingsList } from "../thing-description.js";
 import { resolveDevice } from "../../registry.js";
@@ -295,6 +295,35 @@ describe("lock capability module", () => {
       expect(dev.getProperties().locked.value).toBe(false);
     });
 
+    const attached = (params: Record<number, string>) => {
+      const dev = Device.fromRecord("T8531K0000000000", {
+        model: "T8531",
+        name: "Smart Lock",
+        parentSn: "T8030P0000000000",
+        params,
+      });
+      dev.bindActions(
+        {
+          channel: 1,
+          codec: "lock",
+          serial: "T8531K0000000000",
+          stationSerial: "T8030P0000000000",
+          homeBaseAttached: true,
+          paramIds: new Set(Object.keys(params).map(Number)),
+        },
+        noopSink,
+      );
+      return dev.lock?.()?.locked;
+    };
+
+    it("reads a station-attached lock's state from param 1912", () => {
+      expect(attached({ 1912: "4" })).toBe(true);
+    });
+
+    it("lets param 6000 win over 1912 when an attached lock reports both", () => {
+      expect(attached({ 1912: "4", 6000: "3" })).toBe(false);
+    });
+
     it("falls back to standard param 1101 for battery if reported instead of 6001", () => {
       const dev = Device.fromRecord("T8531K0000000000", {
         model: "T8531",
@@ -316,6 +345,32 @@ describe("lock capability module", () => {
 
       expect(dev.lock?.()?.battery).toBe(92);
       expect(dev.getProperties().battery.value).toBe(92);
+    });
+
+    it("reads a standalone lock's battery on 6001 alone, and a lock behind a station on both", () => {
+      const lockAt = (parentSn?: string) =>
+        Device.fromRecord("T85L0K0000000000", {
+          model: "T85L0",
+          ...(parentSn && { parentSn }),
+          params: { 6000: "3", 1101: "20", 6001: "95" },
+        });
+      const standalone = lockAt();
+      standalone.applyParams({ 6001: "94" });
+      standalone.applyParams({ 1101: "20" });
+      expect(standalone.getProperties().battery.value).toBe(94);
+      const behind = lockAt("T8010K0000000000");
+      behind.applyParams({ 1101: "21" });
+      expect(behind.getProperties().battery.value).toBe(21);
+    });
+
+    it("ignores stale 1101 after a standalone lock first reports 6001 over realtime", () => {
+      const record = { model: "T85L0", params: { 6000: "3", 1101: "10" } };
+      const dev = Device.fromRecord("T85L0K0000000000", record);
+      const dpParams = { 6001: "94" };
+      dev.reresolve({ ...record, dpParams });
+      dev.applyParams(dpParams);
+      dev.applyParams(record.params);
+      expect(dev.getProperties().battery.value).toBe(94);
     });
 
     it("detects lock capability when a device reports param 6000", () => {
@@ -449,6 +504,84 @@ describe("lock capability — keypad passcodes", () => {
     );
   });
 
+  it("adds a Repeated Entry on its weekdays all day, and records its weekday byte and days on the lock's clock", async () => {
+    const { acts, deviceUsers, ff09Settings } = keypad(answer(0, "000c"), NEW_YORK);
+
+    const days = ["monday", "wednesday", "friday"] as const;
+    await acts.addPasscode!("Guest", "13572468", { starts: "2026-12-01", ends: "2026-12-31", days });
+    const fields = vi.mocked(ff09Settings.exchange!).mock.calls[0]![2].map((f) => f.toString("hex"));
+    expect([fields[1], ...fields.slice(2, 8), fields[10]]).toEqual([
+      "04",
+      "ea070c01",
+      "ea070c1f",
+      "aa",
+      "0000",
+      "ffff",
+      "00",
+      "01",
+    ]);
+    expect(deviceUsers.savePassword).toHaveBeenCalledWith(
+      "0007",
+      "000C",
+      JSON.stringify({
+        startDate: 1796101200,
+        endDate: 1798779599,
+        timePeriodNum: 1,
+        timePeriods: [{ periodic: 170, startTime: "0:0", endTime: "-1:-1" }],
+      }),
+    );
+  });
+
+  it("adds a One-Time code as user type 5, single use, and records it unbounded; an S3's starts today on its clock", async () => {
+    const c33 = keypad(answer(0, "000c"));
+    await c33.acts.addPasscode!("Guest", "13572468", { once: true });
+    const fields = vi.mocked(c33.ff09Settings.exchange!).mock.calls[0]![2].map((f) => f.toString("hex"));
+    expect([fields[1], ...fields.slice(2, 8), fields[10]]).toEqual([
+      "05",
+      "00000000",
+      "ffffffff",
+      "ff",
+      "0000",
+      "ffff",
+      "01",
+      "00",
+    ]);
+    expect(JSON.parse(vi.mocked(c33.deviceUsers.savePassword).mock.calls[0]![2])).toMatchObject({
+      startDate: 0,
+      endDate: -1,
+    });
+
+    vi.useFakeTimers({ now: Date.parse("2026-12-21T03:00:00Z"), toFake: ["Date"] });
+    try {
+      const s3 = keypad(answer(0, "000c"), NEW_YORK, s3Ctx);
+      await s3.acts.addPasscode!("Guest", "13572468", { once: true });
+      expect(vi.mocked(s3.ff09Settings.exchange!).mock.calls[0]![2][2]!.toString("hex")).toBe("ea070c14");
+      expect(vi.mocked(s3.deviceUsers.savePassword).mock.calls[0]![2]).toBe(
+        JSON.stringify({ startDay: "EA070C14", endDay: "FFFFFFFF", week: "FF", startTime: "0000", endTime: "FFFF" }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends nothing for a repeated entry it cannot send, or an S3 One-Time code with no zone", async () => {
+    const { acts, order } = keypad(answer(0, "000c"), NEW_YORK);
+    for (const entry of [
+      { starts: "2026-12-31", ends: "2026-12-01", days: ["monday"] },
+      { starts: "2026-02-30", ends: "2026-03-01", days: ["monday"] },
+      { starts: "2026-12-01T00:00", ends: "2026-12-31", days: ["monday"] },
+      { starts: "2026-12-01", ends: "2026-12-31", days: [] },
+      { starts: "2026-12-01", ends: "2026-12-31", days: ["Monday"] },
+    ]) {
+      await expect(acts.addPasscode!("Guest", "1357", entry as never)).rejects.toThrow(/not a repeated entry/);
+    }
+    expect(order).toEqual([]);
+
+    const noZone = keypad(answer(0, "000c"), undefined, s3Ctx);
+    await expect(noZone.acts.addPasscode!("Guest", "1357", { once: true })).rejects.toThrow(/zone/);
+    expect(noZone.order).toEqual([]);
+  });
+
   it("names the cloud user a refusal leaves, and sends nothing for a code or span it cannot send", async () => {
     const refused = keypad(answer(17));
     await expect(refused.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
@@ -477,31 +610,15 @@ describe("lock capability — keypad passcodes", () => {
     expect(noZone.order).toEqual([]);
   });
 
-  it("reads an add the lock did not answer back under the short id, and says what it may hold", async () => {
-    const code = Buffer.from("13572468").toString("hex");
-    const lost = (readBack: () => Promise<Ff09Reply>) =>
-      keypad(async (op) => (op === 0x24 ? Promise.reject(new Error("no ff09 0x24 reply")) : readBack()));
-
-    const stored = lost(async () => answer(0, code));
-    await expect(stored.acts.addPasscode!("Guest", "13572468")).resolves.toEqual({
-      shortUserId: "0007",
-      passwordId: "0007",
-    });
-    expect(vi.mocked(stored.ff09Settings.exchange!).mock.calls[1]).toEqual([0x27, 6012, [Buffer.from("0007", "hex")]]);
-    expect(stored.order).toEqual(["addUser", "exchange", "exchange", "savePassword"]);
-
-    const empty = lost(async () => answer(1));
-    await expect(empty.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
-      "no ff09 0x24 reply; the lock holds no such code under 0007 (cloud user 0007 remains)",
+  it("rejects an add the lock did not answer without querying it, keeping the cloud user", async () => {
+    const lost = keypad(() => Promise.reject(new Error("no ff09 0x24 reply")));
+    await expect(lost.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
+      "no ff09 0x24 reply; the lock may hold the code (cloud user 0007 remains)",
     );
-    const silent = lost(() => Promise.reject(new Error("no ff09 0x27 reply")));
-    await expect(silent.acts.addPasscode!("Guest", "13572468")).rejects.toThrow(
-      "the lock may hold it under 0007, answering no read-back (cloud user 0007 remains)",
-    );
-    expect([empty, silent].map((k) => vi.mocked(k.deviceUsers.savePassword).mock.calls.length)).toEqual([0, 0]);
+    expect(lost.order).toEqual(["addUser", "exchange"]);
   });
 
-  it("is present only on a C33, C30 or S3 bound to the cloud's users and an ff09 exchange", () => {
+  it("is present only on a C33, C30, C220 or S3 bound to the cloud's users and an ff09 exchange", () => {
     const { ff09Settings, deviceUsers } = keypad(answer(0));
     const { exchange: _exchange, ...readOnly } = ff09Settings;
     const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
@@ -512,10 +629,33 @@ describe("lock capability — keypad passcodes", () => {
     expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
     expect(has(s3Ctx, { ff09Settings, deviceUsers })).toBe(true);
     expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_8506, model: "T8506" }, { ff09Settings, deviceUsers })).toBe(
-      false,
+      true,
     );
     expect(has(c33Ctx, { ff09Settings })).toBe(false);
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
+  });
+
+  it("changes a code with one frame under its password id, leaving the cloud as it is", async () => {
+    const { acts, ff09Settings, order } = keypad(answer(0));
+
+    await acts.changePasscode!("000a", "24681357");
+
+    expect(ff09Settings.exchange).toHaveBeenCalledWith(0x26, 6012, [
+      Buffer.from([0x00, 0x0a]),
+      Buffer.from("24681357", "ascii"),
+    ]);
+    expect(order).toEqual(["exchange"]);
+  });
+
+  it("rejects a change the lock refuses, and sends nothing for a bad password id or a bad code", async () => {
+    await expect(keypad(answer(5)).acts.changePasscode!("000a", "2468")).rejects.toThrow(
+      "lock.changePasscode: device result 5",
+    );
+
+    const { acts, order } = keypad(answer(0));
+    await expect(acts.changePasscode!("0a", "2468")).rejects.toThrow(/4 hex digits/);
+    await expect(acts.changePasscode!("000a", "24a8")).rejects.toThrow(/digits only/);
+    expect(order).toEqual([]);
   });
 
   it("deletes a user on the lock, then its cloud record", async () => {
@@ -540,7 +680,7 @@ describe("lock capability — keypad passcodes", () => {
     expect(deviceUsers.deleteUser).not.toHaveBeenCalled();
   });
 
-  it("offers deleteUser on a C33, C30 or S3 bound to the cloud's users and an ff09 exchange, once the account's own id is known", () => {
+  it("offers deleteUser on a C33, C30, C220 or S3 bound to the cloud's users and an ff09 exchange, once the account's own id is known", () => {
     const { ff09Settings, deviceUsers } = keypad(answer(0));
     const { exchange: _exchange, ...readOnly } = ff09Settings;
     const has = (ctx: CommandContext, deps: Parameters<typeof bind>[2]) =>
@@ -554,7 +694,7 @@ describe("lock capability — keypad passcodes", () => {
       true,
     );
     expect(has({ ...c33Ctx, deviceType: DeviceType.LOCK_8506, model: "T8506" }, { ff09Settings, deviceUsers })).toBe(
-      false,
+      true,
     );
     expect(has(mqttCtx, { ff09Settings, deviceUsers })).toBe(false);
     expect(has({ ...c33Ctx, shortUserId: undefined }, { ff09Settings, deviceUsers })).toBe(false);
@@ -652,11 +792,7 @@ const _snapshot: Exact<
 // Present only where it is bound, so optional; it answers the cloud's ids for the new user and code.
 const _passcode: Exact<
   typeof lk.addPasscode,
-  | ((
-      name: string,
-      passcode: string,
-      span?: { starts: string; ends: string },
-    ) => Promise<{ shortUserId: string; passwordId: string }>)
+  | ((name: string, passcode: string, when?: KeypadValidity) => Promise<{ shortUserId: string; passwordId: string }>)
   | undefined
 > = true;
 

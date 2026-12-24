@@ -190,6 +190,7 @@ const STATION_SERIAL_PREFIXES = [
   "T8N00",
   "T7000",
   "T8025",
+  "T90H1",
 ];
 
 /** Whether the app counts `sn` as a station, whose requests go on channel 255. @internal */

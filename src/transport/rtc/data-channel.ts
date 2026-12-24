@@ -354,9 +354,11 @@ const RESEND: [type: string, ms: number, below: number, after: number][] = [
 ];
 
 /**
- * Place a PRIV1 call and run its data channel as the app does. `flag` is the call's `sdp_info` byte 2 (3 with the
- * Multi KCP type of {@link kcpMulti}, else 0); `version` the firmware with its dots removed; `counter` the device's
- * command counter; `answered` runs on the call's 200. The call's 100 or 200 `turn` is the TURN server (port 3478 when it has none); on the 200 the libjuice agent ({@link IceAgent} `juice`) gathers with the
+ * Place a PRIV1 call and run its data channel as the app does over KCP. `flag` is the call's `sdp_info` byte 2:
+ * bit 0 the Multi KCP type of {@link kcpMulti}, bit 1 an XQUIC offer, left clear as only KCP is spoken here.
+ * `version` is the firmware with its dots removed; `counter` the device's command counter; `answered` runs on the
+ * call's 200. The call's 100 or 200 `turn` is the TURN server (port 3478 when it has none); on the 200 the libjuice
+ * agent ({@link IceAgent} `juice`) gathers with the
  * call's own ufrag and pwd on both sides. Each local candidate of slot `n − 1` (n < 9) goes out as INFO
  * `{"file_candidate", "file_candidate_num"}` and again until the station acks it, every 300 ms (host, 1000 ms after 8
  * sends), 500 ms (srflx, 1500 ms after 6) or 800 ms (relay, 2000 ms after 4), doubled from the fifth resend; once

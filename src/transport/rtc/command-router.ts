@@ -11,7 +11,8 @@
  * which is not an observation of the resulting state. A wait that runs out drops the data channel (before login, the
  * station's client keeps retrying as the app's does); a data channel that closes (its KCP detect or watchdog failing, {@link RtcDataChannel.detect}) is
  * dropped too, and the next command places a fresh PRIV1 call, as the app's request wait re-calls a disconnected file
- * channel, after the app's backoff from the third failure on.
+ * channel, after the app's backoff from the third failure on. A call the server refuses with a 480 is hung up, and once
+ * the client is logged in again its command or live view goes on with a new call, inside the time it already had.
  *
  * The station's database: a `1350` with inner `1306` (CMD_DATABASE) answers a table and inner `1308`
  * (CMD_DATABASE_IMAGE) a stored image, each as the station's notify under that command id, matched by its content
@@ -22,6 +23,7 @@
  * client instead, so several cameras on one station stream at once.
  */
 import { createECDH, randomInt } from "node:crypto";
+import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   CommandResultError,
@@ -37,7 +39,7 @@ import {
 import type { Logger } from "../../core/logger.js";
 import { GET_PARAMS_BODY, speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
-import { P2PDataType, parseDataFrameHeader } from "../p2p/codec.js";
+import { P2PDataType, parseDataFrameHeader, readNullTerminatedString } from "../p2p/codec.js";
 import { CommandType } from "../p2p/commands.js";
 import { decodeFrame } from "../p2p/frame.js";
 import type { P2PFrame } from "../p2p/p2p-session.js";
@@ -60,7 +62,7 @@ import { RtcPmLiveStream, mediaGcm, type RtcLiveCommand } from "./pm-live.js";
 import { RtcSignalClient, type RtcSignalOptions, type RtcToken } from "./signal-client.js";
 
 const STATION_CHANNEL = 255;
-/** ponytail: one bound for login, data channel and media ICE; the app's per-request `time_out` is not pinned. */
+/** One bound for login, data channel and media ICE; the app's per-request `time_out` is not pinned. */
 const CONNECT_TIMEOUT_MS = 20_000;
 
 /** Where a command goes: the station's RTC inputs, and whether it addresses the station or a device on it. */
@@ -127,9 +129,17 @@ interface Station {
   /** The event-stream flag, `rtc_get_stream_flag(ctx, 1)` (ctx+61): 0 until first used. */
   flag: number;
   data?: RtcDataChannel;
+  /** How many live views are using the data channel. */
+  views: number;
+  /** Whether a command has used the data channel, which keeps it open after the views end. */
+  kept: boolean;
   /** The app's PRIV1 `call_fail_count` and `scall_sleep` end (ms): see {@link RtcCommandRouter.dataChannel}. */
   fails: number;
   sleepUntil: number;
+  /** How many logins have landed: a call placed under an earlier one is placed again when it is hung up. */
+  logins: number;
+  /** The last data channel that closed before it connected, its call placed under a login since lost. */
+  refused?: RtcDataChannel;
 }
 
 class StationStreamBusyError extends Error {
@@ -176,7 +186,7 @@ const u32s = (...v: number[]) => Buffer.from(new Uint32Array(v.map((x) => x >>> 
 
 /**
  * The app's `rtc_crypto_get_ecc_crypto`: a fresh P-256 key pair per command (`GenerateKeyForECC`, micro-ecc), its
- * 64-byte public key (X ‖ Y) as 128 upper-case hex characters. ponytail: the private half, which the app keeps on the
+ * 64-byte public key (X ‖ Y) as 128 upper-case hex characters. The private half, which the app keeps on the
  * device context, is dropped: nothing the SDK sends reads it back.
  */
 const eccPublicHex = () =>
@@ -202,6 +212,7 @@ export class RtcCommandRouter {
    */
   async dispatchCommand(route: RtcRoute, cmd: Command): Promise<boolean> {
     const { id, body, channel } = this.frame(route, cmd);
+    this.station(route).kept = true;
     const data = await this.dataChannel(route);
     const code = replyCode(await data.command(id, body, channel));
     if (code !== 0) throw new CommandResultError(route.stationSn, id, code, 20_000);
@@ -325,6 +336,7 @@ export class RtcCommandRouter {
    * ({@link RtcCommandRouterDeps.onFrame}); the reply only carries a code.
    */
   async getParams(route: RtcRoute, channel: number): Promise<void> {
+    this.station(route).kept = true;
     const data = await this.dataChannel(route);
     await data.command(CommandType.CMD_CAMERA_INFO, GET_PARAMS_BODY, channel);
   }
@@ -334,6 +346,7 @@ export class RtcCommandRouter {
    * until {@link close}, so the disposer has nothing to release.
    */
   keepWarm(route: RtcRoute): () => void {
+    this.station(route).kept = true;
     this.dataChannel(route).catch((e: unknown) => this.deps.onError?.(e instanceof Error ? e : new Error(String(e))));
     return () => undefined;
   }
@@ -471,25 +484,44 @@ export class RtcCommandRouter {
     });
     signal.on("token", (t) => this.deps.tokens?.set(sn, t));
     const ready = new Promise<void>((resolve, reject) => {
-      signal.once("login", () => resolve());
+      signal.on("login", () => {
+        st.logins++;
+        resolve();
+      });
       signal.start().catch((e: unknown) => {
         if (this.stations.get(sn) === st) this.stations.delete(sn);
         reject(e instanceof Error ? e : new Error(String(e)));
       });
     });
     ready.catch(() => undefined);
-    const st: Station = { signal, ready, counter: { word: 0x01020304 }, flag: 0, fails: 0, sleepUntil: 0 };
+    const st: Station = {
+      signal,
+      ready,
+      counter: { word: 0x01020304 },
+      flag: 0,
+      views: 0,
+      kept: false,
+      fails: 0,
+      sleepUntil: 0,
+      logins: 0,
+    };
     this.stations.set(sn, st);
     return st;
   }
 
+  /** Whether the login numbered `login` ({@link Station.logins}) has been lost. */
+  private lost(st: Station, login: number): boolean {
+    return !st.signal.loggedIn || st.logins !== login;
+  }
+
   /**
-   * Wait for the station's login until `deadline`: a failed start rejects with its own error, a deadline that runs
-   * out names the last answer the signalling heard.
+   * Wait for the station's login, or its next one after a 480, until `deadline`: a failed start rejects with its own
+   * error, a deadline that runs out names the last answer the signalling heard.
    */
   private async loggedIn(sn: string, st: Station, deadline: AbortSignal, signal?: AbortSignal): Promise<void> {
     try {
       await abortable(st.ready, deadline);
+      if (!st.signal.loggedIn) await once(st.signal, "login", { signal: deadline });
     } catch (e) {
       if (signal?.aborted) throw signal.reason;
       if (!deadline.aborted) throw e;
@@ -505,16 +537,21 @@ export class RtcCommandRouter {
    * closes counts a failure, which the station's answer to a PRIV1 call clears; from the third failure on, the next
    * call waits as the app's `scall_sleep` does: 20 s, then 50 s, then 100 s, each plus 0 to 9 s.
    */
-  private async dataChannel(route: RtcRoute, signal?: AbortSignal): Promise<RtcDataChannel> {
+  private async dataChannel(
+    route: RtcRoute,
+    signal?: AbortSignal,
+    deadline = AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(signal ? [signal] : [])]),
+  ): Promise<RtcDataChannel> {
     const sn = route.stationSn;
     const st = this.station(route);
-    const deadline = AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(signal ? [signal] : [])]);
     await this.loggedIn(sn, st, deadline, signal);
+    let data: RtcDataChannel;
     try {
-      const flag = kcpMulti(sn, route.sdkVersion) ? 3 : 0;
+      const flag = kcpMulti(sn, route.sdkVersion) ? 1 : 0;
       if (!st.data) await sleep(Math.max(0, st.sleepUntil - Date.now()), undefined, { signal: deadline });
-      let data = st.data;
+      data = st.data!;
       if (!data) {
+        const login = st.logins;
         const placed =
           (data =
           st.data =
@@ -529,13 +566,18 @@ export class RtcCommandRouter {
           this.deps.onFrame?.(sn, decodeFrame(sn, parseDataFrameHeader(head), body, body, P2PDataType.DATA)),
         );
         placed.once("close", () => {
-          if (st.data === placed) st.data = undefined;
+          const refused = !placed.connected && this.lost(st, login);
+          if (refused) st.refused = placed;
+          if (st.data === placed) {
+            st.data = undefined;
+            st.kept &&= refused;
+          }
           const n = st.fails++;
           if (n >= 2) st.sleepUntil = Date.now() + 1000 * (randomInt(10) + (n === 2 ? 20 : n === 3 ? 50 : 100));
         });
       }
-      while (!data.connected) await sleep(20, undefined, { signal: deadline });
-      return data;
+      while (!data.connected && st.refused !== data) await sleep(20, undefined, { signal: deadline });
+      if (data.connected) return data;
     } catch (e) {
       if (signal?.aborted) throw signal.reason;
       if (st.data) {
@@ -544,6 +586,33 @@ export class RtcCommandRouter {
       }
       throw new Error(`rtc: ${sn} data channel did not connect within ${CONNECT_TIMEOUT_MS} ms`, { cause: e });
     }
+    return this.dataChannel(route, signal, deadline);
+  }
+
+  /**
+   * Keep the station's data channel open during a live view. Without that channel's heartbeat, a battery station
+   * silently drops the PM call after about 24 s. If the channel closes during the view, it is opened again. If it
+   * doesn't connect, the view carries on without it. The returned function closes the channel when the last view ends,
+   * so a battery station can sleep, unless a command has used it.
+   */
+  private holdDataChannel(route: RtcRoute, st: Station): () => void {
+    const held = new AbortController();
+    st.views++;
+    const open = (): void =>
+      void this.dataChannel(route, held.signal).then(
+        (data) => data.once("close", () => held.signal.aborted || open()),
+        (e: unknown) => {
+          if (!held.signal.aborted) this.deps.logger?.warn(`[rtc] live view without a data channel: ${String(e)}`);
+        },
+      );
+    open();
+    return () => {
+      if (held.signal.aborted) return;
+      held.abort();
+      if (--st.views || st.kept) return;
+      st.data?.close();
+      st.data = undefined;
+    };
   }
 
   /** Send a `1350` with inner `cmd` on the station channel and answer the first JSON notify of `cmd` that `pick` claims. */
@@ -558,7 +627,7 @@ export class RtcCommandRouter {
     const send = (data: RtcDataChannel) => data.command(1350, json, STATION_CHANNEL).catch(() => undefined);
     return this.read(route, [cmd], send, opts, (body) => {
       try {
-        return pick(JSON.parse(body.toString()) as Record<string, unknown>);
+        return pick(JSON.parse(readNullTerminatedString(body)) as Record<string, unknown>);
       } catch (e) {
         if (e instanceof SyntaxError) return undefined;
         throw e;
@@ -576,6 +645,7 @@ export class RtcCommandRouter {
   ): Promise<T> {
     const cmd = cmds[0];
     const timeoutMs = opts.timeoutMs ?? DB_TABLE_TIMEOUT_MS;
+    this.station(route).kept = true;
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
     const data = await this.dataChannel(route, opts.signal);
     return new Promise<T>((resolve, reject) => {
@@ -672,7 +742,8 @@ export class RtcCommandRouter {
   }
 
   /**
-   * One live view on a fresh PM call; its ICE closes and the call hangs up when the view stops or fails. A camera with
+   * One live view on a fresh PM call, with the data channel kept open for it ({@link holdDataChannel}). When the view
+   * stops or fails, its ICE closes, the call hangs up and the data channel is released. A camera with
    * lenses opens its lens page (`startTB`), or with a `view` the single-camera page on that lens. The station's answer
    * sets the remote description ({@link pmIce} `ownSdp`) except on a T8223 at 3319 or below and a T8224 below 3420,
    * whose INFO `sdp` does, as `WebrtcApp_Event_RtcTrying` gates it.
@@ -684,12 +755,18 @@ export class RtcCommandRouter {
     entryType: number,
     view?: number,
   ): RtcPmLiveStream {
-    const call = st.signal.call(RtcCallType.PM);
     const sn = route.stationSn;
     const ownSdp = !/^T822[34]/.test(sn) || route.version > (sn.startsWith("T8223") ? 3319 : 3419);
-    const agent = (this.deps.layers?.pmIce ?? pmIce)(st.signal, call, ownSdp, this.deps.logger);
-    const stream = new RtcPmLiveStream(agent, {
-      call,
+    let login = 0;
+    const place = () => {
+      login = st.logins;
+      const call = st.signal.call(RtcCallType.PM);
+      return { call, agent: (this.deps.layers?.pmIce ?? pmIce)(st.signal, call, ownSdp, this.deps.logger) };
+    };
+    let placed = place();
+    const ended = new AbortController();
+    const stream = new RtcPmLiveStream(placed.agent, {
+      call: placed.call,
       stationSn: sn,
       connectMs: CONNECT_TIMEOUT_MS,
       gcm: mediaGcm(route.stationSn, route.version),
@@ -704,11 +781,21 @@ export class RtcCommandRouter {
         ),
       stop: () => this.liveCommand(route, st, live.stop, entryType, view),
       counter: st.counter,
+      redial: () =>
+        this.lost(st, login)
+          ? this.loggedIn(sn, st, ended.signal, ended.signal).then(() => {
+              ended.signal.throwIfAborted();
+              return (placed = place());
+            })
+          : undefined,
       logger: this.deps.logger,
     });
+    const release = this.holdDataChannel(route, st);
     const end = () => {
-      agent.close();
-      st.signal.hangup(call.uuid);
+      ended.abort();
+      placed.agent.close();
+      st.signal.hangup(placed.call.uuid);
+      release();
     };
     return stream.once("stop", end).once("error", end);
   }
@@ -754,7 +841,7 @@ export class RtcCommandRouter {
     const bump = cmd === 1700 && frame.subCmd === 1000;
     if (bump) st.flag = ((st.flag + 5) & 0xff) < 15 ? 10 : st.flag + 1;
     const flag = bump ? st.flag : 0;
-    // ponytail: the native's 900-byte RTCP ceiling is not checked; every live frame is far below it.
+    // The native's 900-byte RTCP ceiling is not checked; every live frame is far below it.
     const type = frame.rtcSendRoute === 1;
     const floor = /^T(8223|8224|8030)/.test(sn) && cmdGcm(sn, route.version);
     const solo = /^T(8180|8172|8215|8170|86C1|8174|8L60|8217|8404)/.test(sn) || (floor && !sn.startsWith("T8030"));
@@ -766,6 +853,7 @@ export class RtcCommandRouter {
           ? inner !== undefined && inner >= 1000 && inner <= 1002 && (type || floor)
           : cmd === 1004 && (type || solo);
     const send = async () => {
+      st.kept = true;
       try {
         const window = frame.timeoutMs ? AbortSignal.timeout(frame.timeoutMs) : undefined;
         const d = st.data?.connected ? st.data : await this.dataChannel(route, window);

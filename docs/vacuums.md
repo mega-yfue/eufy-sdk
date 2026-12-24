@@ -239,7 +239,7 @@ See [Devices & capabilities](/devices) for how capability resolution works, and 
 
 ## Mowers
 
-The E15 robot mower (T2880) carries the `mower` capability. It is **read-only**: no write has been
+The robot mowers (E15 T2880, E18 T2801, C15 T280B) carry the `mower` capability. It is **read-only**: no write has been
 captured against a mower, so it exposes no setter.
 
 ```ts
@@ -261,14 +261,11 @@ mower?.network; // "None" | "Wifi" | "Cellular"
 | `stationUsedTime`        | 125        | `minutes`     | total base-station use              |
 | `bladeUsedTime`          | 126        | `minutes`     | total cutting-blade use             |
 | `edgeTrim`               | 128        | `boolean`     | edge trimming on                    |
-| `workAngleEnabled`       | 130        | `boolean`     | a fixed mowing angle is in use      |
-| `workAngle`              | 131        | `degrees`     | the mowing angle, -90 to 90         |
 | `smartNoGoZones`         | 132        | `boolean`     | smart no-go zones on                |
 | `birdViewCapture`        | 133        | `boolean`     | bird's-eye-view capture on          |
 | `network`                | 134        | `enum`        | the network link in use             |
 | `cellularEnabled`        | 137        | `boolean`     | cellular link enabled               |
 | `edgeDistance`           | 139        | `millimetres` | edge-following distance, signed     |
-| `gpsAntiTheft`           | 140        | `boolean`     | GPS anti-theft on                   |
 | `sparseLawnOptimization` | 141        | `boolean`     | sparse-lawn optimisation on         |
 
 Mowing activity, the map and the mowing session's progress travel in protobuf data points whose layout

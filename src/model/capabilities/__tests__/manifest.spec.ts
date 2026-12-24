@@ -51,16 +51,17 @@ const ALL_CAPS: readonly Capability[] = MODULES.map((m) => m.capability);
 
 /**
  * Describe the bound objects of a synthetic device. By default it HAS every capability; pass `caps` to
- * bind a realistic subset (e.g. a plain camera, where a lock would suppress the battery `level` read).
+ * bind a realistic subset (e.g. a plain camera without a lock).
  */
 const describeAll = (
   paramIds: Set<number>,
   caps: readonly Capability[] = ALL_CAPS,
   media?: MediaProvider,
+  model?: string,
 ): ReturnType<typeof describeCapabilities> =>
   describeCapabilities(
     buildActions(caps, {
-      ctx: { ...ctxWith(paramIds), capabilities: new Set(caps) },
+      ctx: { ...ctxWith(paramIds, model), capabilities: new Set(caps) },
       sink,
       read: () => undefined,
       media,
@@ -209,15 +210,46 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     });
   });
 
-  it("gives a lock sole ownership of the `battery` property, the battery capability yielding its `level`", () => {
+  it("describes both accessors for a single flat charge on a lock", () => {
     const paramIds = allParams();
     const lockAndBattery = describeAll(paramIds, ["lock", "battery"]);
     const owners = lockAndBattery.flatMap((cap) =>
       cap.reads.filter((r) => r.property === "battery").map((r) => `${cap.accessor}.${r.accessor}`),
     );
-    expect(owners).toEqual(["lock.battery"]);
+    expect(owners.sort()).toEqual(["battery.level", "lock.battery"]);
+    for (const cap of lockAndBattery) {
+      for (const read of cap.reads.filter((r) => r.property === "battery")) {
+        expect(read).toMatchObject({ type: "number", kind: "percent", unit: "%", writable: false });
+      }
+    }
     const battery = lockAndBattery.find((d) => d.capability === "battery")!;
     expect(battery.reads.some((r) => r.accessor === "temperature")).toBe(true);
+  });
+
+  it.each([1101, 6001])("shares the live lock charge from %i with the standard read", (param) => {
+    const ids = ["smart_lock_onoff_status", "battery_value"];
+    const things = parseThingsList({
+      things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
+    }).T0000!;
+    const dev = Device.fromRecord("T0000K0000000000", { model: "T0000", things, params: { [param]: "73" } });
+    const capabilities = new Set(dev.capabilities);
+    dev.bindActions({ channel: 0, codec: dev.codec, things, capabilities, paramIds: new Set([param]) }, sink);
+    expect(dev.lock?.()?.battery).toBe(73);
+    expect(dev.battery?.()?.level).toBe(73);
+    expect(dev.applyParams({ [param]: "0" })).toEqual(["battery"]);
+    expect(dev.lock?.()?.battery).toBe(0);
+    expect(dev.battery?.()?.level).toBe(0);
+  });
+
+  it("keeps the lock read when only the lock is bound", () => {
+    const dev = Device.fromRecord("T0000K0000000000", { model: "T0000", params: { 6000: "4", 6001: "73" } });
+    expect(dev.has("battery")).toBe(false);
+    const lock = describeAll(new Set([6001]), ["lock"]);
+    expect(lock.flatMap((d) => d.reads.map((r) => r.accessor))).toEqual(["battery"]);
+  });
+
+  it("does not use 6001 as a level on non-locks", () => {
+    expect(describeAll(new Set([6001]), ["battery"])[0]?.reads).toEqual([]);
   });
 
   it("describes a reported camera Wi-Fi signal as a read-only scalar without inferred units", () => {
@@ -276,7 +308,7 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
    * a device reporting a value it will not accept back. No member states one today.
    */
   it("points an action at the read whose domain it accepts, rather than restating it", () => {
-    const doorbell = describeAll(allParams()).find((d) => d.capability === "doorbell")!;
+    const doorbell = describeAll(allParams(), ALL_CAPS, undefined, "T8214").find((d) => d.capability === "doorbell")!;
     const set = doorbell.actions.find((a) => a.name === "setDingdongRingtone")!;
     expect(set.reflects).toBe("dingdongRingtone");
     expect(doorbell.reads.find((r) => r.accessor === set.reflects)!.values).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
@@ -316,7 +348,7 @@ describe("Device.describe — the manifest a caller renders from", () => {
     expect(m.bound).toBe(false);
     expect(m.details).toEqual([]);
     expect(m.capabilities).toEqual(dev.capabilities);
-    expect(m).toMatchObject({ sn: "T8000P0000000000", codec: "camera", source: "model" });
+    expect(m).toMatchObject({ sn: "T8000P0000000000", codec: "camera", source: "category" });
   });
 
   it("describes what the device installed once it is bound", () => {

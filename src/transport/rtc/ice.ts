@@ -14,8 +14,8 @@
  * with 487 (Role Conflict) under the remote pwd, the agent switches to the other role and checks again.
  *
  * With `juice` it is instead the PRIV1 data channel's libjuice agent: role controlling (ICE-CONTROLLING, the selected
- * pair nominated at once with USE-CANDIDATE), server-reflexive candidates from a Binding to {@link JUICE_STUN} and from
- * the Allocate's mapped address besides host and relay, one candidate per address, written as libjuice does:
+ * pair nominated at once with USE-CANDIDATE), no STUN server, a server-reflexive candidate from the Allocate's mapped
+ * address besides host and relay, one candidate per address, written as libjuice does:
  * `a=candidate:<n> 1 UDP <priority> <ip> <port> typ <type>`, srflx and relay followed by ` raddr 0.0.0.0 rport 0`,
  * `n` the candidate's place in the local description from 1, the priority `((pref << 16 | 0x7fff) − (n − 1)) << 8 |
  * 255` with pref host 126, srflx 100, relay 0.
@@ -25,6 +25,7 @@ import { createSocket, type Socket } from "node:dgram";
 import { lookup } from "node:dns/promises";
 import { randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
+import { onHostSubnet } from "../p2p/lan-ip.js";
 import { crc32 } from "node:zlib";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { traceLiveStart } from "../p2p/live-trace.js";
@@ -56,6 +57,8 @@ export interface TurnServer {
 interface Pair {
   remote: Address;
   relay: boolean;
+  /** The candidate line's `typ`, on a pair made from one. */
+  type?: string;
 }
 
 export interface IceEvents {
@@ -67,8 +70,6 @@ export interface IceEvents {
 }
 
 const PRFLX_PRIORITY = ((110 << 24) | (0xffff << 8) | 255) >>> 0;
-/** The STUN server libjuice is configured with on the app's PRIV1 data channel, whatever the call says. */
-export const JUICE_STUN = { host: "stun.l.google.com", port: 19302 };
 const JUICE_PREF = { host: 126, srflx: 100, relay: 0 };
 
 export class IceAgent extends EventEmitter<IceEvents> {
@@ -108,12 +109,23 @@ export class IceAgent extends EventEmitter<IceEvents> {
     for (const i of Object.values(networkInterfaces()).flat())
       if (i?.family === "IPv4" && !i.internal) this.offer("host", { address: i.address, port });
     this.timers.push(setInterval(() => this.tick(), 50));
-    await Promise.all([this.turn && this.allocate(this.turn), this.juice && this.reflexive()]);
+    if (this.turn) await this.allocate(this.turn);
   }
 
   /** Whether a pair is selected. */
   get connected(): boolean {
     return this.selected !== undefined;
+  }
+
+  /**
+   * The selected pair's type and whether its peer is on a host subnet; only once {@link connected}. A pair relayed at
+   * either end is `relay`, and an address the station named no candidate for (peer reflexive) is `srflx`.
+   */
+  get peerPath(): { route: "host" | "srflx" | "relay"; peerLocal: boolean } {
+    const { remote, relay } = this.selected!;
+    const type = this.pairs.find((p) => p.type && same(p.remote, remote))?.type;
+    const route = relay || type === "relay" ? "relay" : type === "host" ? "host" : "srflx";
+    return { route, peerLocal: onHostSubnet(remote.address) };
   }
 
   /** A datagram to the selected pair; nothing before one is selected. */
@@ -123,10 +135,10 @@ export class IceAgent extends EventEmitter<IceEvents> {
 
   /** A station candidate line (`candidate:` or `a=candidate:`): component 1, UDP, IPv4. */
   addRemoteCandidate(line: string): void {
-    const m = /candidate:\S+ 1 udp \d+ ([\d.]+) (\d+) typ /i.exec(line);
+    const m = /candidate:\S+ 1 udp \d+ ([\d.]+) (\d+) typ (\w+)/i.exec(line);
     if (!m) return;
     const remote = { address: m[1]!, port: Number(m[2]) };
-    this.pairs.push({ remote, relay: false });
+    this.pairs.push({ remote, relay: false, type: m[3] });
     if (this.relay) this.relayPair(remote);
   }
 
@@ -267,19 +279,6 @@ export class IceAgent extends EventEmitter<IceEvents> {
       this.auth = { realm, nonce, key: longTermKey(turn.user, realm.toString(), turn.password) };
     }
     return undefined;
-  }
-
-  /** The server-reflexive candidate: a Binding to {@link JUICE_STUN}, its XOR-MAPPED-ADDRESS. */
-  private async reflexive(): Promise<void> {
-    const address = await lookup(JUICE_STUN.host, { family: 4 }).then(
-      (r) => r.address,
-      () => "",
-    );
-    const id = randomBytes(12);
-    const r =
-      address && (await this.transact(id, encodeStun(Stun.BINDING, id, []), { address, port: JUICE_STUN.port }));
-    const mapped = r && readXorAddress(r.attrs.get(Attr.MAPPED));
-    if (mapped && !this.closed) this.offer("srflx", mapped);
   }
 
   private offer(type: "host" | "srflx" | "relay", a: Address, raddr?: Address): void {

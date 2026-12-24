@@ -35,6 +35,7 @@ import { TuyaCommandRouter } from "../transport/tuya/command-router.js";
 import { TuyaDpRouter } from "../transport/tuya/dp-codec.js";
 import { rawDpCodec } from "../transport/raw-dp.js";
 import { resolveLightEffect as resolveLightEffectHttp } from "../transport/http/light-catalog.js";
+import { createV8VaultDecoder, type V8VaultOutcome } from "../transport/http/decodeImageV8Vault.js";
 import {
   buildCommand as buildCapabilityCommand,
   decodeEvent as decodeCapabilityEvent,
@@ -55,6 +56,7 @@ import { type DpCatalog, EMPTY_DP_CATALOG, parseDpCatalog } from "../model/capab
 import { type CleanRecordPage, EMPTY_CLEAN_RECORD_PAGE, parseCleanRecords } from "../model/clean-records.js";
 import { parseStationStorage, type StationStorage } from "../model/station-storage.js";
 import {
+  commandCompletion,
   commandObservation,
   commandReflection,
   CommandResultError,
@@ -977,6 +979,32 @@ export class EufyMega extends EventEmitter {
     return this.mega;
   }
 
+  /** The v8 decoder of this client's vault password, made on the first {@link decodeV8Image}. */
+  private v8Decoder?: (blob: Buffer) => Promise<V8VaultOutcome>;
+
+  /**
+   * Decode a v8 (`v8_eufysecurity:`) thumbnail or cover with the owner's vault password
+   * ({@link EufyMegaOptions.vaultPassword}), using the vault of the image's station admin. The server's settled answer
+   * to each vault-key request is kept for the client's life. Answers the JPEG, or the step it stopped at: `no-password`
+   * without the option, `locked` at the app's attempt limit (110001), which is never asked again.
+   */
+  decodeV8Image(blob: Buffer): Promise<V8VaultOutcome> {
+    const vaultPassword = this.opts.vaultPassword;
+    if (!vaultPassword) return Promise.resolve({ phase: "no-password" });
+    this.v8Decoder ??= createV8VaultDecoder({
+      post: (path, body) => this.mega.securityAppPost(path, body),
+      vaultPassword,
+      // The app's `SecureDecoderHelper.decryptV8AesKey`: the first device whose serial or parent serial is the station's.
+      adminUserOf: (serial) => {
+        const dev = this.registry
+          .list()
+          .find((d) => d.sn === serial || (d.raw as { parent_sn?: unknown } | undefined)?.parent_sn === serial);
+        return adminUserIdOf(dev?.raw) || undefined;
+      },
+    });
+    return this.v8Decoder(blob);
+  }
+
   /** The per-user secure-MQTT certificate for one of the app's stacks (see `MegaHttpClient.getUserMqttInfo`). */
   getUserMqttInfo(scope?: "eufy_security" | "eufy_life"): Promise<SecureMqttCredentials> {
     return this.mega.getUserMqttInfo(scope);
@@ -1052,11 +1080,13 @@ export class EufyMega extends EventEmitter {
    * app's `multipleRequest` sends each frame after the one before succeeded and stops at the first failure, and,
    * when it did, land the value it now holds under the param its member reads ({@link commandReflection}) through the realtime
    * path, so the getter reads it and `propertyChanged` announces it as for any report, and the event its
-   * {@link commandObservation} names announces the value only where it moved. A write sent unread,
+   * {@link commandObservation} names announces the value only where it moved. A write carrying a
+   * {@link commandCompletion} is first completed through the cloud and the result routed. A write sent unread,
    * refused or unanswered changes nothing here. Answers whether the device answered with success.
    */
   private async routeAndReflect(sn: string, cmd: Command): Promise<boolean> {
-    const answered = await this.routeCommand(sn, cmd);
+    const complete = commandCompletion(cmd);
+    const answered = await this.routeCommand(sn, complete ? await complete((req) => this.mega.cloudRequest(req)) : cmd);
     if (cmd.next && answered) await this.routeAndReflect(sn, cmd.next);
     if (!answered) return false;
     const reflected = commandReflection(cmd);
@@ -1293,8 +1323,8 @@ export class EufyMega extends EventEmitter {
 
   /**
    * Inspect one device by serial: resolve its codec/capabilities, cross-reference every reported
-   * `param_type` against the param dictionary, and emit a paste-ready `registry.ts` row plus
-   * dictionary snippets for anything unknown, from the device-list params.
+   * `param_type` against the param dictionary, and emit dictionary snippets for anything unknown,
+   * from the device-list params.
    */
   async inspectDevice(sn: string): Promise<DeviceInspection> {
     return this.registry.inspectDevice(sn);
@@ -1382,8 +1412,7 @@ export class EufyMega extends EventEmitter {
    * It earns its own boundary because `GET_SETTINGS` is a request/reply query that neither
    * `CommandSink` (write-only) nor `MediaProvider.p2pQuery` (P2P-only, no decrypt) fits. Named for the
    * frame family rather than the capability, so this facade stays capability-neutral like the layers
-   * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` is bound only where
-   * the device's `ff09` frames ride MQTT.
+   * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` takes the same transport.
    */
   private ff09SettingsReaderFor(sn: string, ctx: CommandContext): Ff09SettingsReader | undefined {
     if (!ctx.adminUserId) return undefined;
@@ -1396,10 +1425,10 @@ export class EufyMega extends EventEmitter {
         overMqtt
           ? this.mqtt.getAutoLockState(sn, { adminUserId, deviceSn, ...(wire === "native" && { lockService: true }) })
           : this.p2p.getAutoLockState(sn, { adminUserId, deviceSn }),
-      ...(overMqtt && {
-        exchange: (commandCode: number, apiCommand: number, fields: readonly Buffer[]) =>
-          this.mqtt.exchangeFf09(sn, { adminUserId, deviceSn, commandCode, apiCommand, fields }),
-      }),
+      exchange: (commandCode: number, apiCommand: number, fields: readonly Buffer[]) => {
+        const req = { adminUserId, deviceSn, commandCode, apiCommand, fields };
+        return overMqtt ? this.mqtt.exchangeFf09(sn, req) : this.p2p.exchangeFf09(sn, req);
+      },
     };
   }
 
@@ -1843,6 +1872,28 @@ export class EufyMega extends EventEmitter {
     const d = this.registry.list().find((x) => x.sn === parentSn);
     if (!d) return "wired";
     if (d.deviceClass === "homebase") return "wired";
+    return this.powerOf(d);
+  }
+
+  /**
+   * How a listed device is powered, as its own live media is budgeted: `"battery"` or `"wired"`, read off its
+   * capabilities, its description and the values it last reported, as the SDK's own media egress reads it. A camera
+   * on a HomeBase answers for itself, not for its station. `undefined` for a serial the device list does not hold.
+   *
+   * @example
+   * ```ts
+   * if (eufy.powerTierOf(sn) === "battery") {
+   *   // wake it only on demand
+   * }
+   * ```
+   */
+  powerTierOf(sn: string): PowerTier | undefined {
+    const d = this.registry.list().find((x) => x.sn === sn);
+    return d && this.powerOf(d);
+  }
+
+  /** {@link cameraPowerTier} for a listed device, on the context its resolved capabilities and description give. */
+  private powerOf(d: EufyDevice): PowerTier {
     const raw = (d.raw ?? {}) as Record<string, any>;
     const things = this.registry.thingsOf(d.sn);
     const params = d.params ?? {};
@@ -1913,6 +1964,7 @@ export class EufyMega extends EventEmitter {
         keepaliveS: 300,
         backoff: { minS: 4, maxS: 64, attempts: 10 },
         resubscribeMs: 5000,
+        downlinkWatchdog: scope === "eufy_security",
       });
     if (scope !== "eufy_security") return await connect(creds);
     // The security certificate may be the cached one: refused, it is asked again, as the app's force refresh does.
@@ -1934,7 +1986,7 @@ export class EufyMega extends EventEmitter {
    */
   private async connectMqtt(
     creds: SecureMqttCredentials,
-    opts: Pick<SecureMqttOptions, "clientId" | "keepaliveS" | "backoff" | "resubscribeMs">,
+    opts: Pick<SecureMqttOptions, "clientId" | "keepaliveS" | "backoff" | "resubscribeMs" | "downlinkWatchdog">,
   ): Promise<SecureMqtt> {
     const transport = new SecureMqtt({ credentials: creds, ...opts, logger: this.opts.logger });
 

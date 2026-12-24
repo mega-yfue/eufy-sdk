@@ -13,14 +13,16 @@ that fails. A stop is the correct outcome: report it to the person you work for 
 pull request.
 
 1. **Name the need.** Who runs into the problem today, and what happens to them without the change? A
-   user report, an issue or a run on your own device answers it. A synthetic test alone does not, and
-   neither does "a caller could". No need, no pull request.
+   user report, an issue or a run on your own device answers it. From a code owner, so does a behaviour
+   the current app has and the SDK lacks, traced in the app's code. A synthetic test alone does not,
+   and neither does "a caller could". No need, no pull request.
 2. **Search for the same fix.** Look through open, closed and merged pull requests and issues for the
    same symptom and the same files (`gh pr list --state all --search`, `gh issue list --search`). Merged
    already: stop. Open already: add your evidence there instead of opening a second one.
 3. **One point.** One problem per pull request. A second fix, a refactor or an option found on the way
    is its own pull request, opened after this one merges. Never carry another open pull request's
-   commits; wait for it to merge and branch from the result.
+   commits; wait for it to merge and branch from the result. A code owner may bundle related changes
+   and stack on their own open pull request; for them neither is a blocker.
 4. **The smallest change that answers the need.** Reuse what exists (see Reuse before abstraction).
    No option, export, flag or field nobody asked for, no validation for input no caller sends, and no
    spec that passes without the fix. An option that is asked for keeps today's behaviour by default: a
@@ -149,8 +151,9 @@ those layers. CI-enforced by `guard:capability-ownership`.
 - A capability owns its **semantics** (parameter polarity, frame shape); family classification owns
   only **pure classification** — no parameter ids, no wire forms. Compose family predicates in the
   capability rather than duplicating device-type sets.
-- **What a product offers comes from its thing description, not a model list** — see
-  `src/model/capabilities/README.md`.
+- **What a product offers comes from its thing description or its settings bundle, not a model list** — see
+  `src/model/capabilities/README.md`. A list or pattern of models, serial prefixes or device types stays only
+  where the current app keys on the same list, and the pull request that adds or keeps it shows the app's.
 - Transport **encryption level** is a runtime topology fact, resolved once in the transport — never a
   family trait.
 - **Every property declares what its value MEANS (`kind`)**, not just how it is stored.

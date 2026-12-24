@@ -16,6 +16,7 @@ import type {
   Command,
   Ff09Identity,
   AutoLockSnapshot,
+  Ff09Reply,
   MediaProvider,
   RecordingDownload,
   AacEncoder,
@@ -48,12 +49,16 @@ import {
   buildFf09QueryFrame,
   buildFf09AutolockSetFrame,
   buildFf09TlvFrame,
+  buildFf09CommandFrame,
   decryptFf09Frame,
   parseFf09SettingsResponse,
   decodeFf09AutoLockSnapshot,
   ff09ReplyKeyTime,
   ff09TransferPayload,
   CMD_TRANSFER_PAYLOAD,
+  type Ff09CommandFrameInput,
+  type Ff09Frame,
+  LOCK_COMMAND_CODE,
 } from "../ff09.js";
 import { P2PDataType, stationCloudAddresses } from "./codec.js";
 import { P2P_ENVELOPE } from "./envelope.js";
@@ -207,6 +212,9 @@ const NO_RECONNECT_PREFIXES = (
   "T8130 T8131 T8122 T8123 T8124 T8134 T8B00 T8170 T8171 T8173 T8790 T8214 T7401 T7400 T8510 T8520 T8500 T8501 " +
   "T8503 T8502 T8506 T8531 T85V0 T87B0 T87B1 T87B2 T87B3 T87B4 T87B5 T8150 T8151 T8152 T8153 T86P2 T8110 T8115 T814X"
 ).split(" ");
+
+/** The Wi-Fi bridge's serial prefix (`SnUtils.Z4`), whose session the app's `ESLWifiBridgeP2pReceiver` reads. */
+const WIFI_BRIDGE_PREFIX = "T8021";
 
 /**
  * How long a talkback waits for an audio frame, counted from the first frame of either kind its media session
@@ -519,7 +527,9 @@ export class P2PCommandRouter {
       waitedMs = Date.now() - t0;
       this.traceOnStation(
         session,
-        session.isConnected ? { phase: "session-connected", waitedMs } : { phase: "session-unreachable", waitedMs },
+        session.isConnected
+          ? { phase: "session-connected", waitedMs, ...session.peerPath }
+          : { phase: "session-unreachable", waitedMs },
       );
     }
     signal?.throwIfAborted();
@@ -635,18 +645,27 @@ export class P2PCommandRouter {
   }
 
   /**
-   * A frame from a station's session: a `P2P_SEQ` notify moves {@link keyedSeq} on, sets the station's
-   * {@link passThroughSeq} to its `seq_num` and resends the station's last pass-through of its `lock_cmd`, as the app's
-   * `ESLStationP2PService.onReceiveSquNum` does; then the client decodes it.
+   * A frame from a station's session. A `P2P_SEQ` notify moves {@link keyedSeq} on and, by the session's family as
+   * the app's `P2PReceiver` routes it, sets a counter of {@link eslSeq} and resends the pending command of its
+   * `lock_cmd` under it, on every notify naming it. From a Wi-Fi bridge (`ESLStationP2PService.onReceiveSquNum`) the
+   * counter is the bridge's and takes `seq_num`; from any other session (`ESLP2PService`) it is the payload's `dev_sn`
+   * (else the session's) and takes `seq_num + 1`. The bridge's `CMD_DOORLOCK_DATA_PASS_THROUGH` reply naming a
+   * `lock_cmd` ends that command's pending. Then the client decodes the frame.
    */
   private onStationFrame(stationSn: string, f: P2PFrame): void {
     const mark = keyedPayloadSeqMark(f.json);
+    const { lock_cmd: lockCmd, dev_sn: devSn } = (f.json?.payload ?? {}) as { lock_cmd?: unknown; dev_sn?: unknown };
     if (mark !== undefined) {
       this.keyedSeq = mark + 1;
-      this.passThroughSeq.set(stationSn, mark);
-      const lockCmd = (f.json!.payload as { lock_cmd?: unknown }).lock_cmd;
-      const resend = typeof lockCmd === "number" ? this.passThroughSent.get(stationSn)?.get(lockCmd) : undefined;
-      if (resend) void resend().catch((e) => this.reportError(e));
+      const bridge = stationSn.startsWith(WIFI_BRIDGE_PREFIX);
+      const sn = bridge || typeof devSn !== "string" ? stationSn : devSn;
+      this.eslSeq.set(sn, bridge ? mark : mark + 1);
+      const pending = typeof lockCmd === "number" ? this.eslSent.get(sn)?.get(lockCmd) : undefined;
+      if (pending && Date.now() - pending.at < P2PCommandRouter.KEYED_REPLY_MS) {
+        void pending.send().catch((e) => this.reportError(e));
+      }
+    } else if (f.json?.cmd === CommandType.CMD_DOORLOCK_DATA_PASS_THROUGH && typeof lockCmd === "number") {
+      this.eslSent.get(stationSn)?.delete(lockCmd);
     }
     this.deps.onFrame(stationSn, f);
   }
@@ -2209,33 +2228,38 @@ export class P2PCommandRouter {
     );
   }
 
-  /** The app's overtime for a lock command (`ESLAnkerP2PService.s`, 20 s). */
+  /** The app's overtime for a lock command (`ESLAnkerP2PService.s`, `ESLP2PService`, `ESLStationP2PService`, 20 s). */
   private static readonly KEYED_REPLY_MS = 20_000;
 
   /**
    * **`ff09-actuate` intent** — build the `ff09` AES-128-CBC frame ({@link buildFf09Frame}, shared with the
    * MQTT transport — see `transport/ff09.ts`) and dispatch it in the `1940` TRANSFER_PAYLOAD envelope
    * (`{apiCommand, lock_payload, seq_num, time}`) as a `set-payload` (1350), `mValue3=0`, on the lock's
-   * device channel. This is the P2P envelope; the capability module only supplies identity, never wire
-   * bytes and never the routing channel — that's re-resolved here from the device record.
+   * device channel, its `seq_num` the next one of the lock's own counter, behind a station too, and resent on a
+   * `P2P_SEQ` notify naming opcode 35 ({@link sendSequenced}), as the app's `ESLP2PService`. This is the P2P
+   * envelope; the capability module only supplies identity, never wire bytes and never the routing channel — that's
+   * re-resolved here from the device record.
    */
   private async sendFf09Actuate(sn: string, cmd: Ff09Identity): Promise<void> {
     const resolved = await this.resolveSession(sn);
-    const frame = buildFf09Frame({
-      engage: cmd.engage,
-      adminUserId: cmd.adminUserId,
-      username: cmd.username,
-      shortUserId: cmd.shortUserId,
-      deviceSn: cmd.deviceSn,
+    await this.sendSequenced(sn, LOCK_COMMAND_CODE.ON_OFF_LOCK, async (seqNum) => {
+      const frame = buildFf09Frame({
+        engage: cmd.engage,
+        adminUserId: cmd.adminUserId,
+        username: cmd.username,
+        shortUserId: cmd.shortUserId,
+        deviceSn: cmd.deviceSn,
+        seqNum,
+      });
+      await this.sendSetPayloadEnvelope(
+        sn,
+        CMD_TRANSFER_PAYLOAD,
+        ff09TransferPayload(frame),
+        resolved.channel,
+        0,
+        resolved,
+      );
     });
-    await this.sendSetPayloadEnvelope(
-      sn,
-      CMD_TRANSFER_PAYLOAD,
-      ff09TransferPayload(frame),
-      resolved.channel,
-      0,
-      resolved,
-    );
   }
 
   /** `payload` over `base.fields` of `sn`'s answer to query `base.query`, each field's default where the answer lacks it. */
@@ -2290,17 +2314,17 @@ export class P2PCommandRouter {
     return { lock_payload: frame.lockPayload, seq_num: seqNum, apiCommand: lock.apiCommand, time: frame.time };
   }
 
-  /** Per station, the last pass-through `seq_num` (`ESLSeqNumManager`); unseen, the clock in seconds. */
-  private readonly passThroughSeq = new Map<string, number>();
-  /** Per station, the last pass-through sent per `lock_cmd`, kept to be sent again on a `P2P_SEQ` notify. */
-  private readonly passThroughSent = new Map<string, Map<number, () => Promise<void>>>();
+  /** Per serial, the last `seq_num` (`ESLSeqNumManager`): a lock's for `ff09`, a station's for a pass-through. */
+  private readonly eslSeq = new Map<string, number>();
+  /** Per {@link eslSeq} serial, the pending command per `lock_cmd` and when it was first sent. */
+  private readonly eslSent = new Map<string, Map<number, { send: () => Promise<void>; at: number }>>();
 
   /**
    * **`doorlock-pass-through-actuate` intent** — `CMD_DOORLOCK_DATA_PASS_THROUGH` inside the
    * `CMD_SET_PAYLOAD` envelope, `mValue3=0`, on channel 0 of the station the lock is paired to, its
    * `payload` the sealed blob from {@link buildDoorlockPassThrough} keyed to that station and the
    * lock's member, as the app's `ESLStationP2PService.r` does. The blob carries the station's next
-   * {@link passThroughSeq}, and a `P2P_SEQ` notify naming its `lock_cmd` sends it again under the station's new one
+   * {@link eslSeq}, and a `P2P_SEQ` notify naming its `lock_cmd` sends it again under the station's new one
    * ({@link onStationFrame}). A station on firmware `2.1.2.2l_1.3` takes it AES-128-ECB. The key's admin id and the
    * TLV's short user id are the lock's member
    * (`ESLStationAesManager.a(AnkerAccountManager.e(lockSn), stationSn)`, read here off the lock's record, and
@@ -2320,9 +2344,7 @@ export class P2PCommandRouter {
         `door-lock pass-through: ${sn} has no 4-digit hex short_user_id, got ${JSON.stringify(cmd.shortUserId)}`,
       );
     }
-    const send = async () => {
-      const seqNum = (this.passThroughSeq.get(parentSn) ?? Math.trunc(Date.now() / 1000)) + 1;
-      this.passThroughSeq.set(parentSn, seqNum);
+    await this.sendSequenced(parentSn, LOCK_CMD_ON_OFF, async (seqNum) => {
       const blob = buildDoorlockPassThrough({
         engage: cmd.engage,
         adminUserId: memberAccountId(this.recordFor(sn)?.raw, this.deps.mega.auth?.userId),
@@ -2347,10 +2369,27 @@ export class P2PCommandRouter {
         resolved,
         true,
       );
-    };
-    const sent = this.passThroughSent.get(parentSn) ?? new Map<number, () => Promise<void>>();
-    this.passThroughSent.set(parentSn, sent.set(LOCK_CMD_ON_OFF, send));
-    await send();
+    });
+  }
+
+  /** `sn`'s next `seq_num` from its {@link eslSeq} (`ESLSeqNumManager`), unseen the clock in seconds plus one. */
+  private nextEslSeq(sn: string): number {
+    const seqNum = (this.eslSeq.get(sn) ?? Math.trunc(Date.now() / 1000)) + 1;
+    this.eslSeq.set(sn, seqNum);
+    return seqNum;
+  }
+
+  /**
+   * Sends `send` under `sn`'s next `seq_num` ({@link nextEslSeq}) and keeps it as `sn`'s pending `lockCmd`, sent
+   * again under the next number on every `P2P_SEQ` notify naming it ({@link onStationFrame}). The app keeps it until
+   * its lock screen closes (`recycle`); the SDK has no screen and keeps it for the command's overtime
+   * ({@link KEYED_REPLY_MS}) from the first send, or until a newer `lockCmd` for `sn` replaces it.
+   */
+  private async sendSequenced(sn: string, lockCmd: number, send: (seqNum: number) => Promise<void>): Promise<void> {
+    const next = () => send(this.nextEslSeq(sn));
+    const sent = this.eslSent.get(sn) ?? new Map<number, { send: () => Promise<void>; at: number }>();
+    this.eslSent.set(sn, sent.set(lockCmd, { send: next, at: Date.now() }));
+    await next();
   }
 
   /**
@@ -2358,6 +2397,9 @@ export class P2PCommandRouter {
    * giving up, counted from before the GET is sent.
    */
   private static readonly FF09_SETTINGS_GET_TIMEOUT_MS = 10000;
+
+  /** How long {@link exchangeFf09} waits for a reply: the default of a P2P request that states no timeout. */
+  private static readonly FF09_EXCHANGE_TIMEOUT_MS = 30000;
 
   /**
    * **`ff09-autolock` intent over P2P** — read-modify-write the T8531's auto-lock setting. The
@@ -2382,7 +2424,7 @@ export class P2PCommandRouter {
    *  2+3. Decrypt the reply, preserve the current delay (`a2`) + `A7`/`A8` passthrough values (`a4`/
    *     `a5`), and build the SET frame — the decrypt→read→rebuild shared with the MQTT sibling as
    *     `transport/ff09.ts`'s {@link buildFf09AutolockSetFrame} — then send it as `sendFf09Actuate` does,
-   *     resolving once sent ({@link sendAnswered}).
+   *     under the lock's next `seq_num` ({@link nextEslSeq}), resolving once sent ({@link sendAnswered}).
    */
   private async sendFf09Autolock(
     sn: string,
@@ -2396,7 +2438,7 @@ export class P2PCommandRouter {
     const resolved = await this.resolveSession(sn);
 
     // ── 1. GET current settings, matched back by keyTime (shared with getAutoLockState — see helper). ──
-    const getReply = await this.fetchFf09SettingsGetReply(sn, cmd, resolved);
+    const getReply = await this.awaitFf09Reply(sn, cmd, resolved);
 
     // ── 2+3. Decrypt the reply, preserve A7/A8 + delay, build the SET frame (shared with the MQTT
     //         sibling — see buildFf09AutolockSetFrame), then send it fire-and-forget. ──────────────
@@ -2411,7 +2453,7 @@ export class P2PCommandRouter {
     await this.sendSetPayloadEnvelope(
       sn,
       CMD_TRANSFER_PAYLOAD,
-      ff09TransferPayload(setFrame),
+      { ...ff09TransferPayload(setFrame), seq_num: this.nextEslSeq(sn) },
       resolved.channel,
       0,
       resolved,
@@ -2419,23 +2461,27 @@ export class P2PCommandRouter {
   }
 
   /**
-   * Shared GET-and-wait step behind both {@link sendFf09Autolock} (which reads to preserve A7/A8 across
-   * a write) and {@link getAutoLockState} (which reads for its own sake) — extracted so the two don't
-   * drift on the arm-before-send / listener-leak / keyTime-matching machinery. Arms a
-   * `session.on("data", …)` listener BEFORE sending the GET (same ordering as {@link p2pQuery}); the
+   * Shared send-and-wait step behind {@link sendFf09Autolock} (which reads to preserve A7/A8 across
+   * a write), {@link getAutoLockState} (which reads for its own sake) and {@link exchangeFf09} — extracted so
+   * they don't drift on the arm-before-send / listener-leak / keyTime-matching machinery. Sends `query`, the
+   * settings GET unless given another frame, under the lock's next `seq_num` ({@link nextEslSeq}), named `what` in
+   * the timeout error. Arms a
+   * `session.on("data", …)` listener BEFORE sending (same ordering as {@link p2pQuery}); the
    * `cleanup`/`onData`/`timer` are hoisted out of the Promise executor so the try/catch can tear the
    * listener down if the send itself throws (without it a send failure would leak `onData` on the
    * long-lived shared session for the full timeout window). Matches the reply by inner
-   * `cmd === CMD_TRANSFER_PAYLOAD` AND `payload.time` (a hex string live) equal to the GET's own
-   * keyTime. Throws if no matching reply arrives within {@link FF09_SETTINGS_GET_TIMEOUT_MS}.
+   * `cmd === CMD_TRANSFER_PAYLOAD` AND `payload.time` (a hex string live) equal to the frame's own
+   * keyTime. Throws if no matching reply arrives within `timeoutMs`.
    */
-  private async fetchFf09SettingsGetReply(
+  private async awaitFf09Reply(
     sn: string,
     cmd: { adminUserId: string; deviceSn: string },
     resolved: ResolvedSession,
+    query: Ff09Frame = buildFf09QueryFrame({ adminUserId: cmd.adminUserId, deviceSn: cmd.deviceSn }),
+    what = "settings GET",
+    timeoutMs = P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS,
   ): Promise<{ lockPayload: string; keyTime: number }> {
     const { session } = resolved;
-    const query = buildFf09QueryFrame({ adminUserId: cmd.adminUserId, deviceSn: cmd.deviceSn });
     let onData!: (f: P2PFrame) => void;
     let timer!: ReturnType<typeof setTimeout>;
     const cleanup = (): void => {
@@ -2457,14 +2503,14 @@ export class P2PCommandRouter {
       timer = setTimeout(() => {
         cleanup();
         resolve(undefined);
-      }, P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS);
+      }, timeoutMs);
       session.on("data", onData);
     });
     try {
       await this.sendSetPayloadEnvelope(
         sn,
         CMD_TRANSFER_PAYLOAD,
-        ff09TransferPayload(query),
+        { ...ff09TransferPayload(query), seq_num: this.nextEslSeq(sn) },
         resolved.channel,
         0,
         resolved,
@@ -2475,17 +2521,14 @@ export class P2PCommandRouter {
     }
     const getReply = await getReplyPromise;
     if (!getReply) {
-      throw new Error(
-        `fetchFf09SettingsGetReply(${sn}): no settings GET reply within ` +
-          `${P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS}ms.`,
-      );
+      throw new Error(`awaitFf09Reply(${sn}): no ${what} reply within ${timeoutMs}ms.`);
     }
     return getReply;
   }
 
   /**
    * **Read the T8531's current auto-lock settings over P2P** — the `Ff09SettingsReader` behind
-   * `dev.lock()?.getAutoLockState()`. A pure GET, no SET: reuses {@link fetchFf09SettingsGetReply} (the
+   * `dev.lock()?.getAutoLockState()`. A pure GET, no SET: reuses {@link awaitFf09Reply} (the
    * same GET step {@link sendFf09Autolock} runs internally to preserve A7/A8), then decrypts + decodes
    * fields `a1`-`a5` per `transport/ff09.ts`'s response tag map (`a1`=enabled, `a2`=delaySeconds,
    * `a3`=isSchedule, `a4`/`a5`=schedule start/end as raw `[hour,minute]` byte pairs — see
@@ -2493,7 +2536,7 @@ export class P2PCommandRouter {
    */
   async getAutoLockState(sn: string, cmd: { adminUserId: string; deviceSn: string }): Promise<AutoLockSnapshot> {
     const resolved = await this.resolveSession(sn);
-    const getReply = await this.fetchFf09SettingsGetReply(sn, cmd, resolved);
+    const getReply = await this.awaitFf09Reply(sn, cmd, resolved);
     return decodeFf09AutoLockSnapshot(
       parseFf09SettingsResponse(
         decryptFf09Frame({
@@ -2503,6 +2546,26 @@ export class P2PCommandRouter {
           deviceSn: cmd.deviceSn,
         }),
       ),
+    );
+  }
+
+  /**
+   * The `Ff09SettingsReader.exchange` implementation over P2P: one {@link buildFf09CommandFrame} frame on the
+   * device's session, its reply matched by keyTime ({@link awaitFf09Reply}) and answered decrypted.
+   */
+  async exchangeFf09(sn: string, req: Ff09CommandFrameInput): Promise<Ff09Reply> {
+    const resolved = await this.resolveSession(sn);
+    const what = `ff09 0x${req.commandCode.toString(16)}`;
+    const reply = await this.awaitFf09Reply(
+      sn,
+      req,
+      resolved,
+      buildFf09CommandFrame(req),
+      what,
+      P2PCommandRouter.FF09_EXCHANGE_TIMEOUT_MS,
+    );
+    return parseFf09SettingsResponse(
+      decryptFf09Frame({ ...reply, adminUserId: req.adminUserId, deviceSn: req.deviceSn }),
     );
   }
 

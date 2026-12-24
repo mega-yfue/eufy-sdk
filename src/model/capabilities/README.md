@@ -37,18 +37,17 @@ detection: {
   evidenceParams: [6090, 6210],
   // 2. Codec baseline — every device of these codecs has it (e.g. any camera has video).
   codecs: ["camera"],
-  // 3. Model/category/name regexes — a naming signal when the params aren't emitted yet.
+  // 3. Model/category/name regexes — only where the app keys on the same pattern.
   modelHints: [/pan.?tilt/i],
-  // 4. STATIC vendor table — DeviceType numbers that guarantee the feature. LAST RESORT, only
-  //    when there is no honest self-reported signal (Indoor-PT reports no PT param).
+  // 4. STATIC vendor table — DeviceType numbers, only where the app keys on the same list.
   deviceTypes: [31, 35, 111],
   // 5. Escape hatch — arbitrary logic. Must never throw.
   detect(rec, codec) { return false; },
 },
 ```
 
-Static and dynamic **coexist**: `ptz` detects SoloCam dynamically (preset params) and
-Indoor-PT statically (`deviceTypes`). All hardcoded id/type assignments live in the capability
+Static and dynamic **coexist**: `motion` detects a camera dynamically and the motion sensors
+statically (`deviceTypes`). All hardcoded id/type assignments live in the capability
 files — not in `classify.ts`/`registry.ts`. (`classify.ts` keeps only codec _routing_ — which
 wire protocol a `deviceType` speaks — a separate axis.)
 

@@ -126,13 +126,13 @@ function coerce(
 }
 
 /**
- * Whether two property manifests are the same for adoption purposes — compared on the fields a device
- * fact can change (name, writability, whether it was reported, and the per-model `enumValues`), not the
- * whole spec (its `decode` is a function, and paramType/kind never vary by context).
+ * Compare the fields that device facts can change. A newly reported alias can become the primary
+ * parameter even when the property name and reported status stay the same.
  */
 function sameManifest(a: readonly PropertySpec[], b: readonly PropertySpec[]): boolean {
   if (a.length !== b.length) return false;
-  const sig = (p: PropertySpec) => JSON.stringify([p.name, p.writable, p.reported ?? null, p.enumValues ?? null]);
+  const sig = (p: PropertySpec) =>
+    JSON.stringify([p.name, p.paramType, p.writable, p.reported ?? null, p.enumValues ?? null]);
   const bSigs = new Set(b.map(sig));
   return a.every((p) => bSigs.has(sig(p)));
 }
@@ -165,9 +165,9 @@ export class Device {
   name!: string;
   /** Model / T-code from the record ("T8410"), when known. */
   model?: string;
-  /** The model's display name ("Indoor Cam Pan & Tilt") — the product this unit is one of. */
+  /** The product this unit is one of, as the resolver names it: its T-code ("T8410"). */
   modelName!: string;
-  /** Which resolver tier produced the codec/caps. */
+  /** Which classifier produced the codec/caps. */
   source!: ResolvedDevice["source"];
 
   /** Fast capability lookup. */
@@ -330,7 +330,7 @@ export class Device {
     }
   }
 
-  /** Build a Device from a raw cloud record (runs the 3-tier resolver). */
+  /** Build a Device from a raw cloud record (runs the resolver). */
   static fromRecord(sn: string, rec: CloudRecord, logger: Logger = noopLogger): Device {
     const dev = new Device(sn, resolveDevice(rec), logger);
     dev.adoptIdentity(rec);
@@ -342,8 +342,7 @@ export class Device {
    * Take the unit's own identity — its name and model code — from the record.
    *
    * Separate from {@link resolveInto} because the resolver answers about the PRODUCT: it has no
-   * `device_name` to give, and re-running it must not replace "Dining room" with "Indoor Cam Pan &
-   * Tilt". Re-applied on every {@link reresolve} so a rename in the app lands on the next refresh.
+   * `device_name` to give, and re-running it must not replace "Dining room" with "T8410". Re-applied on every {@link reresolve} so a rename in the app lands on the next refresh.
    *
    * A record that omits a field is silent about it rather than asserting it went away — the same
    * reasoning that keeps {@link reresolve} from retracting a capability — so an omission keeps the last

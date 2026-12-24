@@ -10,7 +10,7 @@ import {
   wrapRtcPacket,
   type RtcPacket,
 } from "../packet.js";
-import { callBody, sdpInfo } from "../call.js";
+import { callBody, callBodyHead, sdpInfo } from "../call.js";
 import { RtcSignalClient } from "../signal-client.js";
 
 const SN = "T8000P0000000000";
@@ -44,9 +44,11 @@ describe("sdp_info", () => {
 describe("RtcSignalClient call", () => {
   let client: RtcSignalClient;
   let sent: { socket: Socket; p: RtcPacket }[];
+  let seq: number;
 
   beforeEach(() => {
     sent = [];
+    seq = 42;
     vi.spyOn(Socket.prototype, "send").mockImplementation(function (this: Socket, msg: unknown) {
       sent.push({ socket: this, p: parseRtcDatagram(msg as Buffer)! });
     } as never);
@@ -60,9 +62,9 @@ describe("RtcSignalClient call", () => {
     vi.restoreAllMocks();
   });
 
-  /** A station packet of `kind` on the call body of `uuid`, its attach JSON (or that text) under the session key. */
+  /** A station packet of `kind`, the next seq, on the call body of `uuid`, its attach JSON (or that text) under the session key. */
   function station(socket: Socket, kind: number, status: number, uuid: string, json?: object | string, b13 = 6) {
-    const h = rtcHeader({ kind, sn: SN, seq: 42, route: 9, ts: TS });
+    const h = rtcHeader({ kind, sn: SN, seq: seq++, route: 9, ts: TS });
     h[13] = b13;
     h[14] = status ? 1 : 0;
     h.writeUInt16LE(status, 16);
@@ -175,6 +177,18 @@ describe("RtcSignalClient call", () => {
     expect(ok.p.body).toEqual(body);
   });
 
+  it("acks a repeat of a station INFO's seq once with the body head on the signalling socket, reading it no further", async () => {
+    const { uuid } = client.call(6);
+    const socket = sent[0]!.socket;
+    const body = station(socket, 4, 0, uuid, { candidate: "candidate:1 1 udp 1 192.0.2.10 50000 typ host" });
+    seq--;
+    station(socket, 4, 0, uuid, { candidate: "candidate:1 1 udp 1 192.0.2.10 50000 typ host" });
+    await new Promise((r) => setTimeout(r, 20));
+    const oks = sent.filter((s) => s.p.header.readUInt16LE(4) === 4);
+    expect(oks.map((s) => s.socket === socket)).toEqual([true, false, true]);
+    expect(oks[1]!.p.body).toEqual(callBodyHead(body));
+  });
+
   it("reads an attach and sdp as cJSON does, and takes a later sdp after one that does not parse", () => {
     const { uuid } = client.call(6);
     const socket = sent[0]!.socket;
@@ -219,7 +233,7 @@ describe("RtcSignalClient call", () => {
       expect(lines.filter((l) => l.includes(secret))).toEqual([]);
   });
 
-  it("486 is busy and ends the repeat, socket open until the 5 s without Trying; 480 hangs up; byte 13 outside 4..8 deletes only the session", () => {
+  it("486 is busy and ends the repeat, socket open until the 5 s without Trying; byte 13 outside 4..8 deletes only the session", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     vi.setSystemTime(TS * 1000);
     const busy = vi.fn();
@@ -235,11 +249,8 @@ describe("RtcSignalClient call", () => {
     vi.advanceTimersByTime(4999);
     expect([busy.mock.calls, count(pm), close.mock.calls.length]).toEqual([[[a]], 1, 0]);
 
-    const b = client.call(5).uuid;
-    const priv1 = sent.at(-1)!.socket;
-    station(priv1, 2, 480, b);
-    vi.advanceTimersByTime(5000);
-    expect([hangup.mock.calls, count(priv1), close.mock.calls.length]).toEqual([[[b], [a]], 1, 1]);
+    vi.advanceTimersByTime(1);
+    expect([hangup.mock.calls, close.mock.calls.length]).toEqual([[[a]], 1]);
 
     const c = client.call(6).uuid;
     const pm2 = sent.at(-1)!.socket;
@@ -248,6 +259,28 @@ describe("RtcSignalClient call", () => {
     station(pm2, 2, 100, c, {});
     vi.advanceTimersByTime(5000);
     expect([busy.mock.calls.length, trying.mock.calls.length, count(pm2) - before > 5]).toEqual([1, 0, true]);
+  });
+
+  it("a 480 while logged in hangs that call up and logs in again; while logged out it is ignored", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    vi.setSystemTime(TS * 1000);
+    const hangup = vi.fn(() => client.loggedIn);
+    client.on("hangup", hangup);
+    const regs = () => sent.filter((s) => s.p.header.readUInt16LE(4) === 1).length;
+    const a = client.call(5).uuid;
+    const priv1 = sent.at(-1)!.socket;
+    station(priv1, 1, 200, a);
+    const b = client.call(6).uuid;
+    const pm = sent.at(-1)!.socket;
+    expect([client.loggedIn, regs()]).toEqual([true, 0]);
+
+    station(pm, 2, 480, b);
+    station(priv1, 2, 480, a);
+    expect([hangup.mock.calls, hangup.mock.results[0]!.value, regs()]).toEqual([[[b]], false, 1]);
+    station(priv1, 1, 200, a);
+    expect(client.loggedIn).toBe(true);
+    vi.advanceTimersByTime(20_000);
+    expect([hangup.mock.calls, regs()]).toEqual([[[b], [a]], 1]);
   });
 
   it("repeats the CALL unchanged every 500 ms in its first second, then every second, until 14 s, Trying or not", () => {

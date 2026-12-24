@@ -253,6 +253,32 @@ describe("siren capability module", () => {
       await expect(siren.acts.setAlarmTone!(3)).rejects.toThrow(/alarmTone: 3 is not a valid value/);
     });
 
+    it.each([
+      ["T9000", 10, { 0: 1, 50: 5, 76: 8, 100: 10 }],
+      ["T8030", 26, { 0: 1, 50: 13, 100: 26 }],
+    ])("sends a %s its alarm volume as a level on the 1..%i its description lists", async (model, max, levels) => {
+      const specs = { min: 1, max, step: 1 };
+      const things = parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: model },
+            properties: [{ identifier: "alarm_volume_value", data_type: { type: "int", specs } }],
+          },
+        ],
+      })[model]!;
+      const { acts, sent } = sirenOf({
+        channel: 0,
+        codec: "station",
+        deviceType: model === "T9000" ? DeviceType.STATION_9000 : DeviceType.HB3,
+        model,
+        capabilities: new Set(["siren"] as const),
+        paramIds: new Set([1281]),
+        things,
+      });
+      for (const percent of Object.keys(levels)) await acts.setAlarmVolume!(Number(percent));
+      expect(sent.map((c) => (c as { value: number }).value)).toEqual(Object.values(levels));
+    });
+
     it("previews a hub's alarm as the app's volume setting does, 2 s under the raw nick_name; none on a HomeBase 3", async () => {
       const hub = (model: string, nick: { nickName?: string } = { nickName: "someone" }): CommandContext => ({
         channel: 0,

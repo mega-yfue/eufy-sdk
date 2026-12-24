@@ -20,7 +20,7 @@
 # published by accident. Deriving from the ref removes the failure instead of checking for it.
 #
 # A prerelease branch takes the base version from its OWN NAME and appends a prerelease suffix
-# (`beta-1.2.3` → 1.2.3-beta.0, .1, … on each push). Nothing is committed back — the bump is local to
+# (`beta-1.2.3` → 1.2.3-beta.0, .1, … on each publish). Nothing is committed back — the bump is local to
 # the runner, so the branch name stays the single source of the base version and cannot drift from
 # package.json the way a committed bump would.
 #
@@ -44,7 +44,7 @@
 # publishing stops working — the failure looks like an auth error, not a config error.
 #
 # Nothing long-lived is stored in this repo, so there is no token to leak, rotate, or expire. It
-# requires npm ≥ 11.5.1, which Node 24.5.0 bundles and a step below asserts, and `id-token: write` in
+# requires npm ≥ 11.5.1, which Node 24.24.0 bundles and a step below asserts, and `id-token: write` in
 # the permissions block.
 #
 # A package's very first publish cannot use this path: npm has no way to pre-register a trusted
@@ -73,12 +73,22 @@ name: Release
 on:
   release:
     types: [published]
-  # Every push to a prerelease branch ships an installable X.Y.Z-beta.N, so a fix under review is
-  # something a consumer can pull rather than a commit they have to build.
+  # Every push to a prerelease branch that changes what the tarball is built from ships an installable
+  # X.Y.Z-beta.N, so a fix under review is something a consumer can pull rather than a commit they have
+  # to build. A push touching only docs, specs or `.github/` ships with the next one that does.
   push:
     branches:
       - beta-*.*.*
       - alpha-*.*.*
+    paths:
+      - "src/**"
+      - "!src/**/__tests__/**"
+      - "!src/**/*.spec.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "tsconfig.build.json"
+      - "scripts/bundle.mjs"
 
 # `contents: read` — the release notes are written by hand on the GitHub Release, not generated here.
 # `id-token: write` is npm's OIDC.
@@ -86,10 +96,14 @@ permissions:
   id-token: write
   contents: read
 
-# Never cancel an in-flight publish: a killed job can leave the registry half-updated.
+# Never cancel an in-flight publish: a killed job can leave the registry half-updated. `queue: max`
+# keeps up to 100 runs waiting in push order, where the default keeps one and cancels the rest, so
+# every merge gets its own beta. The group spans both jobs: a run's `announce` ends before the next
+# run's `publish` starts.
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   publish:
@@ -114,6 +128,9 @@ jobs:
     # A branch cannot reach `release` and a tag cannot reach `prerelease`: each environment's deployment
     # branch policy admits only its own refs, so the gate does not depend on this expression being
     # right.
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      name: ${{ steps.version.outputs.name }}
     environment:
       name: ${{ startsWith(github.ref, 'refs/heads/') && 'prerelease' || 'release' }}
       url: https://www.npmjs.com/package/@mega-yfue/eufy-sdk
@@ -123,11 +140,11 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.5.0
+          node-version: 24.24.0
           cache: npm
           registry-url: "https://registry.npmjs.org"
 
-      # OIDC trusted publishing needs npm >= 11.5.1, which Node 24.5.0 already bundles, so the release
+      # OIDC trusted publishing needs npm >= 11.5.1, which Node 24.24.0 already bundles, so the release
       # runs the same npm as CI.
       #
       # The assertion is the point of the step. An npm below the floor fails publishing as an
@@ -165,11 +182,17 @@ jobs:
       # registry rather than restarting at 0 on every push (see the header). Per-base and not from the
       # `beta` dist-tag, which one push to a different beta branch is enough to point elsewhere.
       #
+      #
+      # A commit already inside the newest beta (a run started out of push order, a re-run of an old
+      # one) takes that beta's number and skips the publish, so older code never ships over newer.
+      #
       # --no-git-tag-version keeps all of it local to the runner: nothing is committed or tagged.
       - name: Apply the prerelease version
+        id: bump
         if: steps.channel.outputs.tag != 'latest'
         env:
           TAG: ${{ steps.channel.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           base="${GITHUB_REF_NAME#*-}"
@@ -179,12 +202,23 @@ jobs:
           # `@latest`, which every published package has.
           #
           # A brand-new package prints an empty string rather than failing — hence the `|| true`.
-          versions="$(npm view "$name" versions --json 2>/dev/null || true)"
+          versions="$(npm view "$name" versions --json --prefer-online 2>/dev/null || true)"
 
           # Highest N among this base's prereleases on this channel; empty when there are none, which
           # `${n:--1} + 1` turns into the first, `.0`.
           n="$(printf '%s' "$versions" | tr -d '[]" ' | tr ',' '\n' \
             | sed -n "s/^${base//./\\.}-$TAG\.\([0-9]\{1,\}\)$/\1/p" | sort -n | tail -1)"
+
+          last="$base-$TAG.$n"
+          head="$([ -n "$n" ] && npm view "$name@$last" gitHead 2>/dev/null || true)"
+          # `ahead`: the newest beta's commit descends from this one.
+          case "$([ -n "$head" ] && gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$head" --jq .status || true)" in
+            ahead | identical)
+              npm version "$last" --no-git-tag-version --allow-same-version
+              echo "shipped=1" >> "$GITHUB_OUTPUT"
+              echo "$GITHUB_SHA is already in $last, not publishing"
+              exit 0 ;;
+          esac
 
           npm version "$base-$TAG.$(( ${n:--1} + 1 ))" --no-git-tag-version --allow-same-version
           echo "publishing $(npm pkg get version | tr -d '"') to the $TAG channel"
@@ -217,4 +251,87 @@ jobs:
         run: npm pack --dry-run
 
       - name: Publish to npmjs
-        run: npm publish --tag ${{ steps.channel.outputs.tag }} --provenance --access public
+        id: version
+        env:
+          SHIPPED: ${{ steps.bump.outputs.shipped }}
+        run: |
+          [ -n "$SHIPPED" ] || npm publish --tag ${{ steps.channel.outputs.tag }} --provenance --access public
+          echo "version=$(npm pkg get version | tr -d '"')" >> "$GITHUB_OUTPUT"
+          echo "name=$(npm pkg get name --workspaces=false | tr -d '"')" >> "$GITHUB_OUTPUT"
+
+  # Every pull request this version ships, whoever merged it, gets "Released in `X`." and the milestone
+  # X.Y.Z of its `beta-X.Y.Z`, and so does each open issue it closes, with `fix next release` (the issue
+  # stays open until the stable release). Its own job so the publish job never holds write access to
+  # pull requests. The range starts at the previous version's commit, not the push's `before`: a push
+  # that changes no runtime starts no run, and its pull requests ship here. A re-run skips what is
+  # already commented.
+  #
+  # The run then waits for npm to list the version, so the next run in the queue picks the next N.
+  # npm serves a version minutes after its publish; the comments go out first, so a timeout loses none.
+  #
+  # A stable release closes, with the same comment, each open issue labelled `fix next release` that a
+  # merged pull request of milestone X.Y.Z closes, then closes the milestone. Milestone, not a compare
+  # range: a stable range runs past the compare API's 250 commits.
+  announce:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+      V: ${{ needs.publish.outputs.version }}
+      PKG: ${{ needs.publish.outputs.name }}
+    steps:
+      - if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          body="Released in \`$V\`."
+          m=
+          if [[ "$GITHUB_REF_NAME" == beta-* ]]; then
+            M="${GITHUB_REF_NAME#beta-}"
+            m="$(gh api "repos/$R/milestones?state=all&per_page=100" --jq ".[] | select(.title == \"$M\") | .number")"
+            [ -n "$m" ] || m="$(gh api "repos/$R/milestones" -f title="$M" --jq .number)"
+          fi
+          # The newest earlier version npm already serves; none (a first prerelease): the head alone.
+          from=
+          for ((k = ${V##*.} - 1; k >= 0; k--)); do
+            from="$(npm view "$PKG@${V%.*}.$k" gitHead 2>/dev/null || true)"
+            [ -n "$from" ] && break
+          done
+          RANGE="${from:-$GITHUB_SHA}...$GITHUB_SHA"
+          for sha in $(gh api "repos/$R/compare/$RANGE" --jq '.commits[].sha'); do
+            gh api "repos/$R/commits/$sha/pulls" --jq '.[] | select(.merged_at) | .number'
+          done | sort -un | while read -r n; do
+            [ -z "$m" ] || gh api -X PATCH "repos/$R/issues/$n" -F milestone="$m" >/dev/null
+            gh pr view "$n" -R "$R" --json comments --jq '.comments[].body' | grep -q '^Released in' && continue
+            gh pr comment "$n" -R "$R" --body "$body"
+            for i in $(gh pr view "$n" -R "$R" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
+              [ "$(gh issue view "$i" -R "$R" --json state --jq .state)" = OPEN ] || continue
+              gh issue edit "$i" -R "$R" --add-label "fix next release"
+              gh issue comment "$i" -R "$R" --body "$body"
+            done
+          done
+          for _ in $(seq 60); do
+            npm view "$PKG" versions --json --prefer-online 2>/dev/null | grep -qF "\"$V\"" && exit 0
+            sleep 10
+          done
+          echo "::error::npm does not list $V after 10 min"
+          exit 1
+
+      - if: github.event_name == 'release'
+        run: |
+          set -euo pipefail
+          body="Released in \`$V\`."
+          for n in $(gh pr list -R "$R" --state merged -L 1000 --search "milestone:$V" --json number --jq '.[].number'); do
+            for i in $(gh pr view "$n" -R "$R" --json closingIssuesReferences --jq '.closingIssuesReferences[].number'); do
+              [ "$(gh issue view "$i" -R "$R" --json state,labels --jq '.state == "OPEN" and any(.labels[]; .name == "fix next release")')" = true ] || continue
+              gh issue comment "$i" -R "$R" --body "$body"
+              gh issue edit "$i" -R "$R" --remove-label "fix next release"
+              gh issue close "$i" -R "$R"
+            done
+          done
+          m="$(gh api "repos/$R/milestones?state=all&per_page=100" --jq ".[] | select(.title == \"$V\") | .number")"
+          [ -z "$m" ] || gh api -X PATCH "repos/$R/milestones/$m" -f state=closed >/dev/null
