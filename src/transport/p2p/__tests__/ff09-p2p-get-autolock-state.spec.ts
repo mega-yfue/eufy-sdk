@@ -166,13 +166,13 @@ describe("P2PCommandRouter.exchangeFf09", () => {
     expect(tlv.get(0xa3)?.toString("ascii")).toBe("1357");
   });
 
-  it("waits 30 s for the answer to a keypad add", async () => {
+  it("waits 30 s for the answer to any command", async () => {
     const { router } = makeRouter(Buffer.from("00a1020007", "hex"), { replyTo: 6012, delayMs: 25000 });
 
     const p = router.exchangeFf09(SN, {
       adminUserId: ADMIN,
       deviceSn: SN,
-      commandCode: 0x24,
+      commandCode: 0x2d,
       apiCommand: 6012,
       fields: [],
     });

@@ -2396,8 +2396,8 @@ export class P2PCommandRouter {
    */
   private static readonly FF09_SETTINGS_GET_TIMEOUT_MS = 10000;
 
-  /** The app gives a keypad add (`ff09` `0x24`) 30 s over P2P (research note `lock-keypad-passcodes`). */
-  private static readonly FF09_KEYPAD_ADD_TIMEOUT_MS = 30000;
+  /** How long {@link exchangeFf09} waits for a reply: the default of a P2P request that states no timeout. */
+  private static readonly FF09_EXCHANGE_TIMEOUT_MS = 30000;
 
   /**
    * **`ff09-autolock` intent over P2P** — read-modify-write the T8531's auto-lock setting. The
@@ -2554,8 +2554,14 @@ export class P2PCommandRouter {
   async exchangeFf09(sn: string, req: Ff09CommandFrameInput): Promise<Ff09Reply> {
     const resolved = await this.resolveSession(sn);
     const what = `ff09 0x${req.commandCode.toString(16)}`;
-    const timeoutMs = req.commandCode === 0x24 ? P2PCommandRouter.FF09_KEYPAD_ADD_TIMEOUT_MS : undefined;
-    const reply = await this.awaitFf09Reply(sn, req, resolved, buildFf09CommandFrame(req), what, timeoutMs);
+    const reply = await this.awaitFf09Reply(
+      sn,
+      req,
+      resolved,
+      buildFf09CommandFrame(req),
+      what,
+      P2PCommandRouter.FF09_EXCHANGE_TIMEOUT_MS,
+    );
     return parseFf09SettingsResponse(
       decryptFf09Frame({ ...reply, adminUserId: req.adminUserId, deviceSn: req.deviceSn }),
     );
