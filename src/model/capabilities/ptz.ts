@@ -180,17 +180,17 @@ const PRESET_EVIDENCE_PARAMS = [1029, 6090, 6091, 6092, 6210];
 const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"]);
 
 /**
- * Pan-tilt rotate as a transport-neutral {@link Command}. Wire command, sent during
- * live view: `{"commandType":6030,"data":{"cmd_type":1,"rotate_type":0..4,
- * "zoom":1.0}}` under the generic control wrapper `1700` on the camera channel. `cmd_type:1` =
- * move; `zoom` defaults to 1.0.
- *
- * Emitted as a `set-json` intent — the capability names only the param + payload; the transport
- * resolver picks the encryption level by topology (standalone → L1, HomeBase → L2). A PT cam can be
- * either, so the level is NOT fixed here.
+ * Pan-tilt rotate as a transport-neutral {@link Command}: the frame the product's bundle builds for
+ * `ptz_action_control` (`cmd_type:1` = move, `zoom` the step, 1.0 by default), 1700/6030 on most cameras and
+ * 1350/6030 on the T8423. A product whose bundle has no such write gets the 1700 one,
+ * `{"cmd_type":1,"rotate_type":0..4,"zoom":1.0}` on the camera channel.
  */
 export function rotateCommand(direction: keyof typeof PTZ_ROTATE, ctx: CommandContext, zoom = 1.0): Command {
-  return setJson(PTZ_CMD.PTZ_ROTATE, { cmd_type: 1, rotate_type: PTZ_ROTATE[direction], zoom }, ctx);
+  const move = { cmdType: 1, rotateType: PTZ_ROTATE[direction], zoom };
+  return (
+    thingWrite("ptz_action_control", JSON.stringify(move), ctx) ??
+    setJson(PTZ_CMD.PTZ_ROTATE, { cmd_type: 1, rotate_type: move.rotateType, zoom }, ctx)
+  );
 }
 
 /**
