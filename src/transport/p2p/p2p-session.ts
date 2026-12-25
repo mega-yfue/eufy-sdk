@@ -17,7 +17,6 @@ import { EventEmitter } from "node:events";
 import dgram from "node:dgram";
 import { resolve4 } from "node:dns/promises";
 import { isIP } from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   constants,
   createECDH,
@@ -76,8 +75,6 @@ import { noopLogger, type Logger } from "../../core/logger.js";
 import {
   CMD_DATABASE,
   CMD_DATABASE_IMAGE,
-  DB_DAY_MAX_PAGES,
-  DB_DAY_PAGE_PAUSE_MS,
   DB_DAY_PAGE_ROWS,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
@@ -1680,24 +1677,24 @@ export class P2PSession extends EventEmitter {
    * starts from `start_id` 0, each later one from the oldest `record_id` of the page before, which it repeats.
    * The reply groups rows by table, and only the `history_record_info` group is answered.
    *
-   * `complete` is true once a page is shorter than asked or reaches the day before, and false when a page
-   * does not move back or {@link DB_DAY_MAX_PAGES} were read. A row at either end can belong to the
-   * neighbouring day. Rejects as {@link readDatabase} does, on any page; `timeoutMs` bounds each page's reply.
+   * The next page is asked as soon as one arrives. The read ends at a page shorter than asked or one that
+   * reaches the day before. A row at either end can belong to the neighbouring day. Rejects as
+   * {@link readDatabase} does, on any page, and on a page that does not move back; `timeoutMs` bounds each
+   * page's reply.
    */
   async readRecordDay(opts: {
     accountId?: string;
     day: string;
     timeoutMs?: number;
     signal?: AbortSignal;
-  }): Promise<{ rows: unknown[]; complete: boolean }> {
+  }): Promise<unknown[]> {
     const { accountId, day, timeoutMs, signal } = opts;
     const dayStart = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
     const next = new Date(Date.parse(dayStart) + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
     const rows: unknown[] = [];
     const seen = new Set<number>();
     let startId = 0;
-    for (let page = 0; page < DB_DAY_MAX_PAGES; page++) {
-      if (page) await sleep(DB_DAY_PAGE_PAUSE_MS, undefined, { signal });
+    for (;;) {
       const groups = (await this.readDatabase("history_record_info", {
         accountId,
         innerCmd: DB_QUERY.COMBINATION_WITH_AI,
@@ -1718,11 +1715,11 @@ export class P2PSession extends EventEmitter {
         seen.add(id);
         rows.push(row);
       }
-      if (got.length < DB_DAY_PAGE_ROWS || reachedDayBefore) return { rows, complete: true };
-      if (oldestId === Infinity || (startId && oldestId >= startId)) return { rows, complete: false };
+      if (got.length < DB_DAY_PAGE_ROWS || reachedDayBefore) return rows;
+      if (oldestId === Infinity || (startId && oldestId >= startId))
+        throw new Error(`readRecordDay: history_record_info page from record ${startId} did not move back`);
       startId = oldestId;
     }
-    return { rows, complete: false };
   }
 
   /**

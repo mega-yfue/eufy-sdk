@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { P2PSession } from "../p2p-session.js";
 
-vi.mock("node:timers/promises", () => ({ setTimeout: async () => undefined }));
-
 /**
  * `readDatabase` assembles a `CMD_DATABASE` reply into its rows.
  *
@@ -225,7 +223,7 @@ describe("P2PSession.readRecordDay", () => {
     const all = dayRows(120, 120);
     const { s, queries } = dated((startId) => all.filter((r) => !startId || r.record_id <= startId).slice(0, 50));
     const day = await s.readRecordDay({ accountId: "ADMIN-0000", day: "20260102" });
-    expect(day).toEqual({ rows: all, complete: true });
+    expect(day).toEqual(all);
     expect(queries.map((q) => q.start_id)).toEqual([0, 71, 22]);
     expect(queries[0]).toEqual({
       innerCmd: 10011,
@@ -246,7 +244,7 @@ describe("P2PSession.readRecordDay", () => {
 
   it("ranges the last day of a year to the first of the next, and answers an empty day", async () => {
     const { s, queries } = dated(() => []);
-    expect(await s.readRecordDay({ day: "20261231" })).toEqual({ rows: [], complete: true });
+    expect(await s.readRecordDay({ day: "20261231" })).toEqual([]);
     expect(queries).toHaveLength(1);
     expect(queries[0]).toMatchObject({ start_date: "20261231", end_date: "20270101" });
   });
@@ -254,20 +252,21 @@ describe("P2PSession.readRecordDay", () => {
   it("stops at a page that reaches the day before", async () => {
     const page = [...dayRows(100, 49), { record_id: 51, start_time: "2026-01-01 23:59:00" }];
     const { s, queries } = dated(() => page);
-    expect(await s.readRecordDay({ day: "20260102" })).toEqual({ rows: page, complete: true });
+    expect(await s.readRecordDay({ day: "20260102" })).toEqual(page);
     expect(queries).toHaveLength(1);
   });
 
-  it("answers an incomplete day when a page does not move back", async () => {
+  it("rejects when a page does not move back", async () => {
     const { s, queries } = dated(() => dayRows(100, 50));
-    expect(await s.readRecordDay({ day: "20260102" })).toEqual({ rows: dayRows(100, 50), complete: false });
+    await expect(s.readRecordDay({ day: "20260102" })).rejects.toThrow(/page from record 51 did not move back/);
     expect(queries).toHaveLength(2);
   });
 
-  it("answers an incomplete day at the page limit", async () => {
-    const { s, queries } = dated((startId) => dayRows(startId || 10_000, 50));
-    expect((await s.readRecordDay({ day: "20260102" })).complete).toBe(false);
-    expect(queries).toHaveLength(60);
+  it("asks every page a long day takes, with no cap", async () => {
+    const all = dayRows(5_000, 4_000);
+    const { s, queries } = dated((startId) => all.filter((r) => !startId || r.record_id <= startId).slice(0, 50));
+    expect(await s.readRecordDay({ day: "20260102" })).toHaveLength(4_000);
+    expect(queries.length).toBeGreaterThan(60);
   });
 
   it("rejects when the station refuses a page", async () => {

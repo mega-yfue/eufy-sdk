@@ -108,7 +108,6 @@ import type {
   RealtimePlaneReadiness,
   RealtimeReadiness,
   StationFace,
-  StationHistory,
   StationReadOptions,
   WaitForRealtimeOptions,
 } from "./types.js";
@@ -123,7 +122,6 @@ export type {
   RealtimePlaneReadiness,
   RealtimeReadiness,
   StationFace,
-  StationHistory,
   StationReadOptions,
   WaitForRealtimeOptions,
 } from "./types.js";
@@ -227,9 +225,6 @@ export interface EufyMega {
   off<E extends EufyMegaEvent>(event: E, listener: (...args: EufyMegaEventMap[E]) => void): this;
   emit<E extends EufyMegaEvent>(event: E, ...args: EufyMegaEventMap[E]): boolean;
 }
-
-/** Station models whose recording history {@link EufyMega.readStationHistory} reads by day. */
-const HISTORY_DAY_MODELS: ReadonlySet<string> = new Set(["T8030"]);
 
 /** Station models whose storage report {@link EufyMega.readStationStorage} reads. */
 const STORAGE_REPORT_MODELS: ReadonlySet<string> = new Set(["T8030"]);
@@ -2167,18 +2162,19 @@ export class EufyMega extends EventEmitter {
   }
 
   /**
-   * The rows a HomeBase 3's `history_record_info` table holds for one `day` (`yyyyMMdd`, station-local),
-   * read over its P2P session page by page. {@link readStationTable} answers that table's current day only.
+   * The rows a station's `history_record_info` table holds for one `day` (`yyyyMMdd`, station-local), read
+   * over its P2P session page by page. {@link readStationTable} answers that table's current day only.
    *
-   * A row at either end can belong to the neighbouring day. `opts.timeoutMs` bounds each page's reply;
-   * `opts.signal` ends the whole read. Rejects as {@link readStationTable} does, on a station on an RTC
-   * route, and on a station other than a T8030.
+   * Read on a station whose product description names inner cmd 10011 in `query_event_list_cmd`, as the app
+   * picks this read. A row at either end can belong to the neighbouring day. `opts.timeoutMs` bounds each
+   * page's reply; `opts.signal` ends the whole read. Rejects as {@link readStationTable} does, on a station on
+   * an RTC route, on a station whose description does not name 10011, and on a page that does not move back.
    */
-  async readStationHistory(stationSn: string, day: string, opts: StationReadOptions = {}): Promise<StationHistory> {
+  async readStationHistory(stationSn: string, day: string, opts: StationReadOptions = {}): Promise<unknown[]> {
     const { station, accountId, route } = await this.stationReadTarget("readStationHistory", stationSn);
     if (route) throw new Error(`readStationHistory: ${station} is an RTC station; its history is not read by day here`);
-    const model = this.registry.list().find((d) => d.sn === station)?.model;
-    if (!model || !HISTORY_DAY_MODELS.has(model)) throw new Error(`readStationHistory: ${station} is not a T8030`);
+    if (this.registry.thingDefault(station, "query_event_list_cmd") !== "10011")
+      throw new Error(`readStationHistory: ${station} does not read its history with cmd 10011`);
     await this.p2p.ensureStation(station, opts.signal);
     const session = this.p2p.getSessions().get(station);
     if (!session) throw new Error(`readStationHistory: no P2P session for ${station}`);
