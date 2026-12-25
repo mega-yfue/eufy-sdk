@@ -82,13 +82,14 @@ export type ZoomRegion = {
   orgZoom?: number;
 };
 
-/** One stored PTZ preset, as returned by `list`. Shape follows the app's
+/** One preset slot, stored or empty, as returned by `list`. Shape follows the app's
  * `query_preset_positions` reply `points[]`; fields beyond `id` vary by model, so the raw entry is
  * preserved. */
 export type PtzPreset = {
   /** The preset id used by `goto` / `delete`. */
   id: number;
-  /** The raw reply entry, for fields (name/thumbnail/coordinates) that vary by model. */
+  /** The raw reply entry, for fields (name/thumbnail/coordinates) that vary by model. `enable` is `0` on an
+   * empty slot. */
   raw: Record<string, unknown>;
 };
 
@@ -108,8 +109,8 @@ export type PtzPresetImage = {
  *
  * The `id`-taking write verbs are **fire-and-forget** (P2P sends no ack): referencing an empty slot is
  * a **silent no-op** — the camera ignores it and no error surfaces here. Only `save(id)` populates a
- * slot; `goto`/`preview`/`setDefault`/`delete` on an unpopulated `id` do nothing. Check `list?()` first
- * if the id might not exist.
+ * slot; `goto`/`preview`/`setDefault`/`delete` on an unpopulated `id` do nothing. Check the slot's
+ * `raw.enable` in `list?()` first if the id might not exist.
  */
 export type PtzPresetActions = {
   /** Move to the stored preset `id`. No-op if `id` isn't a saved preset (see the type note). */
@@ -126,7 +127,8 @@ export type PtzPresetActions = {
   setDefault(id: number): Promise<void>;
   /** Delete the stored preset `id`. No-op if `id` isn't a saved preset. */
   delete(id: number): Promise<void>;
-  /** List the stored presets. Present only when the device is bound to a live client, so call with `?.`. */
+  /** List every preset slot the camera has, empty ones included (`raw.enable` is `0`); the number of slots
+   * varies by model. Present only when the device is bound to a live client, so call with `?.`. */
   list?(opts?: { timeoutMs?: number }): Promise<PtzPreset[]>;
   /** Fetch preset `id`'s thumbnail. Present only when the device is bound to a live client, so call with
    * `?.`. Resolves `undefined` when the reply carried no image data — typically nothing stored for that
@@ -281,7 +283,7 @@ export function setDefaultPositionCommand(presetId: number, ctx: CommandContext)
 /**
  * Parse a `query_preset_positions` reply (`{points:[…]}`) into {@link PtzPreset}s. Mirrors the app's
  * `query_preset_positions_parse_payload`, which reads the reply's `points` array. The id field is
- * `index`; reply entries are `{index, enable, zoom, isdefault}` (8 slots, `enable:0` = empty). `id`/`value` are accepted as
+ * `index`; reply entries are `{index, enable, zoom, isdefault}`, one per slot (`enable:0` = empty). `id`/`value` are accepted as
  * fallbacks for other models; the full entry is preserved as `raw`.
  */
 export function parsePresetPoints(reply: Record<string, unknown> | undefined): PtzPreset[] {
