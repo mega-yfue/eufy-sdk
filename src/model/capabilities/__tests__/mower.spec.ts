@@ -83,6 +83,41 @@ describe("mower — reads", () => {
   });
 });
 
+describe("mower — verbs", () => {
+  /** The bytes of a sent control command past its random `seq` (field 1, a two-byte varint). */
+  const body = (value: string) => {
+    const bytes = Buffer.from(value, "base64");
+    expect(bytes[0]).toBe(0x08);
+    return bytes.subarray(3).toString("hex");
+  };
+
+  it("sends each control command as the settings bundle encodes it, on every mower", async () => {
+    for (const model of ["T280B", "T2801", "T2880", "T2880B"]) {
+      const { acts, sent } = bind<MowerActions>("mower", { ...mowerCtx(new Set()), model });
+      await acts.startMowing!();
+      await acts.pauseMowing!();
+      await acts.resumeMowing!();
+      await acts.returnToDock!();
+      const wire = sent.map((c) => c as unknown as { kind: string; dp: number; value: string });
+      expect(
+        wire.map((c) => [c.kind, c.dp, body(c.value)]),
+        model,
+      ).toEqual([
+        ["aiot-dp", 103, "10012a020801"],
+        ["aiot-dp", 105, ""],
+        ["aiot-dp", 106, ""],
+        ["aiot-dp", 103, ""],
+      ]);
+    }
+  });
+
+  it("are absent on a product whose bundle has no such write", () => {
+    const { acts } = bind<MowerActions>("mower", { ...mowerCtx(new Set()), model: "T0000" });
+    expect(acts.startMowing).toBeUndefined();
+    expect(acts.returnToDock).toBeUndefined();
+  });
+});
+
 describe("mower — inbound state", () => {
   it("keeps its own data points from a report and drops the rest", () => {
     const report = { 8: "100", 110: "45", 102: "Cg==", 5: "standby" };
