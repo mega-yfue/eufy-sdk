@@ -94,7 +94,6 @@ describe("mower — verbs", () => {
   it("sends each control command as the settings bundle encodes it, on every mower", async () => {
     for (const model of ["T280B", "T2801", "T2880", "T2880B"]) {
       const { acts, sent } = bind<MowerActions>("mower", { ...mowerCtx(new Set()), model });
-      await acts.startMowing!();
       await acts.pauseMowing!();
       await acts.resumeMowing!();
       await acts.returnToDock!();
@@ -103,7 +102,6 @@ describe("mower — verbs", () => {
         wire.map((c) => [c.kind, c.dp, body(c.value)]),
         model,
       ).toEqual([
-        ["aiot-dp", 103, "10012a020801"],
         ["aiot-dp", 105, ""],
         ["aiot-dp", 106, ""],
         ["aiot-dp", 103, ""],
@@ -113,7 +111,8 @@ describe("mower — verbs", () => {
 
   it("are absent on a product whose bundle has no such write", () => {
     const { acts } = bind<MowerActions>("mower", { ...mowerCtx(new Set()), model: "T0000" });
-    expect(acts.startMowing).toBeUndefined();
+    expect(acts.pauseMowing).toBeUndefined();
+    expect(acts.resumeMowing).toBeUndefined();
     expect(acts.returnToDock).toBeUndefined();
   });
 });

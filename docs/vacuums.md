@@ -240,7 +240,7 @@ See [Devices & capabilities](/devices) for how capability resolution works, and 
 ## Mowers
 
 The robot mowers (E15 T2880, E18 T2801, C15 T280B) carry the `mower` capability: its reads, and the
-verbs that start, pause, resume and dock it. The reads have no setter.
+verbs that pause, resume and dock it. The reads have no setter.
 
 ```ts
 const mower = dev.mower?.();
@@ -248,14 +248,12 @@ mower?.battery; // 0-100 %
 mower?.cutHeight; // 25-75 mm
 mower?.network; // "None" | "Wifi" | "Cellular"
 
-await mower?.startMowing?.();
 await mower?.pauseMowing?.();
 await mower?.resumeMowing?.();
 await mower?.returnToDock?.();
 ```
 
-`startMowing` mows the whole lawn from the beginning and drops an unfinished run's progress; `resumeMowing`
-carries on with a paused job. A resolved call means the cloud accepted the command, not that the mower moved:
+`resumeMowing` carries on with a paused job. A resolved call means the cloud accepted the command, not that the mower moved:
 it may still refuse, for rain or a low battery.
 
 | read                     | data point | kind          | meaning                             |

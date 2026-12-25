@@ -1,7 +1,6 @@
 import { pickDpParams } from "./access.js";
-import { bundleEntry, frameCommand, thingWrite, type BundleFrame } from "./bundle.js";
+import { bundleEntry, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
-import type { Command } from "../../core/contracts.js";
 import type { CapabilityModule, CommandContext } from "./types.js";
 
 /**
@@ -12,8 +11,8 @@ import type { CapabilityModule, CommandContext } from "./types.js";
  *
  * Only scalar data points are named here. The Raw ones (`robot_status` 107, `battery_status` 108,
  * `map_info` 113, …) are protobuf messages this module does not decode, the `*_control` commands 103-106
- * are written through the verbs of {@link MOWER_MEMBERS}, and 102 (`device_infomation`) and 142 (`gps_info`) carry the device's network
- * identity and position.
+ * are written through the verbs of {@link MOWER_MEMBERS}, and 102 (`device_infomation`) and 142 (`gps_info`)
+ * carry the device's network identity and position.
  * @internal
  */
 export const MOWER_DP = {
@@ -41,27 +40,14 @@ const MOWER_NETWORKS = ["None", "Wifi", "Cellular"] as const;
 /** The mower's network link (DP 134). */
 type MowerNetwork = (typeof MOWER_NETWORKS)[number];
 
-/**
- * The settings bundles' `ecl_mow_control_start_global_clean` with `restart` true: a protobuf `Start` of
- * `seq` (1), `mode` (2) `START_MODE_GLOBAL_CLEAN` and `global_clean` (5) `{restart: true}`. `restart` false
- * continues the last run's progress instead. The generated wire data has no row for this identifier.
- */
-const START_GLOBAL_CLEAN: BundleFrame = {
-  transport: "dp",
-  dp: 103,
-  value: "08fc2a10012a020801",
-  encoding: "hex",
-  template: { "1": "$seq" },
-};
-
-/** A mowing verb, present where the product's settings bundle writes the mower's control commands. */
-function mowVerb(command: (ctx: CommandContext) => Command | undefined, description: string) {
+/** A mowing verb: the frame the product's settings bundle builds for `identifier` with `input`, present where it has one. */
+function mowVerb(identifier: string, input: object, description: string) {
   return method(
     ({ ctx, sink }) =>
       (): Promise<void> =>
-        sink.dispatch(command(ctx)!),
+        sink.dispatch(thingWrite(identifier, JSON.stringify(input), ctx)!),
     description,
-    (ctx: CommandContext) => !!bundleEntry("ecl_mow_control_start_return", ctx)?.write,
+    (ctx: CommandContext) => !!bundleEntry(identifier, ctx)?.write,
   );
 }
 
@@ -207,24 +193,18 @@ export const MOWER_MEMBERS = {
     kind: "boolean",
     description: "Sparse-lawn optimisation on (DP 141, sparse_lawn_optimization). Read-only.",
   },
-  /** Mow the whole lawn from the beginning: an unfinished run's progress is dropped, not continued. */
-  startMowing: mowVerb(
-    (ctx) => frameCommand(START_GLOBAL_CLEAN, {}, ctx),
-    "Mow the whole lawn from the beginning, dropping an unfinished run's progress (DP 103, ecl_mow_control_start_global_clean, restart true).",
-  ),
   /** Pause the current job where the mower stands. */
-  pauseMowing: mowVerb(
-    (ctx) => thingWrite("ecl_mow_control_pause", "{}", ctx),
-    "Pause the current job (DP 105, ecl_mow_control_pause).",
-  ),
+  pauseMowing: mowVerb("ecl_mow_control_pause", {}, "Pause the current job (DP 105, ecl_mow_control_pause)."),
   /** Carry on with a paused job. */
   resumeMowing: mowVerb(
-    (ctx) => thingWrite("ecl_mow_control_resume", JSON.stringify({ ignore_rain_sensor: false }), ctx),
+    "ecl_mow_control_resume",
+    { ignore_rain_sensor: false },
     "Resume a paused job (DP 106, ecl_mow_control_resume).",
   ),
   /** Return to the base station. */
   returnToDock: mowVerb(
-    (ctx) => thingWrite("ecl_mow_control_start_return", JSON.stringify({ wait_condition: false }), ctx),
+    "ecl_mow_control_start_return",
+    { wait_condition: false },
     "Return to the base station (DP 103, ecl_mow_control_start_return).",
   ),
 } as const satisfies Members;
@@ -242,8 +222,7 @@ const MOWER_DP_IDS: readonly number[] = Object.values(MOWER_DP);
 export const MOWER: CapabilityModule = {
   capability: "mower",
   line: "clean",
-  description:
-    "Robot-mower state: battery, cutting height, settings and wear timers, and start, pause, resume and dock.",
+  description: "Robot-mower state: battery, cutting height, settings and wear timers, and pause, resume and dock.",
   members: MOWER_MEMBERS,
   properties: propertiesOf(MOWER_MEMBERS),
   /** Every robot mower: the products' descriptions and settings bundles share one data-point space. */
