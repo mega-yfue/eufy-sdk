@@ -58,14 +58,14 @@ await preset.delete(3); // remove preset 3
 | `save(id)`       | Save the camera's current position into slot `id` (create/overwrite).                                                                                  |
 | `setDefault(id)` | Make preset `id` the home position — sets the default to the preset the camera is parked on, so `preview(id)` and let the pan finish first (see note). |
 | `delete(id)`     | Remove preset `id`.                                                                                                                                    |
-| `list?()`        | List stored presets (live-only, see below).                                                                                                            |
+| `list?()`        | List every preset slot, stored or empty (live-only, see below).                                                                                        |
 | `image?(id)`     | Fetch preset `id`'s thumbnail (live-only, see below).                                                                                                  |
 
 ### Only `save` populates a slot — the rest are fire-and-forget
 
 Preset writes get no acknowledgement back, so referencing an **empty** slot is a **silent no-op**:
 `goto` / `preview` / `setDefault` / `delete` on an id that was never `save`d simply do nothing — no
-error surfaces. If the id might not exist, check `list?()` first.
+error surfaces. If the id might not exist, check its slot in `list?()` first (see below).
 
 `setDefault(id)` additionally sets the default to the preset the camera is **currently parked on** — so
 `preview(id)`, let the pan finish, then `setDefault(id)`. Sent with the camera elsewhere it has no effect.
@@ -76,14 +76,16 @@ error surfaces. If the id might not exist, check `list?()` first.
 to a live client** — call them with `?.`:
 
 ```ts
-const presets = (await ptz.preset().list?.()) ?? []; // [{ id, raw }, …]
-console.log(presets.map((p) => p.id)); // e.g. [0, 1, 3]
+const slots = (await ptz.preset().list?.()) ?? []; // [{ id, raw }, …], one per slot
+const stored = slots.filter((s) => s.raw.enable !== 0); // an empty slot reports enable 0
+console.log(stored.map((s) => s.id)); // e.g. [0, 1, 3]
 
 const thumb = await ptz.preset().image?.(3); // { index, data } — data is a base64 JPEG
 if (thumb) console.log(`${thumb.data.length} bytes`);
 ```
 
-`list()` returns `{ id, raw }` per preset (`raw` preserves any model-specific fields). `image()`
+`list()` returns `{ id, raw }` for **every slot the camera has, empty ones included** (`raw` preserves any
+model-specific fields). How many slots there are varies by model: a T8171 reports 8, a T8354 reports 10. `image()`
 returns `{ index, data }` with the thumbnail as a base64 JPEG; a very large thumbnail may not come
 back over the live channel yet — treat an empty result as "not available".
 
