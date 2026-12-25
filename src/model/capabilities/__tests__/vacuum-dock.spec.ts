@@ -9,6 +9,7 @@ import {
 } from "../vacuum-dock.js";
 import { thingWrite } from "../bundle.js";
 import { AIOT_ROBOTS } from "./aiot-robots.js";
+import { ALL_FUNCTIONS, describing } from "./clean-functions.js";
 import { bind } from "./bind.js";
 import { byteCodec, frame, int, sub } from "./proto-bytes.js";
 
@@ -41,7 +42,7 @@ describe("vacuum_dock — bound surface", () => {
       dryMops: "ecl_start_dry",
     } as const;
     for (const model of AIOT_ROBOTS) {
-      const ctx = dockCtx(model, "eufy_home");
+      const ctx = { ...dockCtx(model, "eufy_home"), things: ALL_FUNCTIONS };
       const { acts, sent } = bind<VacuumDockActions>("vacuum_dock", ctx);
       for (const [name, identifier] of Object.entries(VERBS)) {
         await acts[name as keyof typeof VERBS]!();
@@ -51,12 +52,29 @@ describe("vacuum_dock — bound surface", () => {
   });
 
   it("sends a Tuya robot its own bundle's frame, and offers nothing where it has none", async () => {
-    const { acts, sent } = bind<VacuumDockActions>("vacuum_dock", dockCtx("T2276", "eufy_home_tuya"));
+    const tuya = (model: string) =>
+      bind<VacuumDockActions>("vacuum_dock", { ...dockCtx(model, "eufy_home_tuya"), things: ALL_FUNCTIONS });
+    const { acts, sent } = tuya("T2276");
     await acts.emptyDust!();
     const dust = sent[0] as { dp: number; value: string };
     expect(dust.dp).toBe(126);
     expect(JSON.parse(Buffer.from(dust.value, "base64").toString())).toEqual({ dustCollect: { action: "START" } });
-    expect(bind<VacuumDockActions>("vacuum_dock", dockCtx("T2250", "eufy_home_tuya")).acts.emptyDust).toBeUndefined();
+    expect(tuya("T2250").acts.emptyDust).toBeUndefined();
+  });
+
+  it("offers each dock command only where the description sets its function", () => {
+    const offered = (functions?: object) => {
+      const things = functions && describing({ deviceHomePage: functions });
+      const { acts } = bind<VacuumDockActions>("vacuum_dock", { ...dockCtx("T2267", "eufy_home"), things });
+      return (["emptyDust", "washMops", "dryMops"] as const).filter((name) => acts[name]);
+    };
+    expect(offered()).toEqual([]);
+    expect(offered({ baseStationFunction: { dustCollection: false }, menuFunction: { dustCollection: true } })).toEqual(
+      ["emptyDust"],
+    );
+    expect(offered({ baseStationFunction: { dustCollection: true } })).toEqual(["emptyDust"]);
+    expect(offered({ baseStationFunction: { mopWash: true } })).toEqual(["washMops"]);
+    expect(offered({ baseStationFunction: { mopDry: true } })).toEqual(["dryMops"]);
   });
 
   it("dockState has a typed getter, and answers undefined without a bound codec", () => {

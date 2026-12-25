@@ -8,7 +8,7 @@ import { isAiotVacuum } from "../device-family.js";
 import { cleanVerb } from "./clean-verb.js";
 
 /** DP id for the Omni dock control (StationResponse/StationRequest, DP 173). */
-export const VACUUM_DOCK_DP = 173 as const;
+const VACUUM_DOCK_DP = 173 as const;
 
 /**
  * DP id carrying `DeviceInfo` (DP 169) — the robot's own identity, with the dock's nested inside it.
@@ -260,6 +260,7 @@ export const VACUUM_DOCK_MEMBERS = {
     "ecl_start_dust_collection",
     () => ({ isOpen: true }),
     "Empty the dust bin (DP 173 StationRequest.manual_cmd.go_collect_dust; the bundle's ecl_start_dust_collection on Tuya).",
+    ["deviceHomePage.baseStationFunction.dustCollection", "deviceHomePage.menuFunction.dustCollection"],
   ),
   /** Wash the mops in the dock — `StationRequest.manual_cmd.go_selfcleaning` (DP 173), or the bundle's `ecl_start_mop_washing`. */
   washMops: cleanVerb(
@@ -267,6 +268,7 @@ export const VACUUM_DOCK_MEMBERS = {
     "ecl_start_mop_washing",
     () => ({ isOpen: true }),
     "Wash the mops (DP 173 StationRequest.manual_cmd.go_selfcleaning; the bundle's ecl_start_mop_washing on Tuya).",
+    ["deviceHomePage.baseStationFunction.mopWash"],
   ),
   /** Dry the mops in the dock — `StationRequest.manual_cmd.go_dry` (DP 173), or the bundle's `ecl_start_dry`. */
   dryMops: cleanVerb(
@@ -274,6 +276,7 @@ export const VACUUM_DOCK_MEMBERS = {
     "ecl_start_dry",
     () => ({ isOpen: true }),
     "Dry the mops (DP 173 StationRequest.manual_cmd.go_dry; the bundle's ecl_start_dry on Tuya).",
+    ["deviceHomePage.baseStationFunction.mopDry"],
   ),
   /**
    * Run the dock's full deep self-clean cycle — `StationRequest.manual_cmd.self_maintain`.
@@ -323,8 +326,8 @@ export const VACUUM_DOCK_MEMBERS = {
 /**
  * Bound Omni dock controls — the object returned by `dev.vacuumDock()`.
  *
- * `dockState` reads as a typed {@link DockActivity}. `emptyDust`, `washMops` and `dryMops` are present on AIoT
- * robots, and on Tuya ones whose bundle has the write.
+ * `dockState` reads as a typed {@link DockActivity}. `emptyDust`, `washMops` and `dryMops` are present
+ * where the product's description says its dock does them.
  */
 export type VacuumDockActions = Surface<typeof VACUUM_DOCK_MEMBERS>;
 

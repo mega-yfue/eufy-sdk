@@ -4,7 +4,7 @@ import type { AvailabilityContext, CapabilityModule, CommandContext } from "./ty
 import { asBool } from "../../core/util.js";
 import { rawDp, type RawDpWriter } from "../../core/raw-dp-writer.js";
 import { isAiotVacuum, isTuyaVacuum } from "../device-family.js";
-import { VACUUM_DOCK_DP, VACUUM_DOCK_INFO_SOURCE } from "./vacuum-dock.js";
+import { VACUUM_DOCK_INFO_SOURCE } from "./vacuum-dock.js";
 import { pickDpParams, aiotDp } from "./access.js";
 import { bundleEntry, thingRead } from "./bundle.js";
 import { cleanVerb } from "./clean-verb.js";
@@ -2726,15 +2726,15 @@ export const VACUUM_CLEAN_MEMBERS = {
   ),
   /**
    * Send the robot to the dock to wash its mops. Distinct from the dock's own `washMops`, which asks
-   * the STATION to run its cycle: this one moves the robot there first. Present once the robot has reported
-   * its dock (DP 173).
+   * the STATION to run its cycle: this one moves the robot there first. Present where the product's
+   * description says its dock washes mops.
    */
   startWashingMops: cleanVerb(
     () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GOWASH, nextModeCtrlSeq())),
     "ecl_go_wash",
     () => ({ seq: nextModeCtrlSeq() }),
     "Go and wash the mops (ModeCtrlRequest method 10 over DP 152; the bundle's ecl_go_wash on Tuya).",
-    VACUUM_DOCK_DP,
+    ["deviceHomePage.baseStationFunction.mopWash"],
   ),
   /**
    * Call off a mop-wash trip in progress.
@@ -2744,7 +2744,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     "ecl_stop_go_wash",
     () => ({ seq: nextModeCtrlSeq() }),
     "Stop washing the mops (ModeCtrlRequest method 17 over DP 152; the bundle's ecl_stop_go_wash on Tuya).",
-    VACUUM_DOCK_DP,
+    ["deviceHomePage.baseStationFunction.mopWash"],
   ),
   /**
    * Call off a return-to-dock in progress, leaving the robot where it is.
@@ -2871,6 +2871,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     "ecl_stop_smart_follow",
     () => ({ seq: nextModeCtrlSeq() }),
     "Stop smart-follow mode (ModeCtrlRequest method 18 over DP 152; the bundle's ecl_stop_smart_follow on Tuya).",
+    ["deviceSetting.eufyLab.eufyLabSmartFollow"],
   ),
   /** Start an auto-clean run: ModeCtrlRequest method 0 with one `AutoClean` pass (DP 152), or the bundle's `ecl_start_auto_clean`. */
   startCleaning: cleanVerb(

@@ -46,6 +46,7 @@ import {
 import { Device } from "../../device.js";
 import { thingWrite } from "../bundle.js";
 import { AIOT_ROBOTS } from "./aiot-robots.js";
+import { ALL_FUNCTIONS, describing } from "./clean-functions.js";
 import { bind } from "./bind.js";
 import { byteCodec, frame, int, str, sub, varint } from "./proto-bytes.js";
 
@@ -1456,10 +1457,12 @@ describe("DeviceInfo (DP 169) — a payload read across two capabilities", () =>
 
 describe("ModeCtrl verbs", () => {
   const AIOT = new Set([VACUUM_DP.POWER, VACUUM_DP.WORK_STATUS]);
-  const DOCKED = new Set([...AIOT, 173]);
 
   it("keeps every verb no settings bundle confirms off the surface", () => {
-    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(undefined, "eufy_home", DOCKED));
+    const { acts } = bind<VacuumCleanActions>("vacuum_clean", {
+      ...fakeCtx(undefined, "eufy_home", AIOT),
+      things: ALL_FUNCTIONS,
+    });
     const a = acts as Record<string, unknown>;
     for (const name of ["startSpotClean", "startCruise", "startRemoteControl", "stopRemoteControl"]) {
       expect(a[name]).toBeUndefined();
@@ -1477,7 +1480,7 @@ describe("ModeCtrl verbs", () => {
       stopSmartFollow: "ecl_stop_smart_follow",
     } as const;
     for (const model of AIOT_ROBOTS) {
-      const ctx = fakeCtx(model, "eufy_home", DOCKED);
+      const ctx = { ...fakeCtx(model, "eufy_home", AIOT), things: ALL_FUNCTIONS };
       const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", ctx);
       for (const [name, identifier] of Object.entries(VERBS)) {
         await acts[name as keyof typeof VERBS]!();
@@ -1488,16 +1491,28 @@ describe("ModeCtrl verbs", () => {
     }
   });
 
-  it("offers the mop-wash trips only once the robot has reported its dock", () => {
-    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx("T2351", "eufy_home", AIOT));
-    expect(acts.startWashingMops).toBeUndefined();
-    expect(acts.stopWashingMops).toBeUndefined();
-    expect(acts.stopCleaning).toBeTypeOf("function");
+  it("offers the mop-wash trips and smart-follow only where the description sets their function", () => {
+    const on = (functions?: object) =>
+      bind<VacuumCleanActions>("vacuum_clean", {
+        ...fakeCtx("T2351", "eufy_home", new Set([...AIOT, 173])),
+        ...(functions && { things: describing(functions) }),
+      }).acts;
+    const wash = on({ deviceHomePage: { baseStationFunction: { mopWash: true } } });
+    expect(wash.startWashingMops).toBeTypeOf("function");
+    expect(wash.stopWashingMops).toBeTypeOf("function");
+    expect(wash.stopSmartFollow).toBeUndefined();
+    expect(on({ deviceSetting: { eufyLab: { eufyLabSmartFollow: true } } }).stopSmartFollow).toBeTypeOf("function");
+    for (const acts of [on(), on({ deviceHomePage: { baseStationFunction: { mopWash: false } } })]) {
+      expect(acts.startWashingMops).toBeUndefined();
+      expect(acts.stopWashingMops).toBeUndefined();
+      expect(acts.stopSmartFollow).toBeUndefined();
+      expect(acts.stopCleaning).toBeTypeOf("function");
+    }
   });
 
   it("sends a Tuya robot its own bundle's frame, and never a mapping pass", async () => {
     const tuya = (model: string) =>
-      bind<VacuumCleanActions>("vacuum_clean", fakeCtx(model, "eufy_home_tuya", new Set([173])));
+      bind<VacuumCleanActions>("vacuum_clean", { ...fakeCtx(model, "eufy_home_tuya"), things: ALL_FUNCTIONS });
     const { acts, sent } = tuya("T2276");
     await acts.stopCleaning!();
     await acts.stopReturnToDock!();
