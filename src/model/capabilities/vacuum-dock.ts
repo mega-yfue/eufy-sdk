@@ -201,8 +201,9 @@ const STATION_REQUEST_FIELD = {
  * Every one of these is the same two-level frame with a different inner field, so one builder serves
  * them all and each member names only its command.
  *
- * `emptyDust`, `washMops` and `dryMops` send the bytes the products' settings bundles do. No bundle sends the
- * other commands, so the members built on those carry `unverified` and install no setter.
+ * `emptyDust`, `washMops` and `dryMops` send the bytes the products' settings bundles do. No bundle sends
+ * `SELF_MAINTAIN` or `GO_REMOVE_SCALE`, and the ones that send `GO_CUT_HAIR` do so for
+ * `ecl_start_self_cleaning`, so the members built on those three carry `unverified` and install no setter.
  * @internal
  */
 export function encodeStationCommand(command: number): string {
