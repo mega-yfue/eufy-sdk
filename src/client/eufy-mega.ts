@@ -2162,6 +2162,26 @@ export class EufyMega extends EventEmitter {
   }
 
   /**
+   * The rows a station's `history_record_info` table holds for one `day` (`yyyyMMdd`, station-local), read
+   * over its P2P session page by page. {@link readStationTable} answers that table's current day only.
+   *
+   * Read on a station whose product description names inner cmd 10011 in `query_event_list_cmd`, as the app
+   * picks this read. A row at either end can belong to the neighbouring day. `opts.timeoutMs` bounds each
+   * page's reply; `opts.signal` ends the whole read. Rejects as {@link readStationTable} does, on a station on
+   * an RTC route, on a station whose description does not name 10011, and on a page that does not move back.
+   */
+  async readStationHistory(stationSn: string, day: string, opts: StationReadOptions = {}): Promise<unknown[]> {
+    const { station, accountId, route } = await this.stationReadTarget("readStationHistory", stationSn);
+    if (route) throw new Error(`readStationHistory: ${station} is an RTC station; its history is not read by day here`);
+    if (this.registry.thingDefault(station, "query_event_list_cmd") !== "10011")
+      throw new Error(`readStationHistory: ${station} does not read its history with cmd 10011`);
+    await this.p2p.ensureStation(station, opts.signal);
+    const session = this.p2p.getSessions().get(station);
+    if (!session) throw new Error(`readStationHistory: no P2P session for ${station}`);
+    return session.readRecordDay({ accountId, day, ...opts });
+  }
+
+  /**
    * One image stored on a station on an RTC route, by the on-station path a table row names
    * (`thumb_path`, …), read over the station's data channel.
    *

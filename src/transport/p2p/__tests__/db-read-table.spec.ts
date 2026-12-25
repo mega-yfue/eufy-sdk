@@ -199,6 +199,84 @@ describe("P2PSession.readDatabase", () => {
   });
 });
 
+/** `count` rows of 2026-01-02, the newest `record_id` first. */
+const dayRows = (newestId: number, count: number): { record_id: number; start_time: string }[] =>
+  Array.from({ length: count }, (_, i) => ({ record_id: newestId - i, start_time: "2026-01-02 12:00:00" }));
+
+/** A session answering each dated query with the rows `page` gives for its `start_id`. */
+function dated(page: (startId: number) => unknown[]) {
+  const s = session();
+  const queries: Record<string, unknown>[] = [];
+  vi.spyOn(s, "queryDatabase").mockImplementation((_table, opts = {}) => {
+    queries.push({ innerCmd: opts.innerCmd, accountId: opts.accountId, ...opts.query });
+    const data = [
+      { table_name: "event_person_list", payload: [{ record_id: 1, person_id: 9 }] },
+      { table_name: "history_record_info", payload: page(Number(opts.query?.start_id)) },
+    ];
+    queueMicrotask(() => chunk(s, JSON.stringify({ mIntRet: 0, data })));
+  });
+  return { s, queries };
+}
+
+describe("P2PSession.readRecordDay", () => {
+  it("pages back from the oldest record id, answering the row a page repeats once", async () => {
+    const all = dayRows(120, 120);
+    const { s, queries } = dated((startId) => all.filter((r) => !startId || r.record_id <= startId).slice(0, 50));
+    const day = await s.readRecordDay({ accountId: "ADMIN-0000", day: "20260102" });
+    expect(day).toEqual(all);
+    expect(queries.map((q) => q.start_id)).toEqual([0, 71, 22]);
+    expect(queries[0]).toEqual({
+      innerCmd: 10011,
+      accountId: "ADMIN-0000",
+      count: 50,
+      start_date: "20260102",
+      end_date: "20260103",
+      start_id: 0,
+      end_id: 1,
+      flag: 0,
+      need_ai: 1,
+      res_unzip: 1,
+      update_time: "0",
+      start_time: "0",
+      alarm_id: "",
+    });
+  });
+
+  it("ranges the last day of a year to the first of the next, and answers an empty day", async () => {
+    const { s, queries } = dated(() => []);
+    expect(await s.readRecordDay({ day: "20261231" })).toEqual([]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toMatchObject({ start_date: "20261231", end_date: "20270101" });
+  });
+
+  it("stops at a page that reaches the day before", async () => {
+    const page = [...dayRows(100, 49), { record_id: 51, start_time: "2026-01-01 23:59:00" }];
+    const { s, queries } = dated(() => page);
+    expect(await s.readRecordDay({ day: "20260102" })).toEqual(page);
+    expect(queries).toHaveLength(1);
+  });
+
+  it("rejects when a page does not move back", async () => {
+    const { s, queries } = dated(() => dayRows(100, 50));
+    await expect(s.readRecordDay({ day: "20260102" })).rejects.toThrow(/page from record 51 did not move back/);
+    expect(queries).toHaveLength(2);
+  });
+
+  it("asks every page a long day takes, with no cap", async () => {
+    const all = dayRows(5_000, 4_000);
+    const { s, queries } = dated((startId) => all.filter((r) => !startId || r.record_id <= startId).slice(0, 50));
+    expect(await s.readRecordDay({ day: "20260102" })).toHaveLength(4_000);
+    expect(queries.length).toBeGreaterThan(60);
+  });
+
+  it("rejects when the station refuses a page", async () => {
+    const s = session();
+    const read = s.readRecordDay({ day: "20260102" });
+    chunk(s, JSON.stringify({ mIntRet: -6006, data: [] }));
+    await expect(read).rejects.toThrow("history_record_info refused: -6006");
+  });
+});
+
 /** Deliver a decoded `CMD_NOTIFY_PAYLOAD`-or-other frame, as `handleFrame` would. */
 function frame(target: P2PSession, commandId: number, json: Record<string, unknown>): void {
   target.emit("data", { stationSn: STATION_SN, commandId, channel: 255, json });
