@@ -527,7 +527,9 @@ export class P2PCommandRouter {
       waitedMs = Date.now() - t0;
       this.traceOnStation(
         session,
-        session.isConnected ? { phase: "session-connected", waitedMs } : { phase: "session-unreachable", waitedMs },
+        session.isConnected
+          ? { phase: "session-connected", waitedMs, ...session.peerPath }
+          : { phase: "session-unreachable", waitedMs },
       );
     }
     signal?.throwIfAborted();
@@ -2396,6 +2398,9 @@ export class P2PCommandRouter {
    */
   private static readonly FF09_SETTINGS_GET_TIMEOUT_MS = 10000;
 
+  /** How long {@link exchangeFf09} waits for a reply: the default of a P2P request that states no timeout. */
+  private static readonly FF09_EXCHANGE_TIMEOUT_MS = 30000;
+
   /**
    * **`ff09-autolock` intent over P2P** — read-modify-write the T8531's auto-lock setting. The
    * P2P sibling of `MqttCommandRouter.dispatchFf09Autolock`; same GET-then-SET shape, same `ff09`
@@ -2466,7 +2471,7 @@ export class P2PCommandRouter {
    * listener down if the send itself throws (without it a send failure would leak `onData` on the
    * long-lived shared session for the full timeout window). Matches the reply by inner
    * `cmd === CMD_TRANSFER_PAYLOAD` AND `payload.time` (a hex string live) equal to the frame's own
-   * keyTime. Throws if no matching reply arrives within {@link FF09_SETTINGS_GET_TIMEOUT_MS}.
+   * keyTime. Throws if no matching reply arrives within `timeoutMs`.
    */
   private async awaitFf09Reply(
     sn: string,
@@ -2474,6 +2479,7 @@ export class P2PCommandRouter {
     resolved: ResolvedSession,
     query: Ff09Frame = buildFf09QueryFrame({ adminUserId: cmd.adminUserId, deviceSn: cmd.deviceSn }),
     what = "settings GET",
+    timeoutMs = P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS,
   ): Promise<{ lockPayload: string; keyTime: number }> {
     const { session } = resolved;
     let onData!: (f: P2PFrame) => void;
@@ -2497,7 +2503,7 @@ export class P2PCommandRouter {
       timer = setTimeout(() => {
         cleanup();
         resolve(undefined);
-      }, P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS);
+      }, timeoutMs);
       session.on("data", onData);
     });
     try {
@@ -2515,9 +2521,7 @@ export class P2PCommandRouter {
     }
     const getReply = await getReplyPromise;
     if (!getReply) {
-      throw new Error(
-        `awaitFf09Reply(${sn}): no ${what} reply within ${P2PCommandRouter.FF09_SETTINGS_GET_TIMEOUT_MS}ms.`,
-      );
+      throw new Error(`awaitFf09Reply(${sn}): no ${what} reply within ${timeoutMs}ms.`);
     }
     return getReply;
   }
@@ -2552,7 +2556,14 @@ export class P2PCommandRouter {
   async exchangeFf09(sn: string, req: Ff09CommandFrameInput): Promise<Ff09Reply> {
     const resolved = await this.resolveSession(sn);
     const what = `ff09 0x${req.commandCode.toString(16)}`;
-    const reply = await this.awaitFf09Reply(sn, req, resolved, buildFf09CommandFrame(req), what);
+    const reply = await this.awaitFf09Reply(
+      sn,
+      req,
+      resolved,
+      buildFf09CommandFrame(req),
+      what,
+      P2PCommandRouter.FF09_EXCHANGE_TIMEOUT_MS,
+    );
     return parseFf09SettingsResponse(
       decryptFf09Frame({ ...reply, adminUserId: req.adminUserId, deviceSn: req.deviceSn }),
     );
