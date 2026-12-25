@@ -39,8 +39,9 @@ async function main(): Promise<void> {
     const preset = ptz.preset();
     const id = process.argv[4] ? Number(process.argv[4]) : 1;
 
-    // Reads are live-only — guard with `?.`. `list()` returns [{ id, raw }].
-    const presets = (await preset.list?.()) ?? [];
+    // Reads are live-only — guard with `?.`. `list()` returns [{ id, raw }], one per slot; an empty slot
+    // reports `enable` 0.
+    const presets = ((await preset.list?.()) ?? []).filter((p) => p.raw.enable !== 0);
     console.log(`${presets.length} stored preset(s): ${presets.map((p) => p.id).join(", ") || "(none)"}`);
 
     console.log(`going to preset ${id} …`);
