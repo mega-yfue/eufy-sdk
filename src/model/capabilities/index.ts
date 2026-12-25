@@ -858,7 +858,7 @@ export interface DeviceActionMap {
   vacuumDock: VacuumDockActions;
   /** RoboVac suction: `level`, `boostIq`, `supportedLevels`; `setSuctionLevel`, `setBoostIq`. */
   suction: SuctionActions;
-  /** Robot mower (read-only): `battery`, `cutHeight`, `network`, `wifiSignal`, wear timers and settings. No write is captured. */
+  /** Robot mower: `battery`, `cutHeight`, `network`, `wifiSignal`, wear timers and settings, all read-only, and pause, resume and dock. */
   mower: MowerActions;
   /** RoboVac locate (find-robot beep): `locating`; `locate(on?)`. */
   locate: LocateActions;

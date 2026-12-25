@@ -1,6 +1,7 @@
 import { pickDpParams } from "./access.js";
-import { propertiesOf, type Members, type Surface } from "./members.js";
-import type { CapabilityModule } from "./types.js";
+import { bundleEntry, thingWrite } from "./bundle.js";
+import { method, propertiesOf, type Members, type Surface } from "./members.js";
+import type { CapabilityModule, CommandContext } from "./types.js";
 
 /**
  * Robot-mower Tuya **DP ids** — the E15's Tuya product schema (`thing.m.device.ref.info.list` v5.4,
@@ -9,9 +10,9 @@ import type { CapabilityModule } from "./types.js";
  * own data points are 101-146.
  *
  * Only scalar data points are named here. The Raw ones (`robot_status` 107, `battery_status` 108,
- * `map_info` 113, the `*_control` commands 103-106, …) are protobuf messages whose field layout no
- * source in hand states, and 102 (`device_infomation`) and 142 (`gps_info`) carry the device's network
- * identity and position.
+ * `map_info` 113, …) are protobuf messages this module does not decode, the `*_control` commands 103-106
+ * are written through the verbs of {@link MOWER_MEMBERS}, and 102 (`device_infomation`) and 142 (`gps_info`)
+ * carry the device's network identity and position.
  * @internal
  */
 export const MOWER_DP = {
@@ -39,12 +40,22 @@ const MOWER_NETWORKS = ["None", "Wifi", "Cellular"] as const;
 /** The mower's network link (DP 134). */
 type MowerNetwork = (typeof MOWER_NETWORKS)[number];
 
+/** A mowing verb: the frame the product's settings bundle builds for `identifier` with `input`, present where it has one. */
+function mowVerb(identifier: string, input: object, description: string) {
+  return method(
+    ({ ctx, sink }) =>
+      (): Promise<void> =>
+        sink.dispatch(thingWrite(identifier, JSON.stringify(input), ctx)!),
+    description,
+    (ctx: CommandContext) => !!bundleEntry(identifier, ctx)?.write,
+  );
+}
+
 /**
- * Every `mower` read, declared once.
+ * Every `mower` read and the mowing verbs, declared once.
  *
- * All read-only. Several of these data points are `rw` in the schema, but no write has been captured
- * against a mower, and the vendor app drives the mower through named pass-through commands rather than
- * by publishing these DPs, so no setter is installed.
+ * The reads have no setter. The verbs send the protobuf commands the product's settings bundle builds for
+ * its `ecl_mow_control_*` actions, with the rain sensor respected and no wait for start conditions.
  *
  * Exported but NOT published: each entry states its wire id, which the reference site does not carry.
  * @internal
@@ -182,22 +193,36 @@ export const MOWER_MEMBERS = {
     kind: "boolean",
     description: "Sparse-lawn optimisation on (DP 141, sparse_lawn_optimization). Read-only.",
   },
+  /** Pause the current job where the mower stands. */
+  pauseMowing: mowVerb("ecl_mow_control_pause", {}, "Pause the current job (DP 105, ecl_mow_control_pause)."),
+  /** Carry on with a paused job. */
+  resumeMowing: mowVerb(
+    "ecl_mow_control_resume",
+    { ignore_rain_sensor: false },
+    "Resume a paused job (DP 106, ecl_mow_control_resume).",
+  ),
+  /** Return to the base station. */
+  returnToDock: mowVerb(
+    "ecl_mow_control_start_return",
+    { wait_condition: false },
+    "Return to the base station (DP 103, ecl_mow_control_start_return).",
+  ),
 } as const satisfies Members;
 
 /**
- * Bound mower reads — the object returned by `dev.mower()`. Each getter is present only once the
- * mower has reported its data point.
+ * Bound mower reads and verbs — the object returned by `dev.mower()`. Each getter is present only once the
+ * mower has reported its data point, each verb where the product's settings bundle writes it.
  */
 export type MowerActions = Surface<typeof MOWER_MEMBERS>;
 
 /** The DP ids this capability keeps from an inbound report. */
 const MOWER_DP_IDS: readonly number[] = Object.values(MOWER_DP);
 
-/** `mower` — robot-mower state from its Tuya data points. */
+/** `mower` — robot-mower state from its Tuya data points, and the mowing verbs. */
 export const MOWER: CapabilityModule = {
   capability: "mower",
   line: "clean",
-  description: "Robot-mower state: battery, cutting height, settings and wear timers (read-only).",
+  description: "Robot-mower state: battery, cutting height, settings and wear timers, and pause, resume and dock.",
   members: MOWER_MEMBERS,
   properties: propertiesOf(MOWER_MEMBERS),
   /** Every robot mower: the products' descriptions and settings bundles share one data-point space. */
