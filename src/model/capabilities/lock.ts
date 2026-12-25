@@ -7,13 +7,14 @@ import { describeDevice } from "./access.js";
 import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext, InboundSignal } from "./types.js";
-import type {
-  Command,
-  CommandSink,
-  AutoLockSnapshot,
-  DeviceUserDirectory,
-  Ff09SettingsReader,
-  MediaProvider,
+import {
+  reflectCommand,
+  type Command,
+  type CommandSink,
+  type AutoLockSnapshot,
+  type DeviceUserDirectory,
+  type Ff09SettingsReader,
+  type MediaProvider,
 } from "../../core/contracts.js";
 
 /**
@@ -107,7 +108,10 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
       ]),
     );
   if (kind === "doorlock-pass-through-actuate") return sink.dispatch({ kind, ...identity });
-  if (kind === "keyed-payload-actuate") return sink.dispatch({ kind, adminUserId: ctx.adminUserId, ...identity });
+  if (kind === "keyed-payload-actuate")
+    return sink.dispatch(
+      reflectCommand({ kind, adminUserId: ctx.adminUserId, ...identity }, { param: 6000, raw: engage ? "4" : "3" }),
+    );
   return sink.dispatch({ kind, adminUserId: ctx.adminUserId!, ...identity });
 }
 
