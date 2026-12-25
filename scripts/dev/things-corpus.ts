@@ -243,7 +243,7 @@ export function bundleCodes(src: string): string[] {
 async function build(outDir: string, codes: string[]): Promise<void> {
   for (const d of ["things", "bundles"]) mkdirSync(join(outDir, d), { recursive: true });
   const { loginClient } = await import("../../examples/_client.ts");
-  const eufy = await loginClient();
+  const eufy = await loginClient({ autoRealtime: false });
   const mega = (eufy as unknown as { mega: import("../../src/index.js").MegaHttpClient }).mega;
   const corpus: Record<string, { updateTime: number; properties: Record<string, BundleProperty> }> = {};
   try {
