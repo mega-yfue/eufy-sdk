@@ -854,7 +854,7 @@ export interface DeviceActionMap {
   rtsp: RtspActions;
   /** RoboVac core state and controls: `power`, `activity` (WorkStatus), `volume`, `battery`, `cleanType`; `setPower`, `startCleaning`, `returnToDock`, `pauseCleaning`. */
   vacuumClean: VacuumCleanActions;
-  /** RoboVac Omni dock controls: `emptyDust`, `washMops`, `dryMops`; raw `dockState` unexposed until wire confirmed. */
+  /** RoboVac Omni dock controls: `emptyDust`, `washMops`, `dryMops`, and the `dockState` read. */
   vacuumDock: VacuumDockActions;
   /** RoboVac suction: `level`, `boostIq`, `supportedLevels`; `setSuctionLevel`, `setBoostIq`. */
   suction: SuctionActions;
