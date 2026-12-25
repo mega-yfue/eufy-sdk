@@ -44,7 +44,7 @@ live under the `preset()` sub-API:
 const preset = ptz.preset();
 
 await preset.goto(3); // move to stored preset 3
-await preset.preview(3); // move to it transiently (preview before committing)
+await preset.preview(3); // the same move, the app's step before setting the default
 await preset.save(3); // save the CURRENT position into slot 3 (create or overwrite)
 await preset.preview(3); // …then park on it before setting default (see note below)
 await preset.setDefault(3); // make preset 3 the home position
@@ -54,7 +54,7 @@ await preset.delete(3); // remove preset 3
 | Method           | What it does                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `goto(id)`       | Move to stored preset `id`.                                                                                                                            |
-| `preview(id)`    | Move to `id` transiently — the app's "preview before default" step.                                                                                    |
+| `preview(id)`    | Move to preset `id`, as `goto` does — the app's "preview before default" step.                                                                         |
 | `save(id)`       | Save the camera's current position into slot `id` (create/overwrite).                                                                                  |
 | `setDefault(id)` | Make preset `id` the home position — sets the default to the preset the camera is parked on, so `preview(id)` and let the pan finish first (see note). |
 | `delete(id)`     | Remove preset `id`.                                                                                                                                    |
