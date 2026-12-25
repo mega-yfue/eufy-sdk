@@ -5,9 +5,10 @@ import { rawDp } from "../../core/raw-dp-writer.js";
 import { propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule } from "./types.js";
 import { isAiotVacuum } from "../device-family.js";
+import { cleanVerb } from "./clean-verb.js";
 
 /** DP id for the Omni dock control (StationResponse/StationRequest, DP 173). */
-const VACUUM_DOCK_DP = 173 as const;
+export const VACUUM_DOCK_DP = 173 as const;
 
 /**
  * DP id carrying `DeviceInfo` (DP 169) — the robot's own identity, with the dock's nested inside it.
@@ -200,11 +201,8 @@ const STATION_REQUEST_FIELD = {
  * Every one of these is the same two-level frame with a different inner field, so one builder serves
  * them all and each member names only its command.
  *
- * **Reversed from the vendor's `station.proto`, NOT confirmed on a device.** Every member built on this
- * carries `unverified`, so no setter is installed and the frame ships as documentation rather than as a
- * callable control. An AIoT DP write is not refused by a router guard — it reaches the robot — and a
- * fire-and-forget write that is wrong looks exactly like success, so the frame being plausible is not
- * the bar. One `publishDps` capture per verb is what flips it.
+ * `emptyDust`, `washMops` and `dryMops` send the bytes the products' settings bundles do. No bundle sends the
+ * other commands, so the members built on those carry `unverified` and install no setter.
  * @internal
  */
 export function encodeStationCommand(command: number): string {
@@ -216,9 +214,7 @@ export function encodeStationCommand(command: number): string {
  *
  * DP 173 is confirmed in the `get_product_data_point` catalog (raw, rw) as `baseStation`. The read
  * side answers a typed {@link DockActivity} through {@link decodeDockActivity}. The write side
- * (`StationRequest`) is a different message on the same DP and is not confirmed on a device — those
- * members carry `unverified` with no `write` field, so no setter is installed and the intent path
- * throws rather than guessing a frame.
+ * (`StationRequest`) is a different message on the same DP.
  * @internal
  */
 export const VACUUM_DOCK_MEMBERS = {
@@ -257,49 +253,27 @@ export const VACUUM_DOCK_MEMBERS = {
       "What the dock is currently doing, from StationStatus (DP 173 baseStation, Raw protobuf) — " +
       "mop washing/drying/descaling, dust collection, water transfer, disinfectant or hair cutting.",
   },
-  /**
-   * Empty the dust bin into the dock. Write side of DP 173 — `StationRequest.manual_cmd.go_collect_dust`.
-   *
-   * The frame is built and reviewable; the member stays `unverified`, so no setter is installed and
-   * the intent path refuses it. What is missing is a capture, not the message shape.
-   */
-  emptyDust: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DOCK_DP, encodeStationCommand(STATION_REQUEST_FIELD.GO_COLLECT_DUST)),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Empty the dust bin (DP 173 StationRequest.manual_cmd.go_collect_dust). Frame reversed from the vendor proto; unverified until captured on a device.",
-  },
-  /**
-   * Wash the mops in the dock — `StationRequest.manual_cmd.go_selfcleaning`. Same standing as
-   * {@link VACUUM_DOCK_MEMBERS.emptyDust}: frame built, not yet captured, so no setter is installed.
-   */
-  washMops: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DOCK_DP, encodeStationCommand(STATION_REQUEST_FIELD.GO_SELFCLEANING)),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Wash the mops (DP 173 StationRequest.manual_cmd.go_selfcleaning). Frame reversed from the vendor proto; unverified until captured on a device.",
-  },
-  /**
-   * Dry the mops in the dock — `StationRequest.manual_cmd.go_dry`. Frame built, not yet captured.
-   */
-  dryMops: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DOCK_DP, encodeStationCommand(STATION_REQUEST_FIELD.GO_DRY)),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Dry the mops (DP 173 StationRequest.manual_cmd.go_dry). Frame reversed from the vendor proto; unverified until captured on a device.",
-  },
+  /** Empty the dust bin into the dock — `StationRequest.manual_cmd.go_collect_dust` (DP 173), or the bundle's `ecl_start_dust_collection`. */
+  emptyDust: cleanVerb(
+    () => aiotDp(VACUUM_DOCK_DP, encodeStationCommand(STATION_REQUEST_FIELD.GO_COLLECT_DUST)),
+    "ecl_start_dust_collection",
+    () => ({ isOpen: true }),
+    "Empty the dust bin (DP 173 StationRequest.manual_cmd.go_collect_dust; the bundle's ecl_start_dust_collection on Tuya).",
+  ),
+  /** Wash the mops in the dock — `StationRequest.manual_cmd.go_selfcleaning` (DP 173), or the bundle's `ecl_start_mop_washing`. */
+  washMops: cleanVerb(
+    () => aiotDp(VACUUM_DOCK_DP, encodeStationCommand(STATION_REQUEST_FIELD.GO_SELFCLEANING)),
+    "ecl_start_mop_washing",
+    () => ({ isOpen: true }),
+    "Wash the mops (DP 173 StationRequest.manual_cmd.go_selfcleaning; the bundle's ecl_start_mop_washing on Tuya).",
+  ),
+  /** Dry the mops in the dock — `StationRequest.manual_cmd.go_dry` (DP 173), or the bundle's `ecl_start_dry`. */
+  dryMops: cleanVerb(
+    () => aiotDp(VACUUM_DOCK_DP, encodeStationCommand(STATION_REQUEST_FIELD.GO_DRY)),
+    "ecl_start_dry",
+    () => ({ isOpen: true }),
+    "Dry the mops (DP 173 StationRequest.manual_cmd.go_dry; the bundle's ecl_start_dry on Tuya).",
+  ),
   /**
    * Run the dock's full deep self-clean cycle — `StationRequest.manual_cmd.self_maintain`.
    *
@@ -348,10 +322,8 @@ export const VACUUM_DOCK_MEMBERS = {
 /**
  * Bound Omni dock controls — the object returned by `dev.vacuumDock()`.
  *
- * `dockState` reads as a typed {@link DockActivity}. All write members (`emptyDust`, `washMops`,
- * `dryMops`) are `unverified` with no `write` field: the `StationRequest` wire is not confirmed on a
- * device, so no setter appears on the surface until it is. The surface will fill out as writes are
- * confirmed.
+ * `dockState` reads as a typed {@link DockActivity}. `emptyDust`, `washMops` and `dryMops` are present on AIoT
+ * robots, and on Tuya ones whose bundle has the write.
  */
 export type VacuumDockActions = Surface<typeof VACUUM_DOCK_MEMBERS>;
 

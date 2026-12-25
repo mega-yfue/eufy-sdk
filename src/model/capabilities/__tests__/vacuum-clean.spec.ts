@@ -44,6 +44,8 @@ import {
   type ConsumablePart,
 } from "../vacuum-clean.js";
 import { Device } from "../../device.js";
+import { thingWrite } from "../bundle.js";
+import { AIOT_ROBOTS } from "./aiot-robots.js";
 import { bind } from "./bind.js";
 import { byteCodec, frame, int, str, sub, varint } from "./proto-bytes.js";
 
@@ -1452,34 +1454,64 @@ describe("DeviceInfo (DP 169) — a payload read across two capabilities", () =>
   });
 });
 
-describe("ModeCtrl verbs — vocabulary declared, wire still unconfirmed", () => {
+describe("ModeCtrl verbs", () => {
   const AIOT = new Set([VACUUM_DP.POWER, VACUUM_DP.WORK_STATUS]);
+  const DOCKED = new Set([...AIOT, 173]);
 
-  it("keeps the captured verbs callable and every uncaptured one off the surface", () => {
-    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(undefined, "eufy_home", AIOT));
+  it("keeps every verb no settings bundle confirms off the surface", () => {
+    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(undefined, "eufy_home", DOCKED));
     const a = acts as Record<string, unknown>;
-    // Live-verified on a T2351 — these three stay.
-    expect(typeof a.startCleaning).toBe("function");
-    expect(typeof a.returnToDock).toBe("function");
-    // Method number from the vendor enum alone. A wrong number is a different command reaching real
-    // hardware on a fire-and-forget wire, so declaring the verb must not install it.
-    // Captured on a live T2351, so this one IS installed — the only mode verb that is.
-    expect(typeof a.resumeCleaning).toBe("function");
-    for (const name of [
-      "stopCleaning",
-      "startWashingMops",
-      "stopWashingMops",
-      "stopReturnToDock",
-      "startSpotClean",
-      "startMapping",
-      "startCruise",
-      "startRemoteControl",
-      "stopRemoteControl",
-      "stopSmartFollow",
-    ]) {
+    for (const name of ["startSpotClean", "startCruise", "startRemoteControl", "stopRemoteControl"]) {
       expect(a[name]).toBeUndefined();
       expect(a[`set${name[0].toUpperCase()}${name.slice(1)}`]).toBeUndefined();
     }
+  });
+
+  it("sends the frame every AIoT product's bundle builds for the same action", async () => {
+    const VERBS = {
+      stopCleaning: "ecl_stop_clean",
+      startWashingMops: "ecl_go_wash",
+      stopWashingMops: "ecl_stop_go_wash",
+      stopReturnToDock: "ecl_stop_go_home",
+      startMapping: "ecl_quick_mapping",
+      stopSmartFollow: "ecl_stop_smart_follow",
+    } as const;
+    for (const model of AIOT_ROBOTS) {
+      const ctx = fakeCtx(model, "eufy_home", DOCKED);
+      const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", ctx);
+      for (const [name, identifier] of Object.entries(VERBS)) {
+        await acts[name as keyof typeof VERBS]!();
+        const ours = sent.at(-1) as { value: string };
+        const seq = Number((byteCodec.decode(ours.value)![1] as { value: bigint }).value);
+        expect(ours, `${model} ${name}`).toEqual(thingWrite(identifier, JSON.stringify({ seq }), ctx));
+      }
+    }
+  });
+
+  it("offers the mop-wash trips only once the robot has reported its dock", () => {
+    const { acts } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx("T2351", "eufy_home", AIOT));
+    expect(acts.startWashingMops).toBeUndefined();
+    expect(acts.stopWashingMops).toBeUndefined();
+    expect(acts.stopCleaning).toBeTypeOf("function");
+  });
+
+  it("sends a Tuya robot its own bundle's frame, and never a mapping pass", async () => {
+    const tuya = (model: string) =>
+      bind<VacuumCleanActions>("vacuum_clean", fakeCtx(model, "eufy_home_tuya", new Set([173])));
+    const { acts, sent } = tuya("T2276");
+    await acts.stopCleaning!();
+    await acts.stopReturnToDock!();
+    await acts.startWashingMops!();
+    expect(sent.slice(0, 2)).toMatchObject([
+      { dp: 2, value: false },
+      { dp: 101, value: false },
+    ]);
+    const wash = sent[2] as { dp: number; value: string };
+    expect(wash.dp).toBe(VACUUM_DP.MODE_CTRL);
+    expect(byteCodec.decode(wash.value)?.[0]).toEqual({ field: 1, kind: "int", value: 10n });
+    // The T2181's `ecl_quick_mapping` is an auto-clean.
+    expect(tuya("T2181").acts.startMapping).toBeUndefined();
+    expect(tuya("T2250").acts.startWashingMops).toBeUndefined();
   });
 
   it("gives the whole vocabulary distinct method numbers", () => {
@@ -1729,12 +1761,10 @@ describe("what the live T2351 capture confirmed", () => {
     ]);
   });
 
-  it("installs resume — the one mode verb a capture has proven", () => {
+  it("installs resume", () => {
     const { acts } = bind<VacuumCleanActions>("vacuum_clean", aiot);
     const a = acts as Record<string, unknown>;
     expect(typeof a.resumeCleaning).toBe("function");
-    // Its neighbours in the same enum stay off: sharing a frame is not sharing evidence.
-    for (const n of ["stopCleaning", "startWashingMops", "startMapping"]) expect(a[n]).toBeUndefined();
   });
 
   it("reads a paused robot as paused, from the captured WorkStatus shape", () => {

@@ -55,6 +55,7 @@ const DESCRIBED_MODULES = [
   "smart_light",
   "suction",
   "vacuum_clean",
+  "vacuum_dock",
 ] as const;
 
 const sink: CommandSink = { dispatch: async () => undefined };

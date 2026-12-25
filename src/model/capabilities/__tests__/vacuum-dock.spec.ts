@@ -7,6 +7,8 @@ import {
   encodeStationCommand,
   type VacuumDockActions,
 } from "../vacuum-dock.js";
+import { thingWrite } from "../bundle.js";
+import { AIOT_ROBOTS } from "./aiot-robots.js";
 import { bind } from "./bind.js";
 import { byteCodec, frame, int, sub } from "./proto-bytes.js";
 
@@ -31,20 +33,30 @@ describe("vacuum_dock capability module", () => {
   });
 });
 
-describe("vacuum_dock — write members are unverified (no setters installed)", () => {
-  it("emptyDust / washMops / dryMops are absent on the bound object — unverified until StationRequest is captured", () => {
-    const { acts } = bind<VacuumDockActions>("vacuum_dock", dockCtx("T2351"));
-    // All write members are unverified — no setter is installed regardless of category.
-    expect((acts as Record<string, unknown>).emptyDust).toBeUndefined();
-    expect((acts as Record<string, unknown>).washMops).toBeUndefined();
-    expect((acts as Record<string, unknown>).dryMops).toBeUndefined();
+describe("vacuum_dock — bound surface", () => {
+  it("sends the frame every AIoT product's bundle builds for the same action", async () => {
+    const VERBS = {
+      emptyDust: "ecl_start_dust_collection",
+      washMops: "ecl_start_mop_washing",
+      dryMops: "ecl_start_dry",
+    } as const;
+    for (const model of AIOT_ROBOTS) {
+      const ctx = dockCtx(model, "eufy_home");
+      const { acts, sent } = bind<VacuumDockActions>("vacuum_dock", ctx);
+      for (const [name, identifier] of Object.entries(VERBS)) {
+        await acts[name as keyof typeof VERBS]!();
+        expect(sent.at(-1), `${model} ${name}`).toEqual(thingWrite(identifier, '{"isOpen":true}', ctx));
+      }
+    }
   });
 
-  it("emptyDust / washMops / dryMops are also absent when model and category are both absent", () => {
-    const { acts } = bind<VacuumDockActions>("vacuum_dock", dockCtx(undefined));
-    expect((acts as Record<string, unknown>).emptyDust).toBeUndefined();
-    expect((acts as Record<string, unknown>).washMops).toBeUndefined();
-    expect((acts as Record<string, unknown>).dryMops).toBeUndefined();
+  it("sends a Tuya robot its own bundle's frame, and offers nothing where it has none", async () => {
+    const { acts, sent } = bind<VacuumDockActions>("vacuum_dock", dockCtx("T2276", "eufy_home_tuya"));
+    await acts.emptyDust!();
+    const dust = sent[0] as { dp: number; value: string };
+    expect(dust.dp).toBe(126);
+    expect(JSON.parse(Buffer.from(dust.value, "base64").toString())).toEqual({ dustCollect: { action: "START" } });
+    expect(bind<VacuumDockActions>("vacuum_dock", dockCtx("T2250", "eufy_home_tuya")).acts.emptyDust).toBeUndefined();
   });
 
   it("dockState has a typed getter, and answers undefined without a bound codec", () => {
@@ -144,7 +156,7 @@ describe("decodeDockFirmware (DeviceInfo.station.software)", () => {
   });
 });
 
-describe("StationRequest — frames built, deliberately not callable", () => {
+describe("StationRequest", () => {
   it("wraps one manual command in manual_cmd(2), set to true", () => {
     // go_collect_dust is field 3 of the oneof. The frame is StationRequest{ manual_cmd{ 3: true } }.
     const fields = byteCodec.decode(encodeStationCommand(3));
@@ -160,13 +172,10 @@ describe("StationRequest — frames built, deliberately not callable", () => {
     }
   });
 
-  it("installs NO setter for any dock command, however plausible its frame", () => {
-    // The whole point of `unverified`. These frames come from the vendor proto and have never been
-    // driven on a device; an AIoT DP write is fire-and-forget, so a wrong one looks like success.
-    // Having written the bytes must not be mistaken for having confirmed them.
+  it("installs no setter for a dock command no settings bundle sends", () => {
     const { acts, sent } = bind<VacuumDockActions>("vacuum_dock", dockCtx("T2351", "eufy_home"));
     const a = acts as Record<string, unknown>;
-    for (const name of ["emptyDust", "washMops", "dryMops", "selfMaintain", "removeScale", "cutHair"]) {
+    for (const name of ["selfMaintain", "removeScale", "cutHair"]) {
       expect(a[name]).toBeUndefined();
       expect(a[`set${name[0].toUpperCase()}${name.slice(1)}`]).toBeUndefined();
     }
