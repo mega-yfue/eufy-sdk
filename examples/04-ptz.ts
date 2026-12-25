@@ -6,8 +6,8 @@
  * shorthands `left()/right()/up()/down()`. The accessor is `undefined` on a device without PTZ, so
  * guard with `?.` (or check `dev.has("ptz")`).
  *
- * Stored **presets** live under the `preset()` sub-API — `preset().goto(id)` / `preview(id)` /
- * `save(id)` (save the current position into a slot) / `setDefault(id)` / `delete(id)`, plus the
+ * Stored **presets** live under the `preset()` sub-API — `preset().goto(id)` / `save(id)` (save the
+ * current position into a slot) / `setDefault(id)` / `delete(id)`, plus the
  * live-only reads `preset().list?()` and `preset().image?(id)` (request/reply over P2P, present only
  * when the device is client-bound — call with `?.`).
  *
@@ -45,7 +45,7 @@ async function main(): Promise<void> {
     console.log(`${presets.length} stored preset(s): ${presets.map((p) => p.id).join(", ") || "(none)"}`);
 
     console.log(`going to preset ${id} …`);
-    // Fire-and-forget: goto/preview/setDefault/delete on an empty slot are a silent no-op (no ack).
+    // Fire-and-forget: goto/setDefault/delete on an empty slot are a silent no-op (no ack).
     await preset.goto(id); // move to a stored preset
     // await preset.save(id);        // save the CURRENT position into slot `id` (create/overwrite)
     // await preset.setDefault(id);  // make preset `id` the home position

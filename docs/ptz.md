@@ -44,31 +44,29 @@ live under the `preset()` sub-API:
 const preset = ptz.preset();
 
 await preset.goto(3); // move to stored preset 3
-await preset.preview(3); // the same move, the app's step before setting the default
 await preset.save(3); // save the CURRENT position into slot 3 (create or overwrite)
-await preset.preview(3); // …then park on it before setting default (see note below)
+await preset.goto(3); // …then park on it before setting default (see note below)
 await preset.setDefault(3); // make preset 3 the home position
 await preset.delete(3); // remove preset 3
 ```
 
-| Method           | What it does                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `goto(id)`       | Move to stored preset `id`.                                                                                                                            |
-| `preview(id)`    | Move to preset `id`, as `goto` does — the app's "preview before default" step.                                                                         |
-| `save(id)`       | Save the camera's current position into slot `id` (create/overwrite).                                                                                  |
-| `setDefault(id)` | Make preset `id` the home position — sets the default to the preset the camera is parked on, so `preview(id)` and let the pan finish first (see note). |
-| `delete(id)`     | Remove preset `id`.                                                                                                                                    |
-| `list?()`        | List every preset slot, stored or empty (live-only, see below).                                                                                        |
-| `image?(id)`     | Fetch preset `id`'s thumbnail (live-only, see below).                                                                                                  |
+| Method           | What it does                                                                                                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `goto(id)`       | Move to stored preset `id`.                                                                                                                         |
+| `save(id)`       | Save the camera's current position into slot `id` (create/overwrite).                                                                               |
+| `setDefault(id)` | Make preset `id` the home position — sets the default to the preset the camera is parked on, so `goto(id)` and let the pan finish first (see note). |
+| `delete(id)`     | Remove preset `id`.                                                                                                                                 |
+| `list?()`        | List every preset slot, stored or empty (live-only, see below).                                                                                     |
+| `image?(id)`     | Fetch preset `id`'s thumbnail (live-only, see below).                                                                                               |
 
 ### Only `save` populates a slot — the rest are fire-and-forget
 
 Preset writes get no acknowledgement back, so referencing an **empty** slot is a **silent no-op**:
-`goto` / `preview` / `setDefault` / `delete` on an id that was never `save`d simply do nothing — no
+`goto` / `setDefault` / `delete` on an id that was never `save`d simply do nothing — no
 error surfaces. If the id might not exist, check its slot in `list?()` first (see below).
 
 `setDefault(id)` additionally sets the default to the preset the camera is **currently parked on** — so
-`preview(id)`, let the pan finish, then `setDefault(id)`. Sent with the camera elsewhere it has no effect.
+`goto(id)`, let the pan finish, then `setDefault(id)`. Sent with the camera elsewhere it has no effect.
 
 ### Reading presets (live-only)
 

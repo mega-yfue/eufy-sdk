@@ -36,10 +36,10 @@ export const PTZ_CMD = {
   PTZ_PRESET_QUERY: 6034,
   /** Move to a stored preset: the app's go-to, and how it shows a preset before committing a default. App
    * `COMMAND_INDOOR_SPAN_CRUISE_PREVIEW`: 1700 wrapper, `{value:<presetId>}`. */
-  PTZ_PRESET_PREVIEW: 6035,
+  PTZ_PRESET_GOTO: 6035,
   /** Mark a stored preset as the default/home position. App `DefaultPresetPositionsParser`
    * (`COMMAND_APP_SET_DEFAULT_POSITION`): 1350 SET_PAYLOAD, payload `{index:<presetId>, settingstate}`.
-   * A compound builder — the app follows it with PREVIEW (6035) + PTZ_PIC (6097) to refresh the
+   * A compound builder — the app follows it with the go-to (6035) + PTZ_PIC (6097) to refresh the
    * thumbnail; the default-set itself is this frame. */
   PTZ_SET_DEFAULT_POSITION: 6242,
   /** How fast a rotate STEP travels. 1700 wrapper, `{value:1|3|5}`: the app's
@@ -109,20 +109,17 @@ export type PtzPresetImage = {
  *
  * The `id`-taking write verbs are **fire-and-forget** (P2P sends no ack): referencing an empty slot is
  * a **silent no-op** — the camera ignores it and no error surfaces here. Only `save(id)` populates a
- * slot; `goto`/`preview`/`setDefault`/`delete` on an unpopulated `id` do nothing. Check the slot's
+ * slot; `goto`/`setDefault`/`delete` on an unpopulated `id` do nothing. Check the slot's
  * `raw.enable` in `list?()` first if the id might not exist.
  */
 export type PtzPresetActions = {
   /** Move to the stored preset `id`. No-op if `id` isn't a saved preset (see the type note). */
   goto(id: number): Promise<void>;
-  /** Preview the stored preset `id`: the same move as `goto`, the app's step before `setDefault`. No-op if
-   * `id` isn't a saved preset. */
-  preview(id: number): Promise<void>;
   /** Save the camera's current position into preset `id` (thumbnail + save). Creates the preset when
    * the slot is empty, overwrites it when occupied. */
   save(id: number): Promise<void>;
   /** Promote a preset to the default/home position. Sets the default to the preset the camera is
-   * **currently parked on**, so the sequence is `preview(id)` → wait for the pan to finish →
+   * **currently parked on**, so the sequence is `goto(id)` → wait for the pan to finish →
    * `setDefault(id)`; sent with the camera elsewhere it has no effect. */
   setDefault(id: number): Promise<void>;
   /** Delete the stored preset `id`. No-op if `id` isn't a saved preset. */
@@ -229,12 +226,12 @@ export function deletePresetCommand(id: number, ctx: CommandContext): Command {
 }
 
 /**
- * Move to a preset, as a transport-neutral {@link Command}: both `goto` and `preview`. The V6 app's
- * `COMMAND_INDOOR_SPAN_CRUISE_PREVIEW` sub-command carries `{value:<id>}`; the camera moves to preset `id`
+ * Go-to-preset as a transport-neutral {@link Command}. The V6 app's `COMMAND_INDOOR_SPAN_CRUISE_PREVIEW`
+ * sub-command carries `{value:<id>}` and moves the camera to preset `id`
  * (`{"commandType":6035,"data":{"value":3}}`).
  */
-export function previewPresetCommand(id: number, ctx: CommandContext): Command {
-  return setJson(PTZ_CMD.PTZ_PRESET_PREVIEW, { value: id }, ctx);
+export function gotoPresetCommand(id: number, ctx: CommandContext): Command {
+  return setJson(PTZ_CMD.PTZ_PRESET_GOTO, { value: id }, ctx);
 }
 
 /**
@@ -261,7 +258,7 @@ export function savePresetCommand(id: number, ctx: CommandContext): [Command, Co
  * `{index:<presetId>, settingstate:0}`.
  *
  * 6242 sets the default to the preset the camera is **currently parked on**. To move the default, park
- * the camera on `presetId` first — `preview(presetId)`, let the pan finish, then `setDefault(presetId)`.
+ * the camera on `presetId` first — `goto(presetId)`, let the pan finish, then `setDefault(presetId)`.
  * Sent while the camera is elsewhere, it has no effect.
  *
  * Level-2 only, unlike `zoom` beside it (see `setPayload`'s doc).
@@ -446,8 +443,7 @@ export const PTZ_MEMBERS = {
       ({ ctx, sink, media }) =>
         (): PtzPresetActions => {
           const p: PtzPresetActions = {
-            goto: (id: number) => sink.dispatch(previewPresetCommand(id, ctx)),
-            preview: (id: number) => sink.dispatch(previewPresetCommand(id, ctx)),
+            goto: (id: number) => sink.dispatch(gotoPresetCommand(id, ctx)),
             save: async (id: number) => {
               for (const cmd of savePresetCommand(id, ctx)) await sink.dispatch(cmd);
             },
@@ -462,7 +458,7 @@ export const PTZ_MEMBERS = {
           }
           return p;
         },
-      "The preset sub-API: goto/preview/save/setDefault/delete, plus list/image when bound.",
+      "The preset sub-API: goto/save/setDefault/delete, plus list/image when bound.",
     ),
     answers: true,
   },
@@ -485,7 +481,7 @@ export const PTZ: CapabilityModule = {
     if (action === "rotate" && isDirection(value)) return rotateCommand(value, ctx);
     if (typeof value === "number") {
       if (action === "zoom") return hasZoomEvidence(ctx) ? zoomCommand(value, ctx) : undefined;
-      if (action === "gotoPreset" || action === "previewPreset") return previewPresetCommand(value, ctx);
+      if (action === "gotoPreset") return gotoPresetCommand(value, ctx);
       if (action === "deletePreset") return deletePresetCommand(value, ctx);
       if (action === "setDefaultPosition") return setDefaultPositionCommand(value, ctx);
     }
