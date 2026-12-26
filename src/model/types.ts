@@ -84,7 +84,7 @@ export type Capability =
   | "vacuum_dock"
   | "suction"
   | "locate"
-  // Robot-mower state from its own Tuya DP space (read-only).
+  // Robot-mower state from its own Tuya DP space, and its pause, resume and dock commands.
   | "mower"
   // SmartDrop parcel box: open the lid.
   | "smart_drop"

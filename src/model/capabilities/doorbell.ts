@@ -2,11 +2,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { coerceEnumValue, enumLabels } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
 import { DoorbellPushEvent } from "../push-events.js";
-import { setScalar } from "./access.js";
-import { bundled, wired } from "./bundle.js";
+import { levelToPercent, percentToLevel, setScalar } from "./access.js";
+import { bundled, thingWrite, wired } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { CapabilityModule } from "./types.js";
-import type { MediaProvider } from "../../core/contracts.js";
+import { reflectCommand, type MediaProvider } from "../../core/contracts.js";
 
 /**
  * The P2P **feature-command ids** this doorbell capability drives. Capability-owned wire vocabulary
@@ -22,7 +22,7 @@ export const DOORBELL_CMD = {
   CHIME_SWITCH: 1702,
   /** Wide Dynamic Range image switch, written as the product's settings bundle sends it. */
   WDR_SWITCH: 1704,
-  /** Chime ("ding-dong") volume 0-100, written as the product's settings bundle sends it. */
+  /** Chime ("ding-dong") volume, a level on the product's described range, written as the product's settings bundle sends it. */
   DINGDONG_VOLUME: 1717,
   /** Chime ("ding-dong") tone, an index into {@link DoorbellRingtone}, written as the product's settings bundle sends it. */
   DINGDONG_RINGTONE: 1718,
@@ -163,8 +163,10 @@ export const DOORBELL_MEMBERS = {
       "Ringtone volume (1708). The WRITE is `audio`'s " + "setRingtoneVolume — that capability owns every volume wire.",
   },
   /**
-   * Chime volume, bounded 0-100 like every sibling volume setter: the write is fire-and-forget, so an
-   * out-of-range value would otherwise be sent as-is and look like it worked.
+   * Chime volume: a percentage of the range the description lists (`device_chime_hb_ring_volume`, up to 26).
+   * The bundle writes and reads 1717 as the level itself, so both directions convert. Bounded 0-100 like
+   * every sibling volume setter: the write is fire-and-forget, so an out-of-range value would otherwise be
+   * sent as-is and look like it worked.
    */
   dingdongVolume: {
     param: DOORBELL_CMD.DINGDONG_VOLUME,
@@ -174,8 +176,17 @@ export const DOORBELL_MEMBERS = {
     min: 0,
     max: 100,
     description:
-      "Doorbell chime volume 0-100, as the product's settings bundle sends it; distinct from ringtoneVolume.",
-    ...wired("device_chime_hb_ring_volume", (v) => String(Number(v))),
+      "Doorbell chime volume 0..100, sent as a level on the product's described range; distinct from ringtoneVolume.",
+    ...wired("device_chime_hb_ring_volume", String),
+    coerceFor: (ctx) => (raw) => {
+      const level = Number(raw);
+      return Number.isFinite(level) ? levelToPercent("device_chime_hb_ring_volume", level, ctx) : String(raw);
+    },
+    write: (v, ctx) => {
+      const raw = String(percentToLevel("device_chime_hb_ring_volume", Number(v), ctx));
+      const cmd = thingWrite("device_chime_hb_ring_volume", raw, ctx);
+      return cmd && reflectCommand(cmd, { param: DOORBELL_CMD.DINGDONG_VOLUME, raw });
+    },
   },
   /**
    * The chime tone, an INDEX rather than a level. Clamping a bad index would land on a real-but-wrong tone (garbage

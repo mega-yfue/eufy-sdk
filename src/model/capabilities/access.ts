@@ -89,6 +89,15 @@ export function percentToLevel(identifier: string, percent: number, ctx: Command
 }
 
 /**
+ * The inverse of {@link percentToLevel}: a reported level as a whole percentage of the described range's
+ * maximum, at most 100. The level itself where the description gives no range.
+ */
+export function levelToPercent(identifier: string, level: number, ctx: AvailabilityContext): number {
+  const { min, max } = ctx.things?.properties[identifier] ?? {};
+  return min === undefined || max === undefined ? level : Math.min(100, Math.round((level * 100) / max));
+}
+
+/**
  * A one-line device descriptor for error messages — carries every identifier needed to reproduce or
  * triage from a log later (deviceType, model T-code, full serial, channel, codec), so a "capability
  * detected but this device's wire is unknown / unsupported" throw is self-contained instead of naming

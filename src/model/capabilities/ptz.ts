@@ -21,10 +21,10 @@ export const PTZ_CMD = {
   /** Digital zoom. App `SetPictureZoomParser` (`COMMAND_DUAL_CAMERA_ZOOM`): 1350 SET_PAYLOAD sub-command,
    * payload `{x,y,w,h,offset,orgZoom,dstZoom}`. Also the inbound `1351` zoom-notify `cmd`. */
   PTZ_ZOOM: 6203,
-  /** Go to a stored preset — AND the save-preset frame (identical bytes; the camera moves vs creates
-   * by whether the slot is occupied). App `SetPresetPositionsParser` (`COMMAND_INDOOR_SPAN_CRUISE_POINT`):
-   * 1700 wrapper, `{settingstate:0, value:<presetId>}`. */
-  PTZ_PRESET_GOTO: 6032,
+  /** Save the camera's current position into a preset, creating or overwriting it. App
+   * `SetPresetPositionsParser` (`COMMAND_INDOOR_SPAN_CRUISE_POINT`): 1700 wrapper,
+   * `{settingstate:0, value:<presetId>}`. */
+  PTZ_PRESET_SAVE: 6032,
   /** Capture the camera's current frame as a preset's thumbnail. App `COMMAND_APP_SPAN_PTZ_PIC`: 1700
    * wrapper, `{value:<presetId>}`. The app sends this right before the 6032 save when creating a preset. */
   PTZ_PRESET_PIC: 6097,
@@ -34,12 +34,12 @@ export const PTZ_CMD = {
   /** List stored presets. App `QueryPresetPositionsParser` (`COMMAND_INDOOR_SPAN_CRUISE_QUERY`): 1700
    * request whose reply is a `1351` notify carrying `{points:[…]}`. */
   PTZ_PRESET_QUERY: 6034,
-  /** Preview a stored preset — move to it transiently (the app uses this to show a preset before
-   * committing a default). App `COMMAND_INDOOR_SPAN_CRUISE_PREVIEW`: 1700 wrapper, `{value:<presetId>}`. */
-  PTZ_PRESET_PREVIEW: 6035,
+  /** Move to a stored preset: the app's go-to, and how it shows a preset before committing a default. App
+   * `COMMAND_INDOOR_SPAN_CRUISE_PREVIEW`: 1700 wrapper, `{value:<presetId>}`. */
+  PTZ_PRESET_GOTO: 6035,
   /** Mark a stored preset as the default/home position. App `DefaultPresetPositionsParser`
    * (`COMMAND_APP_SET_DEFAULT_POSITION`): 1350 SET_PAYLOAD, payload `{index:<presetId>, settingstate}`.
-   * A compound builder — the app follows it with PREVIEW (6035) + PTZ_PIC (6097) to refresh the
+   * A compound builder — the app follows it with the go-to (6035) + PTZ_PIC (6097) to refresh the
    * thumbnail; the default-set itself is this frame. */
   PTZ_SET_DEFAULT_POSITION: 6242,
   /** How fast a rotate STEP travels. 1700 wrapper, `{value:1|3|5}`: the app's
@@ -82,13 +82,14 @@ export type ZoomRegion = {
   orgZoom?: number;
 };
 
-/** One stored PTZ preset, as returned by `list`. Shape follows the app's
+/** One preset slot, stored or empty, as returned by `list`. Shape follows the app's
  * `query_preset_positions` reply `points[]`; fields beyond `id` vary by model, so the raw entry is
  * preserved. */
 export type PtzPreset = {
   /** The preset id used by `goto` / `delete`. */
   id: number;
-  /** The raw reply entry, for fields (name/thumbnail/coordinates) that vary by model. */
+  /** The raw reply entry, for fields (name/thumbnail/coordinates) that vary by model. `enable` is `0` on an
+   * empty slot. */
   raw: Record<string, unknown>;
 };
 
@@ -108,25 +109,23 @@ export type PtzPresetImage = {
  *
  * The `id`-taking write verbs are **fire-and-forget** (P2P sends no ack): referencing an empty slot is
  * a **silent no-op** — the camera ignores it and no error surfaces here. Only `save(id)` populates a
- * slot; `goto`/`preview`/`setDefault`/`delete` on an unpopulated `id` do nothing. Check `list?()` first
- * if the id might not exist.
+ * slot; `goto`/`setDefault`/`delete` on an unpopulated `id` do nothing. Check the slot's
+ * `raw.enable` in `list?()` first if the id might not exist.
  */
 export type PtzPresetActions = {
   /** Move to the stored preset `id`. No-op if `id` isn't a saved preset (see the type note). */
   goto(id: number): Promise<void>;
-  /** Preview the stored preset `id` — move to it transiently (the app's pre-default preview). No-op if
-   * `id` isn't a saved preset. */
-  preview(id: number): Promise<void>;
   /** Save the camera's current position into preset `id` (thumbnail + save). Creates the preset when
    * the slot is empty, overwrites it when occupied. */
   save(id: number): Promise<void>;
   /** Promote a preset to the default/home position. Sets the default to the preset the camera is
-   * **currently parked on**, so the sequence is `preview(id)` → wait for the pan to finish →
+   * **currently parked on**, so the sequence is `goto(id)` → wait for the pan to finish →
    * `setDefault(id)`; sent with the camera elsewhere it has no effect. */
   setDefault(id: number): Promise<void>;
   /** Delete the stored preset `id`. No-op if `id` isn't a saved preset. */
   delete(id: number): Promise<void>;
-  /** List the stored presets. Present only when the device is bound to a live client, so call with `?.`. */
+  /** List every preset slot the camera has, empty ones included (`raw.enable` is `0`); the number of slots
+   * varies by model. Present only when the device is bound to a live client, so call with `?.`. */
   list?(opts?: { timeoutMs?: number }): Promise<PtzPreset[]>;
   /** Fetch preset `id`'s thumbnail. Present only when the device is bound to a live client, so call with
    * `?.`. Resolves `undefined` when the reply carried no image data — typically nothing stored for that
@@ -219,15 +218,6 @@ export function zoomCommand(dstZoom: number, ctx: CommandContext, region?: ZoomR
 }
 
 /**
- * Go-to-preset as a transport-neutral {@link Command}. The V6 app's `SetPresetPositionsParser` builds
- * a 1700-wrapper sub-command `COMMAND_INDOOR_SPAN_CRUISE_POINT` with `{settingstate:0, value:<id>}`
- * (the app follows it with a query + thumbnail fetch; the move itself is this frame).
- */
-export function gotoPresetCommand(id: number, ctx: CommandContext): Command {
-  return setJson(PTZ_CMD.PTZ_PRESET_GOTO, { settingstate: 0, value: id }, ctx);
-}
-
-/**
  * Delete-preset as a transport-neutral {@link Command}. The V6 app's `DeletePresetPositionsParser`
  * builds a 1700-wrapper sub-command `COMMAND_INDOOR_SPAN_CRUISE_DELETE` with `{value:<id>}`.
  */
@@ -236,12 +226,12 @@ export function deletePresetCommand(id: number, ctx: CommandContext): Command {
 }
 
 /**
- * Preview-preset as a transport-neutral {@link Command}. The V6 app's `COMMAND_INDOOR_SPAN_CRUISE_PREVIEW`
- * sub-command carries `{value:<id>}`; the app moves the camera to preset `id` to preview it
+ * Go-to-preset as a transport-neutral {@link Command}. The V6 app's `COMMAND_INDOOR_SPAN_CRUISE_PREVIEW`
+ * sub-command carries `{value:<id>}` and moves the camera to preset `id`
  * (`{"commandType":6035,"data":{"value":3}}`).
  */
-export function previewPresetCommand(id: number, ctx: CommandContext): Command {
-  return setJson(PTZ_CMD.PTZ_PRESET_PREVIEW, { value: id }, ctx);
+export function gotoPresetCommand(id: number, ctx: CommandContext): Command {
+  return setJson(PTZ_CMD.PTZ_PRESET_GOTO, { value: id }, ctx);
 }
 
 /**
@@ -256,11 +246,10 @@ export function presetPicCommand(id: number, ctx: CommandContext): Command {
 /**
  * Save the camera's CURRENT position into preset `id`, as the two frames the V6 app emits to create a
  * preset: `COMMAND_APP_SPAN_PTZ_PIC {value:id}` (thumbnail) then
- * `COMMAND_INDOOR_SPAN_CRUISE_POINT {settingstate:0, value:id}` (save). The save frame is byte-identical
- * to {@link gotoPresetCommand}; the camera creates vs moves by whether slot `id` is occupied.
+ * `COMMAND_INDOOR_SPAN_CRUISE_POINT {settingstate:0, value:id}` (save), which overwrites an occupied slot.
  */
 export function savePresetCommand(id: number, ctx: CommandContext): [Command, Command] {
-  return [presetPicCommand(id, ctx), setJson(PTZ_CMD.PTZ_PRESET_GOTO, { settingstate: 0, value: id }, ctx)];
+  return [presetPicCommand(id, ctx), setJson(PTZ_CMD.PTZ_PRESET_SAVE, { settingstate: 0, value: id }, ctx)];
 }
 
 /**
@@ -269,7 +258,7 @@ export function savePresetCommand(id: number, ctx: CommandContext): [Command, Co
  * `{index:<presetId>, settingstate:0}`.
  *
  * 6242 sets the default to the preset the camera is **currently parked on**. To move the default, park
- * the camera on `presetId` first — `preview(presetId)`, let the pan finish, then `setDefault(presetId)`.
+ * the camera on `presetId` first — `goto(presetId)`, let the pan finish, then `setDefault(presetId)`.
  * Sent while the camera is elsewhere, it has no effect.
  *
  * Level-2 only, unlike `zoom` beside it (see `setPayload`'s doc).
@@ -281,7 +270,7 @@ export function setDefaultPositionCommand(presetId: number, ctx: CommandContext)
 /**
  * Parse a `query_preset_positions` reply (`{points:[…]}`) into {@link PtzPreset}s. Mirrors the app's
  * `query_preset_positions_parse_payload`, which reads the reply's `points` array. The id field is
- * `index`; reply entries are `{index, enable, zoom, isdefault}` (8 slots, `enable:0` = empty). `id`/`value` are accepted as
+ * `index`; reply entries are `{index, enable, zoom, isdefault}`, one per slot (`enable:0` = empty). `id`/`value` are accepted as
  * fallbacks for other models; the full entry is preserved as `raw`.
  */
 export function parsePresetPoints(reply: Record<string, unknown> | undefined): PtzPreset[] {
@@ -455,7 +444,6 @@ export const PTZ_MEMBERS = {
         (): PtzPresetActions => {
           const p: PtzPresetActions = {
             goto: (id: number) => sink.dispatch(gotoPresetCommand(id, ctx)),
-            preview: (id: number) => sink.dispatch(previewPresetCommand(id, ctx)),
             save: async (id: number) => {
               for (const cmd of savePresetCommand(id, ctx)) await sink.dispatch(cmd);
             },
@@ -470,7 +458,7 @@ export const PTZ_MEMBERS = {
           }
           return p;
         },
-      "The preset sub-API: goto/preview/save/setDefault/delete, plus list/image when bound.",
+      "The preset sub-API: goto/save/setDefault/delete, plus list/image when bound.",
     ),
     answers: true,
   },
@@ -494,7 +482,6 @@ export const PTZ: CapabilityModule = {
     if (typeof value === "number") {
       if (action === "zoom") return hasZoomEvidence(ctx) ? zoomCommand(value, ctx) : undefined;
       if (action === "gotoPreset") return gotoPresetCommand(value, ctx);
-      if (action === "previewPreset") return previewPresetCommand(value, ctx);
       if (action === "deletePreset") return deletePresetCommand(value, ctx);
       if (action === "setDefaultPosition") return setDefaultPositionCommand(value, ctx);
     }

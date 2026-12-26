@@ -59,6 +59,19 @@ describe("classify (device_type → codec)", () => {
     expect(classify({ model: "T8351" })).toBe("care");
   });
 
+  it.each([
+    ["T85F0", DeviceType.LOCK_85F0],
+    ["T85F1", DeviceType.LOCK_85F1],
+    ["T85D2", DeviceType.LOCK_85D2],
+    ["T85P1", DeviceType.LOCK_85P1],
+  ])("types the %s as a lock with no camera surface", (model, deviceType) => {
+    const lock = resolveDevice({ model, deviceType });
+    expect(lock.codec).toBe("lock");
+    expect(lock.capabilities).toContain("lock");
+    for (const cap of ["camera", "video", "snapshot", "motion", "person_detection"])
+      expect(lock.capabilities).not.toContain(cap);
+  });
+
   /**
    * The T9000 station's model code sits outside the T8 band, so only its own rule can catch it. The hub
    * set is the narrower one — a station missing from it loses `reboot()` and the hub audio/siren surface

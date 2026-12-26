@@ -818,7 +818,7 @@ export interface DeviceEventMap {
 export interface DeviceActionMap {
   /** Wearable measurements and status codes received from its paired base. */
   smartSock: SmartSockActions;
-  /** Pan/tilt/zoom control: `rotate(dir, step)` + `left`/`right`/`up`/`down`, `rotate360`, `calibrate`, `zoom`, preset() namespace (goto/preview/save/setDefault/delete/list/image). */
+  /** Pan/tilt/zoom control: `rotate(dir, step)` + `left`/`right`/`up`/`down`, `rotate360`, `calibrate`, `zoom`, preset() namespace (goto/save/setDefault/delete/list/image). */
   ptz: PtzActions;
   /** Floodlight/spotlight: `on`/`off`/`set`, `setBrightness`/`setColorTemp`/`setEnabled`, `setAutoSpotlight`. */
   light: LightActions;
@@ -854,11 +854,11 @@ export interface DeviceActionMap {
   rtsp: RtspActions;
   /** RoboVac core state and controls: `power`, `activity` (WorkStatus), `volume`, `battery`, `cleanType`; `setPower`, `startCleaning`, `returnToDock`, `pauseCleaning`. */
   vacuumClean: VacuumCleanActions;
-  /** RoboVac Omni dock controls: `emptyDust`, `washMops`, `dryMops`; raw `dockState` unexposed until wire confirmed. */
+  /** RoboVac Omni dock controls: `emptyDust`, `washMops`, `dryMops`, and the `dockState` read. */
   vacuumDock: VacuumDockActions;
   /** RoboVac suction: `level`, `boostIq`, `supportedLevels`; `setSuctionLevel`, `setBoostIq`. */
   suction: SuctionActions;
-  /** Robot mower (read-only): `battery`, `cutHeight`, `network`, `wifiSignal`, wear timers and settings. No write is captured. */
+  /** Robot mower: `battery`, `cutHeight`, `network`, `wifiSignal`, wear timers and settings, all read-only, and pause, resume and dock. */
   mower: MowerActions;
   /** RoboVac locate (find-robot beep): `locating`; `locate(on?)`. */
   locate: LocateActions;
