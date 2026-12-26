@@ -81,8 +81,10 @@ also on the classic Wi-Fi lock over its own keyed envelope, both directions hard
 `setAutoLock` is absent — optional accessor, `?.()`; addPasscode on the Smart Lock C33, C30 and C220 and the
 FamiLock S3, permanent, within a time span or on repeated weekdays on its own clock, or once, and changePasscode and
 deleteUser on the same models; `unlock()` alone opens a standalone SmartDrop lid), `siren` (volume, alarm duration, and
-test/stop triggers — see below), and `treat` (a dog camera's treat launcher: the `lastTossAt` time; device type 72 or a
-reported `lastTossAt` exposes it).
+test/stop triggers — see below), and `treat` (a dog camera's treat launcher:
+`toss("near" | "middle" | "far")` and the `lastTossAt` time. Device type 72 or a reported `lastTossAt` exposes
+`treat`; `toss` is offered on a device of type 72 that reports `lastTossAt` and is on its own station, and is sent
+once, never resent).
 
 > **Unverified writes are absent, they don't guess.** A write method present on a `dev.<cap>()` object
 > means its wire is verified — so you know at compile time what's settable. Where a write isn't yet
