@@ -134,13 +134,13 @@ export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
 }
 
 /**
- * Whether a camera has a cell, as the app's `isBattery` reads `device_is_battery_device`: its reported value,
- * else the description's default. A description that does not list the flag has a cell when it lists
- * `battery_value`. Gates every physical-cell read ({@link CELL_PARAMS}); the capability keeps the working-mode
- * and recording settings a mains camera has. No description, or a device that is not a camera, hides nothing.
+ * Whether a camera or a station has a cell, as the app's `isBattery` reads `device_is_battery_device`: its reported
+ * value, else the description's default. A description that does not list the flag has a cell when it lists
+ * `battery_value`. Gates every physical-cell read ({@link CELL_PARAMS}); the capability keeps the working-mode and
+ * recording settings a mains camera has. No description, or a device of another codec, hides nothing.
  */
 const hasCell = (ctx: AvailabilityContext): boolean => {
-  if (!ctx.things || ctx.codec !== "camera") return true;
+  if (!ctx.things || (ctx.codec !== "camera" && ctx.codec !== "station")) return true;
   if (!ctx.things.properties.device_is_battery_device) return !!ctx.things.properties.battery_value;
   return asBool(thingRead("device_is_battery_device", ctx, (p) => ctx.paramValue?.(p)));
 };
