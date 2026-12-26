@@ -378,3 +378,69 @@ describe("a write whose bundle descriptor reads its result from the notify (`Res
     await expect(notifying(-108).dispatchCommand(DEVICE_SN, notify)).rejects.toMatchObject({ code: -108 });
   });
 });
+
+describe("a PTZ control the camera applies without a result under 1700", () => {
+  const rotate = {
+    kind: "set-json",
+    param: 6030,
+    data: { cmd_type: 1, rotate_type: 1, zoom: 1.0 },
+    channel: CHANNEL,
+  } as const;
+  const silentPtz = () => {
+    const session = Object.assign(connectedSession(false), { sendStringPayloadCommand: vi.fn() });
+    return { session, router: routerWithSession(session) };
+  };
+
+  it("resolves once sent, without waiting for a result", async () => {
+    vi.useFakeTimers();
+    const { router, session } = silentPtz();
+    await expect(router.dispatchCommand(DEVICE_SN, rotate)).resolves.toBe(false);
+    expect(session.sendStringPayloadCommand).toHaveBeenCalledTimes(1);
+    expect(session.sendStringPayloadCommand.mock.calls[0]![0]).toBe(1700);
+  });
+
+  it("does not hold the next command behind it", async () => {
+    const { router, session } = silentPtz();
+    await router.dispatchCommand(DEVICE_SN, rotate);
+    const next = router.dispatchCommand(DEVICE_SN, { ...rotate, data: { ...rotate.data, rotate_type: 2 } });
+    await vi.waitFor(() => expect(session.sendStringPayloadCommand).toHaveBeenCalledTimes(2));
+    await expect(next).resolves.toBe(false);
+  });
+
+  it("sends a preset preview the same way", async () => {
+    const { router, session } = silentPtz();
+    await expect(
+      router.dispatchCommand(DEVICE_SN, { kind: "set-json", param: 6035, data: { value: 1 }, channel: CHANNEL }),
+    ).resolves.toBe(false);
+    expect(session.sendStringPayloadCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("still settles a preset save (6032) on its answer", async () => {
+    const session = Object.assign(connectedSession(false), {
+      sendStringPayloadCommand: vi.fn((commandId: number, _json: string, channel: number) =>
+        queueMicrotask(() => session.emit("commandResult", { code: -108, channel, commandId })),
+      ),
+    });
+    const error = await routerWithSession(session)
+      .dispatchCommand(DEVICE_SN, {
+        kind: "set-json",
+        param: 6032,
+        data: { settingstate: 0, value: 1 },
+        channel: CHANNEL,
+      })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ commandId: 1700, code: -108 });
+  });
+
+  it("still settles another control write on its answer", async () => {
+    const session = Object.assign(connectedSession(false), {
+      sendStringPayloadCommand: vi.fn((commandId: number, _json: string, channel: number) =>
+        queueMicrotask(() => session.emit("commandResult", { code: -108, channel, commandId })),
+      ),
+    });
+    const error = await routerWithSession(session)
+      .dispatchCommand(DEVICE_SN, { kind: "set-json", param: 6014, data: { value: 0 }, channel: CHANNEL })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ commandId: 1700, code: -108 });
+  });
+});

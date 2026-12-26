@@ -140,6 +140,14 @@ const RTSP_URL_READ_TIMEOUT_MS = 30_000;
  */
 const WRITE_ANSWER = { timeoutMs: 30_000, retries: 1, retryWindowMs: 10_000, retryCodes: [1, 20] } as const;
 
+/**
+ * Inner `commandType`s of a `CONTROL_PAYLOAD` (1700) PTZ write that some pan-tilt cameras apply, reporting the
+ * move as a `ptzNotify` push, without returning a result under 1700: rotate (6030) and preset preview (6035).
+ * Read as an answered write, each holds the station's call queue until the read gives up, so the next command
+ * waits behind it. They are sent once, outside that queue, and resolve once sent; a send that fails still rejects.
+ */
+const UNANSWERED_PTZ_COMMANDS: ReadonlySet<number> = new Set([6030, 6035]);
+
 /** `ESCodeCmd.TIMEOUT_NOTIFY`: the device answered `0` and no matching notify came within the request's window. */
 const NOTIFY_TIMEOUT = -40302;
 
@@ -2578,8 +2586,28 @@ export class P2PCommandRouter {
     outerCmd: number,
     inner: { commandType: number; data: unknown },
   ): Promise<boolean | void> {
+    if (outerCmd === P2P_ENVELOPE.CONTROL_PAYLOAD && UNANSWERED_PTZ_COMMANDS.has(inner.commandType)) {
+      return this.sendUnansweredControl(sn, outerCmd, inner);
+    }
     return this.sendAnswered(sn, outerCmd, (r) =>
       r.session.sendStringPayloadCommand(outerCmd, withUser(inner, r.accountId), r.channel),
     );
+  }
+
+  /**
+   * A PTZ control in {@link UNANSWERED_PTZ_COMMANDS}: the same frame {@link routeControl} sends, sent once on the
+   * resolved session outside the station's request and call queues, resolving once sent. A session that is not
+   * connected connects first, and a send that fails rejects.
+   */
+  private async sendUnansweredControl(
+    sn: string,
+    outerCmd: number,
+    inner: { commandType: number; data: unknown },
+  ): Promise<boolean> {
+    let r = await this.resolveSession(sn);
+    if (r.session.isClosed) r = await this.resolveSession(sn);
+    if (!r.session.isConnected) await this.awaitConnected(r.session, r.parentSn);
+    r.session.sendStringPayloadCommand(outerCmd, withUser(inner, r.accountId), r.channel);
+    return false;
   }
 }
