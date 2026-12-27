@@ -40,6 +40,40 @@ describe("the app's station ping", () => {
     await router.closeAll();
   });
 
+  /** `leaseStart` stays where the task began: renewals move the window, not the 30 min lease. */
+  it("ends a renewed task 30 min after it began, then a request opens a new one", async () => {
+    vi.useFakeTimers();
+    const { router, session } = solo();
+    for (let minute = 0; minute < 29; minute++) {
+      await router.getParams(SOLO_SN);
+      vi.advanceTimersByTime(60_000);
+    }
+    vi.advanceTimersByTime(2 * 60_000);
+    const atCap = session.sendPing.mock.calls.length;
+    vi.advanceTimersByTime(2 * 60_000);
+    expect(session.sendPing).toHaveBeenCalledTimes(atCap);
+    await router.getParams(SOLO_SN);
+    vi.advanceTimersByTime(3_000);
+    expect(session.sendPing).toHaveBeenCalledTimes(atCap + 1);
+    await router.closeAll();
+  });
+
+  /** `stopForeverPing` moves `leaseStart`: after a live view past 30 min, the window runs on a fresh lease. */
+  it("pings for the window after a live view longer than the lease", async () => {
+    vi.useFakeTimers();
+    const { router, session } = solo();
+    const pingFor = (live: "live" | "stop") =>
+      (router as unknown as { pingFor(sn: string, live: string): void }).pingFor(SOLO_SN, live);
+    await router.getParams(SOLO_SN);
+    pingFor("live");
+    vi.advanceTimersByTime(40 * 60_000);
+    pingFor("stop");
+    const atStop = session.sendPing.mock.calls.length;
+    vi.advanceTimersByTime(300_000);
+    expect(session.sendPing).toHaveBeenCalledTimes(atStop + 100);
+    await router.closeAll();
+  });
+
   /** `PingTimeUtil` beside it on an O4 hub whose strategy needs a ping: 240 s after the last command. */
   it("adds the legacy ping on a T8170 for 240 s after a request", async () => {
     vi.useFakeTimers();
