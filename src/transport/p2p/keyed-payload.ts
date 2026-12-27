@@ -1,4 +1,4 @@
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { Ff09Identity } from "../../core/contracts.js";
 import { eciesWrap } from "./codec.js";
 import { CommandType } from "./commands.js";
@@ -68,22 +68,65 @@ export function spellAesKey(key: Buffer): string {
 }
 
 /**
- * Seal a per-command AES key for the device's P-256 public key: the {@link eciesWrap} envelope over the
- * key's hex spelling, as hex.
- * @param aesKeyHex the 32-hex-char key spelling (what gets sealed — as ASCII).
+ * Seal a per-command AES key for the device's P-256 public key: the {@link eciesWrap} envelope over `key`, as hex.
+ * @param key what gets sealed: the classic lock's 32-hex-char key spelling as ASCII, the T8501's raw 16 key bytes.
  * @param devicePublicKeyHex the device's uncompressed public key WITHOUT the `04` prefix (64 bytes hex).
  */
 export function buildKeyBlob(
-  aesKeyHex: string,
+  key: Buffer,
   devicePublicKeyHex: string,
   rnd: Pick<KeyedPayloadRandomness, "nonce" | "ephemeralPrivateKey"> = {},
 ): string {
   const devicePublicKey = Buffer.concat([Buffer.from([0x04]), Buffer.from(devicePublicKeyHex, "hex")]);
-  return eciesWrap(Buffer.from(aesKeyHex, "utf8"), devicePublicKey, {
+  return eciesWrap(key, devicePublicKey, {
     ephemeralPrivateKey: rnd.ephemeralPrivateKey,
     iv: rnd.nonce,
   }).toString("hex");
 }
+
+/**
+ * A T8501/T8503 lock command's `lock_payload`, as the app's `ESLAnkerBleV12P2PService` builds it:
+ * `ff09 | u16LE size | 12 | ff | opcode | c0 | a0 | key length | sealed key | data | xor`, `data` being `plain`
+ * AES-128-CBC/PKCS#7 under a fresh key with the serial as IV, the sealed key {@link buildKeyBlob} over the RAW key
+ * bytes (113 bytes), `xor` the XOR of every byte before it. Answers the lowercase hex and the key the reply opens with.
+ */
+export function buildLockV12Frame(
+  opcode: number,
+  plain: Buffer,
+  deviceSn: string,
+  devicePublicKeyHex: string,
+  rnd: Omit<KeyedPayloadRandomness, "seqNum"> = {},
+): { key: Buffer; lockPayload: string } {
+  const key = rnd.aesKey ?? randomBytes(16);
+  const sealed = Buffer.from(buildKeyBlob(key, devicePublicKeyHex, rnd), "hex");
+  const cipher = createCipheriv("aes-128-cbc", key, serialIv(deviceSn));
+  const data = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const head = Buffer.from([0xff, 0x09, 0, 0, 0x12, 0xff, opcode, 0xc0, 0xa0, sealed.length]);
+  const frame = Buffer.concat([head, sealed, data, Buffer.alloc(1)]);
+  frame.writeUInt16LE(frame.length, 2);
+  frame[frame.length - 1] = xorOf(frame.subarray(0, -1));
+  return { key, lockPayload: frame.toString("hex") };
+}
+
+/**
+ * The status byte (`0` done) of a T8501/T8503 reply frame to `opcode`, `ff09 | size | version | type | opcode | c0 |
+ * data | xor`: `data` opened with the command's `key` and the serial IV unless the version is `21` (sent in the clear).
+ * `undefined` for a frame to another opcode, a broken one or one that does not open.
+ */
+export function lockV12Status(lockPayload: string, opcode: number, key: Buffer, deviceSn: string): number | undefined {
+  const f = Buffer.from(lockPayload, "hex");
+  if (f.length < 10 || f[0] !== 0xff || f[1] !== 0x09 || f.readUInt16LE(2) !== f.length || f[6] !== opcode) return;
+  if (xorOf(f.subarray(0, -1)) !== f[f.length - 1]) return;
+  if (f[4] === 0x21) return f[8];
+  try {
+    const decipher = createDecipheriv("aes-128-cbc", key, serialIv(deviceSn));
+    return Buffer.concat([decipher.update(f.subarray(8, -1)), decipher.final()])[0];
+  } catch {
+    return undefined;
+  }
+}
+
+const xorOf = (bytes: Buffer): number => bytes.reduce((x, b) => x ^ b, 0);
 
 /** AES-128-CBC/PKCS#7 the inner JSON under the per-command key, IV from the serial; base64 out. */
 export function sealInnerPayload(innerJson: string, aesKeyHex: string, deviceSn: string): string {
@@ -120,7 +163,7 @@ export function buildKeyedActuatePayload(
     seq_num: rnd.seqNum,
   });
   return {
-    key: buildKeyBlob(aesKeyHex, devicePublicKeyHex, rnd),
+    key: buildKeyBlob(Buffer.from(aesKeyHex, "utf8"), devicePublicKeyHex, rnd),
     payload: sealInnerPayload(inner, aesKeyHex, id.deviceSn),
   };
 }

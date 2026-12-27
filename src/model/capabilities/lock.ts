@@ -22,7 +22,7 @@ import type {
  * Everything is DERIVED from `LOCK_MEMBERS`. `lock`/`unlock` drive every lock-family actuator over the
  * wire its family takes: the shared `ff09` frame on the T8531 video smart lock and the T85D0 garage door,
  * the T8530 video lock's own `set-payload`, the keyed-payload envelope on the classic Wi-Fi lock (the
- * `T8520`-range unit that never negotiates a session key), and the station's door-lock pass-through on the
+ * `T8520`-range unit that never negotiates a session key) and, as `lockV12`, on the T8501/T8503, and the station's door-lock pass-through on the
  * Bluetooth lock. This module emits ONE transport-neutral intent per
  * wire (identity fields only, no wire bytes, no cipher, no routing key) and names no transport: the command
  * sink routes P2P vs MQTT by the device's topology, and the chosen transport's command router builds the
@@ -38,6 +38,12 @@ export type LockActions = Surface<typeof LOCK_MEMBERS>;
 
 /** Native video-lock command vocabulary, sent to its station under the station's member account. */
 const VIDEO_LOCK_CMD = { ACTUATE: 1961, STATUS: 1955, NOTIFY: 1351 } as const;
+
+/**
+ * A T8501/T8503 stating `"1"` here takes the app's G3 wire (an ECDH key, version `14`), not ported, so it keeps the
+ * `ff09` frame; any other takes `lockV12`, whatever its device type (`ESLAnkerBleV12P2PService`, app 6.1.61).
+ */
+const G3_LOCK_PARAM = 6610;
 
 /** The `ff09` opcode of the status notify a lock on secure MQTT sends after its state changes. */
 const FF09_STATUS_NOTIFY = 74;
@@ -63,9 +69,10 @@ function openLid(ctx: CommandContext, sink: CommandSink): Promise<void> {
  * is left out on a member stating none, as the app's Gson does, and the pass-through keys with the user's own id.
  */
 function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promise<void> {
+  const lockV12 = /^T850[13]/.test(ctx.serial ?? "") && ctx.paramValue?.(G3_LOCK_PARAM) !== "1";
   const kind = isVideoSmartLock(ctx)
     ? undefined
-    : isClassicWifiLock(ctx)
+    : isClassicWifiLock(ctx) || lockV12
       ? "keyed-payload-actuate"
       : isBluetoothLock(ctx)
         ? "doorlock-pass-through-actuate"
@@ -107,7 +114,8 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
       ]),
     );
   if (kind === "doorlock-pass-through-actuate") return sink.dispatch({ kind, ...identity });
-  if (kind === "keyed-payload-actuate") return sink.dispatch({ kind, adminUserId: ctx.adminUserId, ...identity });
+  if (kind === "keyed-payload-actuate")
+    return sink.dispatch({ kind, adminUserId: ctx.adminUserId, ...identity, ...(lockV12 && { lockV12 }) });
   return sink.dispatch({ kind, adminUserId: ctx.adminUserId!, ...identity });
 }
 

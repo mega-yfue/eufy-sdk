@@ -121,6 +121,24 @@ describe("lock capability — classic Wi-Fi lock family", () => {
     expect(video.sent[0].kind).toBe("ff09-actuate");
   });
 
+  it("lock/unlock on a T8501/T8503 emit the keyed intent with lockV12, and keep ff09 where param 6610 is 1", async () => {
+    const v12Ctx = { ...p2pCtx, deviceType: 53, model: "T8501", serial: "T8501Q0000000000" };
+    const v12 = lockOf(v12Ctx);
+    await v12.acts.lock!();
+    expect(v12.sent[0]).toEqual({
+      kind: "keyed-payload-actuate",
+      lockV12: true,
+      engage: true,
+      adminUserId: v12Ctx.adminUserId,
+      username: v12Ctx.accountName,
+      shortUserId: "0003",
+      deviceSn: v12Ctx.serial,
+    });
+    const g3 = lockOf({ ...v12Ctx, serial: "T8503Q0000000000", paramValue: (p) => (p === 6610 ? "1" : undefined) });
+    await g3.acts.unlock!();
+    expect(g3.sent[0].kind).toBe("ff09-actuate");
+  });
+
   it("withholds the ff09 settings writes on the classic lock, which never takes that frame", () => {
     const { acts } = lockOf(classicCtx);
     expect(acts.setAutoLock).toBeUndefined();
