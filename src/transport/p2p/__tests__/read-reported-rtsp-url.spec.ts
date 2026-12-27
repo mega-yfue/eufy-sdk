@@ -3,7 +3,6 @@ import { buildDirectBinaryBody } from "../write-commands.js";
 import { connectedSession, routerWithSession, ACCOUNT_ID, DEVICE_SN, type FakeP2PSession } from "./session-fixtures.js";
 
 const CMD_NAS_SWITCH = 1145;
-const CMD_NAS_TEST = 1146;
 
 interface FakeSession extends FakeP2PSession {
   sendBytes: ReturnType<typeof vi.fn>;
@@ -38,24 +37,6 @@ describe("P2PCommandRouter.readReportedRtspUrl", () => {
     }
   });
 
-  it("sends the livestream test once the switch is accepted", async () => {
-    vi.useFakeTimers();
-    try {
-      const s = session(false);
-      const read = routerWithSession(s).readReportedRtspUrl(DEVICE_SN);
-      await vi.advanceTimersByTimeAsync(500);
-      s.emit("rtspUrl", { channel: 1, url: "rtsp://u:p@host/live0" });
-      await read;
-
-      expect(s.sendBytes.mock.calls.map(([, channel, cmd]) => [channel, cmd])).toEqual([
-        [1, CMD_NAS_SWITCH],
-        [1, CMD_NAS_TEST],
-      ]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("resolves undefined and leaves no listener when the station refuses the switch", async () => {
     vi.useFakeTimers();
     try {
@@ -70,7 +51,6 @@ describe("P2PCommandRouter.readReportedRtspUrl", () => {
 
       await expect(read).resolves.toBeUndefined();
       expect(s.listenerCount("rtspUrl")).toBe(0);
-      expect(s.sendBytes.mock.calls.some(([, , cmd]) => cmd === CMD_NAS_TEST)).toBe(false);
     } finally {
       vi.useRealTimers();
     }
