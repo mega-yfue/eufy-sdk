@@ -23,16 +23,19 @@ const supports = (ctx: AvailabilityContext, path: string): boolean =>
  * it; with `flags`, only where the product's `ecl_support_function` sets one of them, as the app offers it.
  */
 export function cleanVerb(
-  aiot: () => Command,
+  aiot: (ctx: CommandContext) => Command,
   identifier: string,
-  input: () => object,
+  input: (ctx: CommandContext) => object,
   description: string,
   flags?: readonly string[],
 ) {
   return method(
     ({ ctx, sink }) =>
-      (): Promise<void> =>
-        sink.dispatch(isAiotVacuum(ctx) ? aiot() : thingWrite(identifier, JSON.stringify(input()), ctx)!),
+      async (): Promise<void> => {
+        const command = isAiotVacuum(ctx) ? aiot(ctx) : thingWrite(identifier, JSON.stringify(input(ctx)), ctx);
+        if (!command) throw new Error(`${identifier}: the bundle's frame takes an input this verb does not pass`);
+        return sink.dispatch(command);
+      },
     description,
     (ctx: CommandContext) =>
       (!flags || flags.some((flag) => supports(ctx, flag))) &&
