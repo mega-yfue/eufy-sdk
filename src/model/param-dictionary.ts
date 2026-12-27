@@ -334,6 +334,10 @@ export const SECURITY_PARAMS: Record<number, ParamDef> = {
     name: "doorbellAudioVolume",
     type: "number",
   },
+  1235: {
+    name: "alarmVolume",
+    type: "number",
+  },
   1236: {
     name: "param1236",
     type: "bool",
