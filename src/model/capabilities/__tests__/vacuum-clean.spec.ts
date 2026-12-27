@@ -45,6 +45,8 @@ import {
 } from "../vacuum-clean.js";
 import { Device } from "../../device.js";
 import { thingWrite } from "../bundle.js";
+import { cleanVerb } from "../clean-verb.js";
+import type { MemberDeps } from "../members.js";
 import { AIOT_ROBOTS } from "./aiot-robots.js";
 import { ALL_FUNCTIONS, describing } from "./clean-functions.js";
 import { bind } from "./bind.js";
@@ -1527,6 +1529,54 @@ describe("ModeCtrl verbs", () => {
     // The T2181's `ecl_quick_mapping` is an auto-clean.
     expect(tuya("T2181").acts.startMapping).toBeUndefined();
     expect(tuya("T2250").acts.startWashingMops).toBeUndefined();
+  });
+
+  it("sends a T2080A the bundle's DP 152 frame for each verb, seq from 101 on one counter", async () => {
+    // A fresh module, so the counter starts where the app's does.
+    vi.resetModules();
+    const { bind } = await import("./bind.js");
+    const robot = (serial: string) =>
+      bind<VacuumCleanActions>("vacuum_clean", { ...fakeCtx("T2080A", "eufy_home_tuya"), serial });
+    const a = robot("T2080A0000000001");
+    const b = robot("T2080A0000000002");
+    for (const verb of [
+      "startCleaning",
+      "pauseCleaning",
+      "resumeCleaning",
+      "returnToDock",
+      "stopReturnToDock",
+      "stopCleaning",
+    ] as const)
+      await a.acts[verb]!();
+    await b.acts.returnToDock!();
+    const hex = (sent: unknown[]) =>
+      sent.map((c) => Buffer.from((c as { value: string }).value, "base64").toString("hex"));
+    expect(hex(a.sent)).toEqual([
+      "0610651a020801",
+      "04080d1066",
+      "04080e1067",
+      "0408061068",
+      "04080f1069",
+      "04080c106a",
+    ]);
+    // Each robot has its own counter, as the app keeps one per device.
+    expect(hex(b.sent)).toEqual(["0408061065"]);
+  });
+
+  it("throws rather than dispatch when the bundle's frame takes an input the verb does not pass", async () => {
+    const sent: unknown[] = [];
+    const verb = cleanVerb(
+      () => ({ kind: "aiot-dp", dp: 0, value: "" }),
+      "ecl_stop_clean",
+      () => ({}),
+      "",
+    );
+    const call = verb.method({
+      ctx: fakeCtx("T2080A", "eufy_home_tuya"),
+      sink: { dispatch: async (c) => void sent.push(c) },
+    } as MemberDeps);
+    await expect(call()).rejects.toThrow("ecl_stop_clean: the bundle's frame takes an input this verb does not pass");
+    expect(sent).toEqual([]);
   });
 
   it("gives the whole vocabulary distinct method numbers", () => {
