@@ -183,6 +183,18 @@ describe("ff09 settings response decrypt/parse", () => {
     );
   });
 
+  it("keeps every field of a reply that repeats its tags, in wire order, up to the zero padding", () => {
+    const { status, fields, run } = parseFf09SettingsResponse(Buffer.from("05a10102a2020007a10102a202000a0000", "hex"));
+    expect(status).toBe(5);
+    expect(run.map((f) => [f.tag, f.value.toString("hex")])).toEqual([
+      [0xa1, "02"],
+      [0xa2, "0007"],
+      [0xa1, "02"],
+      [0xa2, "000a"],
+    ]);
+    expect(fields.get(0xa2)?.toString("hex")).toBe("000a");
+  });
+
   it("parseFf09SettingsResponse rejects an empty buffer (missing status byte)", () => {
     expect(() => parseFf09SettingsResponse(Buffer.alloc(0))).toThrow(/status byte/);
   });
