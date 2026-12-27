@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { P2PRouterDeps } from "../command-router.js";
 import { buildDirectBinaryBody } from "../write-commands.js";
 import { connectedSession, routerWithSession, ACCOUNT_ID, DEVICE_SN, type FakeP2PSession } from "./session-fixtures.js";
 
@@ -75,6 +76,26 @@ describe("P2PCommandRouter.readReportedRtspUrl", () => {
       const offBody = buildDirectBinaryBody(0, ACCOUNT_ID, 1);
       const isOff = s.sendBytes.mock.calls.map(([body]) => offBody.equals(body as Buffer));
       expect(isOff).toEqual([...Array(10).fill(false), ...Array(5).fill(true)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends the switch under the station's member account where the command states it", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = session(false);
+      const mega = { auth: { userId: "synthetic-member" } } as unknown as P2PRouterDeps["mega"];
+      const router = routerWithSession(s, { deps: { mega } });
+      const command = { kind: "set-param", param: CMD_NAS_SWITCH, value: 1, channel: 1 } as const;
+      void router.dispatchCommand(DEVICE_SN, { ...command, stationAccount: true });
+      void router.dispatchCommand(DEVICE_SN, command);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const bodies = ["synthetic-member", ACCOUNT_ID].map((id) => buildDirectBinaryBody(1, id, 1));
+      expect(s.sendBytes.mock.calls.map(([body]) => bodies.findIndex((b) => b.equals(body as Buffer)))).toEqual([
+        ...Array(5).fill(0),
+        ...Array(5).fill(1),
+      ]);
     } finally {
       vi.useRealTimers();
     }

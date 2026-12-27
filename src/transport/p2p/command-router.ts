@@ -849,7 +849,7 @@ export class P2PCommandRouter {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
         if (cmd.param === CommandType.CMD_NAS_SWITCH) {
-          await this.sendRepeated(sn, [cmd.param], cmd.value);
+          await this.sendRepeated(sn, [cmd.param], cmd.value, cmd.stationAccount);
           return false;
         }
         if (cmd.param === CommandType.CMD_DEVS_SWITCH) {
@@ -1796,22 +1796,22 @@ export class P2PCommandRouter {
   /**
    * Send each of `cmds` with `value` {@link NAS_SENDS} times, {@link NAS_SPACING_MS} apart, each copy a command of
    * its own sequence, outside the station's request queue and without reading an answer. One station's calls run one
-   * after the other, so no copy of an earlier value follows a later one.
+   * after the other, so no copy of an earlier value follows a later one. `station` sends the station's member account id.
    */
-  private sendRepeated(sn: string, cmds: readonly number[], value: number): Promise<void> {
-    const station = this.stationKeyOf(sn);
-    const sends = (this.nasSends.get(station) ?? Promise.resolve()).then(async () => {
+  private sendRepeated(sn: string, cmds: readonly number[], value: number, station = false): Promise<void> {
+    const key = this.stationKeyOf(sn);
+    const sends = (this.nasSends.get(key) ?? Promise.resolve()).then(async () => {
       for (let i = 0; i < NAS_SENDS; i++) {
-        for (const cmd of cmds) await this.sendUnansweredScalar(sn, cmd, value);
+        for (const cmd of cmds) await this.sendUnansweredScalar(sn, cmd, value, false, station);
         await sleep(NAS_SPACING_MS);
       }
     });
     const settled = sends
       .catch(() => undefined)
       .then(() => {
-        if (this.nasSends.get(station) === settled) this.nasSends.delete(station);
+        if (this.nasSends.get(key) === settled) this.nasSends.delete(key);
       });
-    this.nasSends.set(station, settled);
+    this.nasSends.set(key, settled);
     return sends;
   }
 
