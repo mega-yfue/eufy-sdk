@@ -94,7 +94,7 @@ export const GET_PARAMS_BODY = Buffer.from("ff00000087030000", "hex");
  * The app's esiotkit pinger (`P2PPingManagerImpl`, `PingTask`): one 1139 every `PING_INTERVAL_MS` per parent serial
  * that is not a station, for `PING_WINDOW_MS` after each command and device-list change, without end while live view
  * plays and for `PING_WINDOW_MS` after it stops; a windowed task ends `PING_TASK_MAX_MS`, or its window if longer,
- * after it began. The parent's thing properties `p2p_ping_interval` (ms) and `p2p_ping_timeout` (s) replace the
+ * after it began or live view last stopped, however often it was renewed. The parent's thing properties `p2p_ping_interval` (ms) and `p2p_ping_timeout` (s) replace the
  * interval and the window when above 0.
  */
 const PING_INTERVAL_MS = 3_000;
@@ -397,8 +397,8 @@ export class P2PCommandRouter {
    */
   private keyedSeq = Math.trunc(Math.random() * 1000);
 
-  /** Per parent serial, the app's ping task: pinging until `until` (`Infinity` during live), begun at `since`. */
-  private readonly pings = new Map<string, { until: number; since: number; timer: ReturnType<typeof setInterval> }>();
+  /** Per parent serial, the app's ping task: pinging until `until` (`Infinity` during live), its lease ending at `cap`. */
+  private readonly pings = new Map<string, { until: number; cap: number; timer: ReturnType<typeof setInterval> }>();
   /** The call in flight per station ({@link serializeAnswered}), which the next one for that station waits on. */
   private readonly answeredQueue = new Map<string, Promise<void>>();
   /** Per station serial, the request queue {@link enqueueRequest} hands down from. */
@@ -805,15 +805,15 @@ export class P2PCommandRouter {
     const held = this.pings.get(key);
     if (held) {
       held.until = forMs === Infinity || stop ? now + forMs : held.until === Infinity ? Infinity : now + forMs;
+      if (stop) held.cap = now + Math.max(PING_TASK_MAX_MS, forMs);
       return;
     }
     const task = {
       until: now + forMs,
-      since: now,
+      cap: now + Math.max(PING_TASK_MAX_MS, forMs),
       timer: setInterval(() => {
         const at = Date.now();
-        const ceiling = Math.max(PING_TASK_MAX_MS, task.until - task.since);
-        if (at > task.until || (!legacy && task.until !== Infinity && at - task.since > ceiling)) {
+        if (at > task.until || (!legacy && task.until !== Infinity && at > task.cap)) {
           clearInterval(task.timer);
           this.pings.delete(key);
           return;
