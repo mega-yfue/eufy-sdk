@@ -62,6 +62,24 @@ describe("P2PCommandRouter.readReportedRtspUrl", () => {
     }
   });
 
+  it("sends a withdraw asked for during the read's sends after the last of them, so the stream ends up off", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = session(false);
+      const router = routerWithSession(s);
+      void router.readReportedRtspUrl(DEVICE_SN);
+      await vi.advanceTimersByTimeAsync(300);
+      const off = router.dispatchCommand(DEVICE_SN, { kind: "set-param", param: CMD_NAS_SWITCH, value: 0, channel: 1 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await off;
+      const offBody = buildDirectBinaryBody(0, ACCOUNT_ID, 1);
+      const isOff = s.sendBytes.mock.calls.map(([body]) => offBody.equals(body as Buffer));
+      expect(isOff).toEqual([...Array(10).fill(false), ...Array(5).fill(true)]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores a push for another channel on the multiplexed station session", async () => {
     vi.useFakeTimers();
     try {

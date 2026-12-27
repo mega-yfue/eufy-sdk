@@ -849,8 +849,7 @@ export class P2PCommandRouter {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
         if (cmd.param === CommandType.CMD_NAS_SWITCH) {
-          this.nasSwitchSends = this.sendRepeated(sn, [cmd.param], cmd.value);
-          await this.nasSwitchSends;
+          await this.sendRepeated(sn, [cmd.param], cmd.value);
           return false;
         }
         if (cmd.param === CommandType.CMD_DEVS_SWITCH) {
@@ -1621,13 +1620,15 @@ export class P2PCommandRouter {
 
   /**
    * Read the camera's LIVE authoritative RTSP URL — host, path, and the credentials it enforces
-   * RIGHT NOW — by the publish switch `CMD_NAS_SWITCH` on (idempotent when
-   * already on, and never touching the credentials themselves, so a NAS/NVR consuming the stream elsewhere is
-   * undisturbed) and the livestream test `CMD_NAS_TEST`, repeated together ({@link sendRepeated}), settled by the `rtspUrl` event `P2PSession` emits for a matching-channel `CMD_NAS_SWITCH` push.
+   * RIGHT NOW — by the publish switch `CMD_NAS_SWITCH` on (idempotent when already on, and never touching the
+   * credentials themselves, so a NAS/NVR consuming the stream elsewhere is undisturbed) and the livestream test
+   * `CMD_NAS_TEST`, repeated together ({@link sendRepeated}), settled by the `rtspUrl` event `P2PSession` emits for a
+   * matching-channel `CMD_NAS_SWITCH` push. A HomeBase sent each only once can raise the stream's resolution after
+   * its first pictures, past what its SDP states.
    * This is the only source of the freshly-generated credentials: the station regenerates them on every
    * publish toggle and the cloud record lags.
    *
-   * A publish still being sent finishes first, so the two bursts never interleave. Neither command's answer is
+   * A publish asked for just before or in the same turn is sent out first. Neither command's answer is
    * read: the push alone settles the read, and the sends run on after it.
    *
    * A single channel-filtered listener is armed BEFORE the switch and torn down on either outcome,
@@ -1646,8 +1647,8 @@ export class P2PCommandRouter {
     const timer = setTimeout(() => controller.abort(), RTSP_URL_READ_TIMEOUT_MS);
     const { signal } = controller;
     try {
-      await sleep(NAS_SPACING_MS / 2, undefined, { signal }); // a publish asked for in the same turn registers first
-      await this.nasSwitchSends?.catch(() => undefined);
+      await sleep(NAS_SPACING_MS / 2, undefined, { signal });
+      await this.nasSends.get(this.stationKeyOf(sn));
       const { session, channel } = await this.resolveSession(sn, { signal });
       // Arm the wait BEFORE the switch, so a push that beats its answer is not lost.
       const url = this.awaitRtspUrl(session, channel, signal);
@@ -1789,19 +1790,29 @@ export class P2PCommandRouter {
     };
   }
 
-  /** The publish switch's sends still going out, which a URL read waits for before it sends its own. */
-  private nasSwitchSends?: Promise<void>;
+  /** The last {@link sendRepeated} of each station, settled once its sends are out or failed. */
+  private readonly nasSends = new Map<string, Promise<void>>();
 
   /**
    * Send each of `cmds` with `value` {@link NAS_SENDS} times, {@link NAS_SPACING_MS} apart, each copy a command of
-   * its own sequence, outside the station's request queue and without reading an answer.
+   * its own sequence, outside the station's request queue and without reading an answer. One station's calls run one
+   * after the other, so no copy of an earlier value follows a later one.
    */
-  private async sendRepeated(sn: string, cmds: readonly number[], value: number): Promise<void> {
-    for (let i = 0; i < NAS_SENDS; i++) {
-      for (const cmd of cmds) await this.sendUnansweredScalar(sn, cmd, value);
-      await sleep(NAS_SPACING_MS);
-    }
-    (this.deps.logger ?? noopLogger).info(`[p2p] sent ${cmds.join(" and ")} value ${value}, ${NAS_SENDS} times each`);
+  private sendRepeated(sn: string, cmds: readonly number[], value: number): Promise<void> {
+    const station = this.stationKeyOf(sn);
+    const sends = (this.nasSends.get(station) ?? Promise.resolve()).then(async () => {
+      for (let i = 0; i < NAS_SENDS; i++) {
+        for (const cmd of cmds) await this.sendUnansweredScalar(sn, cmd, value);
+        await sleep(NAS_SPACING_MS);
+      }
+    });
+    const settled = sends
+      .catch(() => undefined)
+      .then(() => {
+        if (this.nasSends.get(station) === settled) this.nasSends.delete(station);
+      });
+    this.nasSends.set(station, settled);
+    return sends;
   }
 
   /**

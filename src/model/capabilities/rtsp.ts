@@ -105,7 +105,7 @@ export type RtspRecordingModeValue = (typeof RtspRecordingMode)[keyof typeof Rts
  */
 export type RtspActions = Surface<typeof RTSP_MEMBERS>;
 
-/** The RTSP publish switch, both directions — a plain scalar on both topologies, settled on the device's answer. */
+/** The RTSP publish switch, both directions — a plain scalar on both topologies. */
 function publishCommand(on: boolean, ctx: CommandContext): Command {
   return scalarAsBundled("nas_stream_switch", RTSP_PARAM.STREAM_SWITCH, on ? 1 : 0, ctx);
 }
