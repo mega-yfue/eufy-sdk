@@ -408,8 +408,9 @@ under that exact name. Downloads queue one at a time per station, and the
 transfer runs faster than real time: a 12.8 s recording took about 6 s on a HomeBase 2.
 
 A row of the station's recording archive (`history_record_info`, as `session.queryRecordPage` answers it on a
-HomeBase 2 and `eufy.readStationTable` on a HomeBase 3) names the recording by its `storage_path` and
-`cipher_id`, and the account its cipher is looked up under by `account`. A HomeBase 3 row's `storage_path` looks like
+HomeBase 2 and, on a HomeBase 3, `eufy.readStationTable` for the current day and `eufy.readStationHistory` for an
+earlier one) names the recording by its `storage_path` and `cipher_id`, and the account its cipher is looked up
+under by `account`. A HomeBase 3 row's `storage_path` looks like
 `/zx/emmcdata/Camera02/202601/20260101120000/20260101120000.zxvideo`, and its `cipher_id` is 0. A HomeBase 2
 archive row can name a cipher id above 24 bits, which resolves through its low byte. The same derivation gives
 the recording name and cipher id on both stations:

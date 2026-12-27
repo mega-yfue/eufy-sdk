@@ -88,6 +88,21 @@ describe("PoE camera power tier behind T8N00 (#437)", () => {
   });
 });
 
+describe("mains-powered station", () => {
+  const level = (model: string, ...ids: Parameters<typeof described>[1][]) => {
+    const record = { model, category: "eufy_security", params: { 1101: "0" }, things: described(model, ...ids) };
+    const dev = Device.fromRecord(`${model}P0000000000`, record);
+    expect(dev.codec).toBe("station");
+    return dev.getProperty("battery")?.value;
+  };
+
+  it("shows no charge for a station whose description marks no cell, whatever 1101 holds", () => {
+    expect(level("T8N00", ["device_is_battery_device", "false"])).toBeUndefined();
+    expect(level("T8030"), "lists neither the flag nor a charge").toBeUndefined();
+    expect(level("T9000", ["device_is_battery_device", "true"], "battery_value")).toBe(0);
+  });
+});
+
 describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
   it("classifies T84A1 as wired even with the battery capability resolved", () => {
     expect(tier(described("T84A1", ["device_is_battery_device", "false"]))).toBe("wired");

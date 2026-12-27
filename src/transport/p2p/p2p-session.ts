@@ -72,7 +72,14 @@ import { renderFrame, setPayloadJson } from "./write-commands.js";
 import { onHostSubnet } from "./lan-ip.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
-import { CMD_DATABASE, CMD_DATABASE_IMAGE, DB_QUERY, DB_TABLE_TIMEOUT_MS, fullTableQuery } from "./database-wire.js";
+import {
+  CMD_DATABASE,
+  CMD_DATABASE_IMAGE,
+  DB_DAY_PAGE_ROWS,
+  DB_QUERY,
+  DB_TABLE_TIMEOUT_MS,
+  fullTableQuery,
+} from "./database-wire.js";
 import { StationUnreachableError, type P2PCloseReason, type SessionFrame } from "../../core/contracts.js";
 
 const LOCAL_LOOKUP_PORT = 32108;
@@ -1662,6 +1669,57 @@ export class P2PSession extends EventEmitter {
         flag: 0,
       },
     });
+  }
+
+  /**
+   * Read the `history_record_info` rows of one station-local `day` (`yyyyMMdd`), newest first, with inner
+   * `cmd 10011`. The query is ranged from the day to the one after and paged by record id: the first page
+   * starts from `start_id` 0, each later one from the oldest `record_id` of the page before, which it repeats.
+   * The reply groups rows by table, and only the `history_record_info` group is answered.
+   *
+   * The next page is asked as soon as one arrives. The read ends at a page shorter than asked or one that
+   * reaches the day before. A row at either end can belong to the neighbouring day. Rejects as
+   * {@link readDatabase} does, on any page, and on a page that does not move back; `timeoutMs` bounds each
+   * page's reply.
+   */
+  async readRecordDay(opts: {
+    accountId?: string;
+    day: string;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  }): Promise<unknown[]> {
+    const { accountId, day, timeoutMs, signal } = opts;
+    const dayStart = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+    const next = new Date(Date.parse(dayStart) + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
+    const rows: unknown[] = [];
+    const seen = new Set<number>();
+    let startId = 0;
+    for (;;) {
+      const groups = (await this.readDatabase("history_record_info", {
+        accountId,
+        innerCmd: DB_QUERY.COMBINATION_WITH_AI,
+        query: { ...fullTableQuery(DB_DAY_PAGE_ROWS), start_date: day, end_date: next, start_id: startId },
+        timeoutMs,
+        signal,
+      })) as { table_name?: string; payload?: { record_id?: unknown; start_time?: unknown }[] }[];
+      const got = groups.flatMap((group) =>
+        group?.table_name === "history_record_info" && Array.isArray(group.payload) ? group.payload : [],
+      );
+      let oldestId = Infinity;
+      let reachedDayBefore = false;
+      for (const row of got) {
+        const id = Number(row.record_id);
+        if (id > 0) oldestId = Math.min(oldestId, id);
+        if (typeof row.start_time === "string" && row.start_time && row.start_time < dayStart) reachedDayBefore = true;
+        if (id > 0 && seen.has(id)) continue;
+        seen.add(id);
+        rows.push(row);
+      }
+      if (got.length < DB_DAY_PAGE_ROWS || reachedDayBefore) return rows;
+      if (oldestId === Infinity || (startId && oldestId >= startId))
+        throw new Error(`readRecordDay: history_record_info page from record ${startId} did not move back`);
+      startId = oldestId;
+    }
   }
 
   /**

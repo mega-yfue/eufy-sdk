@@ -4,7 +4,6 @@ import {
   rotateCommand,
   zoomCommand,
   gotoPresetCommand,
-  previewPresetCommand,
   deletePresetCommand,
   savePresetCommand,
   setDefaultPositionCommand,
@@ -203,15 +202,6 @@ describe("ptz capability module", () => {
   });
 
   describe("preset command builders", () => {
-    it("gotoPresetCommand → 1700 set-json COMMAND_INDOOR_SPAN_CRUISE_POINT", () => {
-      expect(gotoPresetCommand(5, ctx(3))).toEqual({
-        kind: "set-json",
-        param: PTZ_CMD.PTZ_PRESET_GOTO,
-        data: { settingstate: 0, value: 5 },
-        channel: 3,
-      });
-    });
-
     it("deletePresetCommand → 1700 set-json COMMAND_INDOOR_SPAN_CRUISE_DELETE", () => {
       expect(deletePresetCommand(5, ctx(3))).toEqual({
         kind: "set-json",
@@ -221,20 +211,20 @@ describe("ptz capability module", () => {
       });
     });
 
-    it("previewPresetCommand → 1700 set-json COMMAND_INDOOR_SPAN_CRUISE_PREVIEW {value}", () => {
-      expect(previewPresetCommand(5, ctx(3))).toEqual({
+    it("gotoPresetCommand → 1700 set-json COMMAND_INDOOR_SPAN_CRUISE_PREVIEW {value}", () => {
+      expect(gotoPresetCommand(5, ctx(3))).toEqual({
         kind: "set-json",
-        param: PTZ_CMD.PTZ_PRESET_PREVIEW,
+        param: PTZ_CMD.PTZ_PRESET_GOTO,
         data: { value: 5 },
         channel: 3,
       });
     });
 
     it("savePresetCommand → [PTZ_PIC {value}, save 6032 {settingstate:0,value}] pair", () => {
-      // Decoded on a T8170 SoloCam: creating a preset is 6097 (thumbnail) then a 6032 save (byte-identical to goto).
+      // Decoded on a T8170 SoloCam: creating a preset is 6097 (thumbnail) then a 6032 save.
       expect(savePresetCommand(5, ctx(3))).toEqual([
         { kind: "set-json", param: PTZ_CMD.PTZ_PRESET_PIC, data: { value: 5 }, channel: 3 },
-        { kind: "set-json", param: PTZ_CMD.PTZ_PRESET_GOTO, data: { settingstate: 0, value: 5 }, channel: 3 },
+        { kind: "set-json", param: PTZ_CMD.PTZ_PRESET_SAVE, data: { settingstate: 0, value: 5 }, channel: 3 },
       ]);
     });
   });
@@ -242,7 +232,7 @@ describe("ptz capability module", () => {
   describe("setDefaultPositionCommand", () => {
     it("→ 1350 set-payload SET_DEFAULT_POSITION {index, settingstate:0} keyed by preset id", () => {
       // Decoded verbatim on a T8170 SoloCam: {"cmd":6242,"payload":{"index":3,"settingstate":0}}. Commits
-      // the preset the camera is currently parked on (preview + settle first — see the type doc).
+      // the preset the camera is currently parked on (goto + settle first — see the type doc).
       const cmd = setDefaultPositionCommand(3, ctx(3)) as Extract<Command, { kind: "set-payload" }>;
       expect(cmd).toMatchObject({ kind: "set-payload", cmd: PTZ_CMD.PTZ_SET_DEFAULT_POSITION, channel: 3 });
       expect(cmd.payload).toEqual({ index: 3, settingstate: 0 });
@@ -293,7 +283,7 @@ describe("ptz capability module", () => {
       expect(buildCommand("zoom", 2, zoomCtx(1))).toMatchObject({ kind: "set-payload", cmd: PTZ_CMD.PTZ_ZOOM });
       // zoom is gated on the dual-lens evidence param — absent → no command.
       expect(buildCommand("zoom", 2, ctx(1))).toBeUndefined();
-      expect(buildCommand("gotoPreset", 3, ctx())).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_GOTO });
+      expect(buildCommand("gotoPreset", 3, ctx())).toMatchObject({ param: 6035, data: { value: 3 } });
       expect(buildCommand("deletePreset", 3, ctx())).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_DELETE });
       expect(buildCommand("gotoPreset", "x", ctx())).toBeUndefined();
       expect(buildCommand("setDefaultPosition", 3, ctx())).toMatchObject({
@@ -309,20 +299,19 @@ describe("ptz capability module", () => {
       await acts.left();
       await acts.zoom!(2);
       await acts.preset().goto(4);
-      await acts.preset().preview(9);
       await acts.preset().save(7);
       await acts.preset().delete(4);
       await acts.preset().setDefault(4);
       expect(sent[0]).toMatchObject({ kind: "set-json", data: { rotate_type: PTZ_ROTATE.right }, channel: 3 });
       expect(sent[1]).toMatchObject({ data: { rotate_type: PTZ_ROTATE.left } });
       expect(sent[2]).toMatchObject({ kind: "set-payload", cmd: PTZ_CMD.PTZ_ZOOM, payload: { dstZoom: 2 } });
-      expect(sent[3]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_GOTO, data: { value: 4 } });
-      expect(sent[4]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_PREVIEW, data: { value: 9 } });
+      // goto() moves with 6035; 6032 would overwrite the preset with the current position.
+      expect(sent[3]).toMatchObject({ param: 6035, data: { value: 4 } });
       // save() dispatches the PTZ_PIC thumbnail then the 6032 save, in order.
-      expect(sent[5]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_PIC, data: { value: 7 } });
-      expect(sent[6]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_GOTO, data: { settingstate: 0, value: 7 } });
-      expect(sent[7]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_DELETE, data: { value: 4 } });
-      expect(sent[8]).toMatchObject({
+      expect(sent[4]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_PIC, data: { value: 7 } });
+      expect(sent[5]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_SAVE, data: { settingstate: 0, value: 7 } });
+      expect(sent[6]).toMatchObject({ param: PTZ_CMD.PTZ_PRESET_DELETE, data: { value: 4 } });
+      expect(sent[7]).toMatchObject({
         kind: "set-payload",
         cmd: PTZ_CMD.PTZ_SET_DEFAULT_POSITION,
         payload: { index: 4, settingstate: 0 },

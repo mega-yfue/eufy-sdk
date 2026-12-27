@@ -39,8 +39,11 @@ describe("liveFrames", () => {
         cmd: 1350,
         body: "json",
         counter: "bump",
-        payload: { cmd: 1003, mValue3: 1003, mValueStrSub: "$userId", payload: { key: "$key", ClientOS: "ANDROID" } },
+        payload: { cmd: 1003, mValue3: 1003, payload: { key: "$key", ClientOS: "ANDROID" } },
       });
+      expect(f.start.payload, "the NVR parser the bundles start it with sends no account").not.toHaveProperty(
+        "mValueStrSub",
+      );
       expect(f.stop).toMatchObject({ cmd: 1004, body: "native" });
     }
   });

@@ -1,4 +1,4 @@
-import type { Command, RawDpCodec, RawDpField } from "../../core/contracts.js";
+import type { RawDpCodec, RawDpField } from "../../core/contracts.js";
 import type { ParamValue } from "../types.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
 import { asBool } from "../../core/util.js";
@@ -6,7 +6,8 @@ import { rawDp, type RawDpWriter } from "../../core/raw-dp-writer.js";
 import { isAiotVacuum, isTuyaVacuum } from "../device-family.js";
 import { VACUUM_DOCK_INFO_SOURCE } from "./vacuum-dock.js";
 import { pickDpParams, aiotDp } from "./access.js";
-import { bundleEntry, thingRead, thingWrite } from "./bundle.js";
+import { bundleEntry, thingRead } from "./bundle.js";
+import { cleanVerb } from "./clean-verb.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import {
   decodeUsableVacuumSceneCount,
@@ -218,11 +219,6 @@ export const ModeCtrlMethod = {
   /** Pause the current task. */
   PAUSE_TASK: 13,
 
-  // ── Parameterless verbs from the vendor's own `ModeCtrlRequest.Method`, NOT yet captured ────────
-  // Same frame as the three above — the two fields every method shares are confirmed, so the only
-  // unconfirmed thing about each is its number. That is not a small thing: a wrong number is a
-  // different command reaching real hardware, and an AIoT write is fire-and-forget. Every member built
-  // on one of these carries `unverified`.
   START_SPOT_CLEAN: 3,
   START_RC_CLEAN: 5,
   START_FAST_MAPPING: 9,
@@ -338,10 +334,15 @@ export interface VacuumZoneTarget {
  * than inferring it.
  * @internal
  */
-function encodeModeCtrlParam(method: number, paramField: number, build: (w: RawDpWriter) => void): string {
+function encodeModeCtrlParam(
+  method: number,
+  paramField: number,
+  serial: string | undefined,
+  build: (w: RawDpWriter) => void,
+): string {
   return rawDp((w) => {
     if (method !== 0) w.int(MODE_CTRL_FIELD.METHOD, method);
-    w.int(MODE_CTRL_FIELD.SEQ, nextModeCtrlSeq());
+    w.int(MODE_CTRL_FIELD.SEQ, nextModeCtrlSeq(serial));
     w.sub(paramField, build);
   });
 }
@@ -355,9 +356,14 @@ function encodeModeCtrlParam(method: number, paramField: number, build: (w: RawD
  * better than picking for them. {@link VACUUM_CLEAN_MEMBERS.cleanRooms} dispatches this.
  * @internal
  */
-export function encodeSelectRoomsClean(mapId: number, rooms: readonly VacuumRoomTarget[], cleanTimes = 1): string {
+export function encodeSelectRoomsClean(
+  mapId: number,
+  rooms: readonly VacuumRoomTarget[],
+  cleanTimes = 1,
+  serial?: string,
+): string {
   const { method, param } = ModeCtrlParamMethod.SELECT_ROOMS;
-  return encodeModeCtrlParam(method, param, (p) => {
+  return encodeModeCtrlParam(method, param, serial, (p) => {
     for (const room of rooms) {
       p.sub(SELECT_ROOMS_FIELD.ROOMS, (r) => {
         r.int(SELECT_ROOMS_FIELD.ROOM_ID, room.id);
@@ -373,9 +379,9 @@ export function encodeSelectRoomsClean(mapId: number, rooms: readonly VacuumRoom
  * Build a zone-select clean for a named map. Same `mapId` reasoning as {@link encodeSelectRoomsClean}.
  * @internal
  */
-export function encodeSelectZonesClean(mapId: number, zones: readonly VacuumZoneTarget[]): string {
+export function encodeSelectZonesClean(mapId: number, zones: readonly VacuumZoneTarget[], serial?: string): string {
   const { method, param } = ModeCtrlParamMethod.SELECT_ZONES;
-  return encodeModeCtrlParam(method, param, (p) => {
+  return encodeModeCtrlParam(method, param, serial, (p) => {
     for (const zone of zones) {
       p.sub(SELECT_ZONES_FIELD.ZONES, (z) => {
         z.sub(SELECT_ZONES_FIELD.QUADRANGLE, (q) => {
@@ -399,9 +405,9 @@ export function encodeSelectZonesClean(mapId: number, zones: readonly VacuumZone
  * {@link VACUUM_CLEAN_MEMBERS.startScene} dispatches this.
  * @internal
  */
-export function encodeSceneClean(sceneId: number): string {
+export function encodeSceneClean(sceneId: number, serial?: string): string {
   const { method, param } = ModeCtrlParamMethod.SCENE;
-  return encodeModeCtrlParam(method, param, (p) => p.int(SCENE_CLEAN_ID, sceneId));
+  return encodeModeCtrlParam(method, param, serial, (p) => p.int(SCENE_CLEAN_ID, sceneId));
 }
 
 /** Field numbers of the map-watch write on DP 153 — see {@link encodeMapWatch}. */
@@ -432,22 +438,25 @@ export function encodeMapWatch(nowMs: number, watching: boolean): string {
  * Build a whole-floor auto clean carrying an `AutoClean` payload of one pass.
  * @internal
  */
-export function encodeAutoClean(): string {
+export function encodeAutoClean(serial?: string): string {
   const { method, param } = ModeCtrlParamMethod.AUTO;
-  return encodeModeCtrlParam(method, param, (p) => p.int(AUTO_CLEAN_TIMES, 1));
+  return encodeModeCtrlParam(method, param, serial, (p) => p.int(AUTO_CLEAN_TIMES, 1));
 }
 
 /**
- * The next `ModeCtrlRequest.seq` — ONE counter for every verb on DP 152.
+ * The next `ModeCtrlRequest.seq` for the device `serial` — ONE counter per device for every verb on DP 152.
  *
  * The app's start, pause, resume and go-home advance a single sequence across the different verbs,
  * not a counter per verb. That is
  * what `seq` is for, since it identifies a request so its response can be matched to it; per-verb
- * counters would hand two outstanding requests the same number.
+ * counters would hand two outstanding requests the same number. It starts at 100, as the app's does,
+ * so the first command carries 101.
  */
-let modeCtrlSeq = 111;
-function nextModeCtrlSeq(): number {
-  return ++modeCtrlSeq;
+const modeCtrlSeqs = new Map<string | undefined, number>();
+function nextModeCtrlSeq(serial?: string): number {
+  const seq = (modeCtrlSeqs.get(serial) ?? 100) + 1;
+  modeCtrlSeqs.set(serial, seq);
+  return seq;
 }
 
 /**
@@ -1594,8 +1603,8 @@ export function decodeTuyaActivity(ctx: CommandContext): VacuumActivity {
  * Bound RoboVac reads and controls — the object returned by `dev.vacuumClean()`.
  *
  * All reads, `setPower`, and the mode-control verbs are DERIVED from `VACUUM_CLEAN_MEMBERS`.
- * Each getter is present only when the device reports the backing DP. `setPower` is AIoT-only; start,
- * pause, resume and return to dock are also sent on the Tuya line, as the product's bundle sends them.
+ * Each getter is present only when the device reports the backing DP. `setPower` is AIoT-only; the
+ * verbs its bundle has a write for are also sent on the Tuya line, as that bundle sends them.
  *
  * Tuya clean-line read members (`lifetimeCleanTime`, `lifetimeCleanArea`, `waterTank`, `mopPad`)
  * are populated only once the device has reported those DPs over MQTT or the initial Tuya DP poll.
@@ -1603,28 +1612,13 @@ export function decodeTuyaActivity(ctx: CommandContext): VacuumActivity {
 export type VacuumCleanActions = Surface<typeof VACUUM_CLEAN_MEMBERS>;
 
 /**
- * A clean-line verb: `aiot`'s ModeCtrl frame on the AIoT line, else the frame the product's settings bundle
- * builds for the `ecl_*` action `identifier` with `input`. Present on AIoT, and on Tuya where that bundle
- * has a write for it.
- */
-function cleanVerb(aiot: () => Command, identifier: string, input: object, description: string) {
-  return method(
-    ({ ctx, sink }) =>
-      (): Promise<void> =>
-        sink.dispatch(isAiotVacuum(ctx) ? aiot() : thingWrite(identifier, JSON.stringify(input), ctx)!),
-    description,
-    (ctx: CommandContext) => isAiotVacuum(ctx) || !!bundleEntry(identifier, ctx)?.write,
-  );
-}
-
-/**
  * Every `vacuum_clean` read plus the writes and mode-control verbs.
  *
  * The AIoT writes are gated on `isAiotVacuum`: `power` (DP 151) and the mode-control verbs (DP 152
  * `ModeCtrlRequest`). DP 151 and DP 152 belong to the shared AIoT product schema rather than to a
  * device's reported param set, so gating them on a reported DP would hide them on real hardware. On the
- * Tuya line, `startCleaning`, `pauseCleaning`, `resumeCleaning` and `returnToDock` send the frame the
- * product's bundle builds for its `ecl_*` action, and are absent where it has none.
+ * Tuya line, each {@link cleanVerb} sends the frame the product's bundle builds for its `ecl_*` action, and is
+ * absent where it has none.
  *
  * Each AIoT mode-control verb carries its own `seq` counter per bind (the device accepts per-closure
  * counters — two separately-obtained action objects both starting at 112 do not cause the device to
@@ -2700,15 +2694,6 @@ export const VACUUM_CLEAN_MEMBERS = {
     available: (ctx: AvailabilityContext) => ctx.paramIds?.has(TUYA_VACUUM_DP.RSSI) ?? false,
   },
   /**
-   * The ModeCtrl verbs whose METHOD NUMBER is not yet captured.
-   *
-   * Each shares its frame with the three verified verbs above — same message, same two fields, same
-   * encoder — so what is unconfirmed is the number alone. That still keeps them `unverified`: a wrong
-   * number is a different command arriving at real hardware, and an AIoT DP write is fire-and-forget,
-   * so a mistake looks exactly like success. They are declared so the capability documents what the
-   * robot accepts, and one capture per verb is all that stands between them and a working setter.
-   */
-  /**
    * Tell the robot a replaceable part is new, clearing its hours.
    *
    * The other half of the consumables feature: nine counters are read, and this is the write that
@@ -2736,66 +2721,53 @@ export const VACUUM_CLEAN_MEMBERS = {
    * End the current job outright, as opposed to {@link VACUUM_CLEAN_MEMBERS.pauseCleaning}, which
    * leaves it resumable.
    */
-  stopCleaning: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_TASK, nextModeCtrlSeq())),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Stop the current job (ModeCtrlRequest method 12 over DP 152). Method number not captured — unverified.",
-  },
+  stopCleaning: cleanVerb(
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_TASK, nextModeCtrlSeq(ctx.serial))),
+    "ecl_stop_clean",
+    (ctx) => ({ seq: nextModeCtrlSeq(ctx.serial) }),
+    "Stop the current job (ModeCtrlRequest method 12 over DP 152; the bundle's ecl_stop_clean on Tuya).",
+  ),
   /**
    * Carry on with a paused job rather than starting a new one — the counterpart to
    * {@link VACUUM_CLEAN_MEMBERS.pauseCleaning}.
    */
   resumeCleaning: cleanVerb(
-    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.RESUME_TASK, nextModeCtrlSeq())),
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.RESUME_TASK, nextModeCtrlSeq(ctx.serial))),
     "ecl_continue_or_pause",
-    { enable: true },
+    (ctx) => ({ enable: true, seq: nextModeCtrlSeq(ctx.serial) }),
     "Resume a paused job (ModeCtrlRequest method 14 over DP 152; the bundle's ecl_continue_or_pause, enable true, on Tuya).",
   ),
   /**
    * Send the robot to the dock to wash its mops. Distinct from the dock's own `washMops`, which asks
-   * the STATION to run its cycle: this one moves the robot there first.
+   * the STATION to run its cycle: this one moves the robot there first. Present where the product's
+   * description says its dock washes mops.
    */
-  startWashingMops: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GOWASH, nextModeCtrlSeq())),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Go and wash the mops (ModeCtrlRequest method 10 over DP 152). Method number not captured — unverified.",
-  },
+  startWashingMops: cleanVerb(
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GOWASH, nextModeCtrlSeq(ctx.serial))),
+    "ecl_go_wash",
+    (ctx) => ({ seq: nextModeCtrlSeq(ctx.serial) }),
+    "Go and wash the mops (ModeCtrlRequest method 10 over DP 152; the bundle's ecl_go_wash on Tuya).",
+    ["deviceHomePage.baseStationFunction.mopWash"],
+  ),
   /**
    * Call off a mop-wash trip in progress.
    */
-  stopWashingMops: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_GOWASH, nextModeCtrlSeq())),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Stop washing the mops (ModeCtrlRequest method 17 over DP 152). Method number not captured — unverified.",
-  },
+  stopWashingMops: cleanVerb(
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_GOWASH, nextModeCtrlSeq(ctx.serial))),
+    "ecl_stop_go_wash",
+    (ctx) => ({ seq: nextModeCtrlSeq(ctx.serial) }),
+    "Stop washing the mops (ModeCtrlRequest method 17 over DP 152; the bundle's ecl_stop_go_wash on Tuya).",
+    ["deviceHomePage.baseStationFunction.mopWash"],
+  ),
   /**
    * Call off a return-to-dock in progress, leaving the robot where it is.
    */
-  stopReturnToDock: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_GOHOME, nextModeCtrlSeq())),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Stop returning to the dock (ModeCtrlRequest method 15 over DP 152). Method number not captured — unverified.",
-  },
+  stopReturnToDock: cleanVerb(
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_GOHOME, nextModeCtrlSeq(ctx.serial))),
+    "ecl_stop_go_home",
+    (ctx) => ({ seq: nextModeCtrlSeq(ctx.serial) }),
+    "Stop returning to the dock (ModeCtrlRequest method 15 over DP 152; the bundle's ecl_stop_go_home on Tuya).",
+  ),
   /**
    * Clean the robot's immediate surroundings. Takes no target — the spot is wherever it is standing,
    * which is why this one needs no `Param` and its area-selecting cousins do.
@@ -2805,24 +2777,25 @@ export const VACUUM_CLEAN_MEMBERS = {
     kind: "boolean",
     writeOnly: true,
     unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_SPOT_CLEAN, nextModeCtrlSeq())),
+    write: (_, ctx) =>
+      aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_SPOT_CLEAN, nextModeCtrlSeq(ctx.serial))),
     available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
     description:
       "Spot-clean where the robot stands (ModeCtrlRequest method 3 over DP 152). Method number not captured — unverified.",
   },
   /**
-   * Run a fast mapping pass without cleaning — how a robot learns a floor it has not seen.
+   * Run a fast mapping pass without cleaning — how a robot learns a floor it has not seen. AIoT only: some Tuya
+   * bundles' `ecl_quick_mapping` starts an auto-clean instead.
    */
-  startMapping: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_FAST_MAPPING, nextModeCtrlSeq())),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Run a fast mapping pass (ModeCtrlRequest method 9 over DP 152). Method number not captured — unverified.",
-  },
+  startMapping: method(
+    ({ ctx, sink }) =>
+      (): Promise<void> =>
+        sink.dispatch(
+          aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_FAST_MAPPING, nextModeCtrlSeq(ctx.serial))),
+        ),
+    "Run a fast mapping pass (ModeCtrlRequest method 9 over DP 152).",
+    isAiotVacuum,
+  ),
   /**
    * Patrol the whole map without cleaning — the camera-equipped models use this to look around.
    */
@@ -2831,7 +2804,8 @@ export const VACUUM_CLEAN_MEMBERS = {
     kind: "boolean",
     writeOnly: true,
     unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GLOBAL_CRUISE, nextModeCtrlSeq())),
+    write: (_, ctx) =>
+      aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GLOBAL_CRUISE, nextModeCtrlSeq(ctx.serial))),
     available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
     description:
       "Start a global cruise (ModeCtrlRequest method 20 over DP 152). Method number not captured — unverified.",
@@ -2845,7 +2819,8 @@ export const VACUUM_CLEAN_MEMBERS = {
     kind: "boolean",
     writeOnly: true,
     unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_RC_CLEAN, nextModeCtrlSeq())),
+    write: (_, ctx) =>
+      aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_RC_CLEAN, nextModeCtrlSeq(ctx.serial))),
     available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
     description:
       "Enter remote-control cleaning (ModeCtrlRequest method 5 over DP 152). Method number not captured — unverified.",
@@ -2863,7 +2838,8 @@ export const VACUUM_CLEAN_MEMBERS = {
     kind: "boolean",
     writeOnly: true,
     unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_TASK, nextModeCtrlSeq())),
+    write: (_, ctx) =>
+      aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_TASK, nextModeCtrlSeq(ctx.serial))),
     available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
     description:
       "Leave remote-control mode (ModeCtrlRequest method 12 STOP_TASK over DP 152, per the DP 155 " +
@@ -2907,35 +2883,32 @@ export const VACUUM_CLEAN_MEMBERS = {
    * Stop smart-follow mode. There is no start verb in the vendor's parameterless set — the mode is
    * switched on through `smartFollow` in the DP 176 settings, and only stopped from here.
    */
-  stopSmartFollow: {
-    type: "bool",
-    kind: "boolean",
-    writeOnly: true,
-    unverified: true,
-    write: () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_SMART_FOLLOW, nextModeCtrlSeq())),
-    available: (ctx: AvailabilityContext) => isAiotVacuum(ctx),
-    description:
-      "Stop smart-follow mode (ModeCtrlRequest method 18 over DP 152). Method number not captured — unverified.",
-  },
+  stopSmartFollow: cleanVerb(
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.STOP_SMART_FOLLOW, nextModeCtrlSeq(ctx.serial))),
+    "ecl_stop_smart_follow",
+    (ctx) => ({ seq: nextModeCtrlSeq(ctx.serial) }),
+    "Stop smart-follow mode (ModeCtrlRequest method 18 over DP 152; the bundle's ecl_stop_smart_follow on Tuya).",
+    ["deviceSetting.eufyLab.eufyLabSmartFollow"],
+  ),
   /** Start an auto-clean run: ModeCtrlRequest method 0 with one `AutoClean` pass (DP 152), or the bundle's `ecl_start_auto_clean`. */
   startCleaning: cleanVerb(
-    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeAutoClean()),
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeAutoClean(ctx.serial)),
     "ecl_start_auto_clean",
-    { cleanTimes: 1 },
+    (ctx) => ({ cleanTimes: 1, isForceMapping: false, seq: nextModeCtrlSeq(ctx.serial) }),
     "Start an auto-clean run (ModeCtrlRequest method 0, AutoClean clean_times 1, over DP 152; the bundle's ecl_start_auto_clean on Tuya).",
   ),
   /** Return to the dock: ModeCtrlRequest method 6 (DP 152), or the bundle's `ecl_start_go_home`. */
   returnToDock: cleanVerb(
-    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GOHOME, nextModeCtrlSeq())),
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.START_GOHOME, nextModeCtrlSeq(ctx.serial))),
     "ecl_start_go_home",
-    {},
+    (ctx) => ({ seq: nextModeCtrlSeq(ctx.serial) }),
     "Return to the dock (ModeCtrlRequest method 6 over DP 152; the bundle's ecl_start_go_home on Tuya).",
   ),
   /** Pause the current cleaning task: ModeCtrlRequest method 13 (DP 152), or the bundle's `ecl_continue_or_pause`. */
   pauseCleaning: cleanVerb(
-    () => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.PAUSE_TASK, nextModeCtrlSeq())),
+    (ctx) => aiotDp(VACUUM_DP.MODE_CTRL, encodeModeCtrl(ModeCtrlMethod.PAUSE_TASK, nextModeCtrlSeq(ctx.serial))),
     "ecl_continue_or_pause",
-    { enable: false },
+    (ctx) => ({ enable: false, seq: nextModeCtrlSeq(ctx.serial) }),
     "Pause the current cleaning task (ModeCtrlRequest method 13 over DP 152; the bundle's ecl_continue_or_pause, enable false, on Tuya).",
   ),
 
@@ -2947,9 +2920,9 @@ export const VACUUM_CLEAN_MEMBERS = {
    * it is still a well-formed request; `VacuumScene.invalidReason` says why the device will refuse.
    */
   startScene: method(
-    ({ sink }) =>
+    ({ ctx, sink }) =>
       (sceneId: number): Promise<void> =>
-        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeSceneClean(sceneId))),
+        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeSceneClean(sceneId, ctx.serial))),
     "Run a saved cleaning scene by its id (ModeCtrlRequest method 24 over DP 152).",
     isAiotVacuum,
   ),
@@ -3032,9 +3005,9 @@ export const VACUUM_CLEAN_MEMBERS = {
    * order given.
    */
   cleanRooms: method(
-    ({ sink }) =>
+    ({ ctx, sink }) =>
       (mapId: number, rooms: readonly VacuumRoomTarget[], cleanTimes = 1): Promise<void> =>
-        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeSelectRoomsClean(mapId, rooms, cleanTimes))),
+        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeSelectRoomsClean(mapId, rooms, cleanTimes, ctx.serial))),
     "Clean the named rooms of a named map (ModeCtrlRequest method 1 over DP 152).",
     isAiotVacuum,
   ),
@@ -3047,9 +3020,9 @@ export const VACUUM_CLEAN_MEMBERS = {
    * varints. Same `mapId` reasoning as {@link VACUUM_CLEAN_MEMBERS.cleanRooms}.
    */
   cleanZones: method(
-    ({ sink }) =>
+    ({ ctx, sink }) =>
       (mapId: number, zones: readonly VacuumZoneTarget[]): Promise<void> =>
-        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeSelectZonesClean(mapId, zones))),
+        sink.dispatch(aiotDp(VACUUM_DP.MODE_CTRL, encodeSelectZonesClean(mapId, zones, ctx.serial))),
     "Clean the given rectangles of a named map (ModeCtrlRequest method 2 over DP 152).",
     isAiotVacuum,
   ),

@@ -1,6 +1,7 @@
 import { buildActions, CAPABILITY_MODULES } from "../index.js";
 import { actionSpecOf, camelCase } from "../access.js";
 import { bind } from "./bind.js";
+import { ALL_FUNCTIONS } from "./clean-functions.js";
 import { isKnownValueKind } from "../../types.js";
 import { codecForType } from "../../classify.js";
 import type { Codec } from "../../types.js";
@@ -55,6 +56,7 @@ const DESCRIBED_MODULES = [
   "smart_light",
   "suction",
   "vacuum_clean",
+  "vacuum_dock",
 ] as const;
 
 const sink: CommandSink = { dispatch: async () => undefined };
@@ -70,8 +72,8 @@ const FALLBACK_CODECS: readonly Codec[] = [
 ];
 
 /**
- * Build a module's action object with every optional provider present and every backing param reported,
- * so an action can only be missing because it isn't installed at all. The providers are empty fakes:
+ * Build a module's action object with every optional provider present, every backing param reported and
+ * every clean-line function described, so an action can only be missing because it isn't installed at all. The providers are empty fakes:
  * nothing here calls an action, it only reads what is attached to one. The default camera context
  * preserves the catalogue-wide baseline; a module that installs nothing there retries its declared
  * device type, then codecs admitted by its own custom detection predicate.
@@ -83,6 +85,7 @@ const built = (m: CapabilityModule): CapabilityActions => {
     category: "eufy_home",
     paramIds: new Set(m.properties.map((p) => p.paramType)),
     capabilities: new Set([m.capability, "snapshot"]),
+    ...(m.line === "clean" && { things: ALL_FUNCTIONS }),
   };
   const bindContext = (context: CommandContext): CapabilityActions => {
     const actions = buildActions([m.capability], {

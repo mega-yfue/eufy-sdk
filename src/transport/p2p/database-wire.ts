@@ -19,6 +19,9 @@ export const CMD_DATABASE = 1306;
  */
 export const DB_QUERY = { FULL_TABLE: 10000, COMBINATION_WITH_AI: 10011, QUERY_LOCAL: 10017 } as const;
 
+/** Rows asked per page of one day's `COMBINATION_WITH_AI` read. */
+export const DB_DAY_PAGE_ROWS = 50;
+
 /** How long a station's database reply has to arrive whole, when the caller states no bound. */
 export const DB_TABLE_TIMEOUT_MS = 15_000;
 

@@ -35,14 +35,25 @@ import {
   CommandResultError,
   StationUnreachableError,
 } from "../../core/contracts.js";
-import { buildKeyedActuatePayload, keyedPayloadReportCode, keyedPayloadSeqMark } from "./keyed-payload.js";
+import {
+  buildKeyedActuatePayload,
+  buildLockV12Frame,
+  keyedPayloadReportCode,
+  keyedPayloadSeqMark,
+  lockV12Status,
+} from "./keyed-payload.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { assertNever, isStationSerial } from "../../core/util.js";
 import { adminUserIdOf, memberAccountId } from "../../core/member.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CONNECT_TIMEOUT_MS, P2PSession, STATION_CHANNEL, type P2PFrame } from "./p2p-session.js";
 import { buildDirectBinaryBody, buildStringBody } from "./write-commands.js";
-import { buildDoorlockPassThrough, LOCK_CMD_ON_OFF, sealStationPayload } from "./doorlock-pass-through.js";
+import {
+  buildDoorlockPassThrough,
+  encodeLockOnOff,
+  LOCK_CMD_ON_OFF,
+  sealStationPayload,
+} from "./doorlock-pass-through.js";
 import { CommandType } from "./commands.js";
 import {
   buildFf09Frame,
@@ -58,6 +69,7 @@ import {
   CMD_TRANSFER_PAYLOAD,
   type Ff09CommandFrameInput,
   type Ff09Frame,
+  LOCK_API_COMMAND,
   LOCK_COMMAND_CODE,
 } from "../ff09.js";
 import { P2PDataType, stationCloudAddresses } from "./codec.js";
@@ -94,7 +106,7 @@ export const GET_PARAMS_BODY = Buffer.from("ff00000087030000", "hex");
  * The app's esiotkit pinger (`P2PPingManagerImpl`, `PingTask`): one 1139 every `PING_INTERVAL_MS` per parent serial
  * that is not a station, for `PING_WINDOW_MS` after each command and device-list change, without end while live view
  * plays and for `PING_WINDOW_MS` after it stops; a windowed task ends `PING_TASK_MAX_MS`, or its window if longer,
- * after it began. The parent's thing properties `p2p_ping_interval` (ms) and `p2p_ping_timeout` (s) replace the
+ * after it began or live view last stopped, however often it was renewed. The parent's thing properties `p2p_ping_interval` (ms) and `p2p_ping_timeout` (s) replace the
  * interval and the window when above 0.
  */
 const PING_INTERVAL_MS = 3_000;
@@ -397,8 +409,8 @@ export class P2PCommandRouter {
    */
   private keyedSeq = Math.trunc(Math.random() * 1000);
 
-  /** Per parent serial, the app's ping task: pinging until `until` (`Infinity` during live), begun at `since`. */
-  private readonly pings = new Map<string, { until: number; since: number; timer: ReturnType<typeof setInterval> }>();
+  /** Per parent serial, the app's ping task: pinging until `until` (`Infinity` during live), its lease ending at `cap`. */
+  private readonly pings = new Map<string, { until: number; cap: number; timer: ReturnType<typeof setInterval> }>();
   /** The call in flight per station ({@link serializeAnswered}), which the next one for that station waits on. */
   private readonly answeredQueue = new Map<string, Promise<void>>();
   /** Per station serial, the request queue {@link enqueueRequest} hands down from. */
@@ -805,15 +817,15 @@ export class P2PCommandRouter {
     const held = this.pings.get(key);
     if (held) {
       held.until = forMs === Infinity || stop ? now + forMs : held.until === Infinity ? Infinity : now + forMs;
+      if (stop) held.cap = now + Math.max(PING_TASK_MAX_MS, forMs);
       return;
     }
     const task = {
       until: now + forMs,
-      since: now,
+      cap: now + Math.max(PING_TASK_MAX_MS, forMs),
       timer: setInterval(() => {
         const at = Date.now();
-        const ceiling = Math.max(PING_TASK_MAX_MS, task.until - task.since);
-        if (at > task.until || (!legacy && task.until !== Infinity && at - task.since > ceiling)) {
+        if (at > task.until || (!legacy && task.until !== Infinity && at > task.cap)) {
           clearInterval(task.timer);
           this.pings.delete(key);
           return;
@@ -1942,6 +1954,7 @@ export class P2PCommandRouter {
    * command's answer must never be read as another's.
    */
   private sendKeyedPayloadActuate(sn: string, cmd: Extract<Command, { kind: "keyed-payload-actuate" }>): Promise<void> {
+    if (cmd.lockV12) return this.sendLockV12Actuate(sn, cmd);
     return this.serializeAnswered(sn, async () => {
       const devicePublicKey = await this.deps.mega.getDevicePublicKey(sn);
       const { session, channel, zmediaAccountId: accountId } = await this.resolveSession(sn);
@@ -1952,6 +1965,64 @@ export class P2PCommandRouter {
         session.sendSetPayload(CommandType.P2P_ON_OFF_LOCK, payload, { accountId, channel, key }),
       );
       if (code !== 0) throw new Error(`keyed-payload command rejected by ${sn} with code ${code}`);
+    });
+  }
+
+  /**
+   * **`keyed-payload-actuate` with `lockV12`** — a T8501/T8503 lock/unlock as the app's `ESLAnkerBleV12P2PService`
+   * sends it: `CMD_SET_PAYLOAD_LOCKV12` (1930) `{apiCommand: 6018, lock_payload, seq_num}` on channel 0, the frame
+   * {@link buildLockV12Frame} over {@link encodeLockOnOff}, under the lock's next {@link eslSeq} and rebuilt with a
+   * new key on a `P2P_SEQ` notify ({@link sendSequenced}). An answer other than 0 or -151 rejects; 0 re-arms the 20 s
+   * wait for the lock's 1930 notify, whose status byte, opened with the last key sent, settles it: 0 resolves.
+   */
+  private sendLockV12Actuate(sn: string, cmd: Extract<Command, { kind: "keyed-payload-actuate" }>): Promise<void> {
+    if (!/^[0-9a-fA-F]{4}$/.test(cmd.shortUserId))
+      throw new Error(`lock: ${sn} has no 4-digit hex short_user_id, got ${JSON.stringify(cmd.shortUserId)}`);
+    return this.serializeAnswered(sn, async () => {
+      const devicePublicKey = await this.deps.mega.getDevicePublicKey(sn);
+      const { session, zmediaAccountId: accountId } = await this.resolveSession(sn);
+      const plain = () => encodeLockOnOff(Number.parseInt(cmd.shortUserId, 16), cmd.username, cmd.engage);
+      let key: Buffer | undefined;
+      let fail: (e: unknown) => void = () => undefined;
+      const outcome = await this.awaitReply<number | Error>(
+        session,
+        P2PCommandRouter.KEYED_REPLY_MS,
+        () => new Error(`lock command to ${sn} drew no answer`),
+        () =>
+          void this.sendSequenced(sn, LOCK_CMD_ON_OFF, async (seqNum) => {
+            const frame = buildLockV12Frame(LOCK_CMD_ON_OFF, plain(), sn, devicePublicKey);
+            key = frame.key;
+            const payload = {
+              apiCommand: LOCK_API_COMMAND.ON_OFF_LOCK,
+              lock_payload: frame.lockPayload,
+              seq_num: seqNum,
+            };
+            session.sendSetPayload(CommandType.CMD_SET_PAYLOAD_LOCKV12, payload, { accountId, channel: 0, mValue3: 0 });
+          }).catch((e) => fail(e)),
+        (done, expire) => {
+          fail = (e) => done(e instanceof Error ? e : new Error(String(e)));
+          return {
+            result: (r) => {
+              if (r.channel !== 0 || r.commandId !== CommandType.CMD_SET_PAYLOAD || r.code === -151) return;
+              if (r.code !== 0) return done(r.code);
+              expire(P2PCommandRouter.KEYED_REPLY_MS, () => done(new Error(`lock command to ${sn} drew no result`)));
+            },
+            data: (f) => {
+              const { dev_sn: devSn, lock_payload: lockPayload } = (f.json?.payload ?? {}) as Record<string, unknown>;
+              if (
+                f.json?.cmd !== CommandType.CMD_SET_PAYLOAD_LOCKV12 ||
+                devSn !== sn ||
+                typeof lockPayload !== "string"
+              )
+                return;
+              const status = key && lockV12Status(lockPayload, LOCK_CMD_ON_OFF, key, sn);
+              if (status !== undefined) done(status);
+            },
+          };
+        },
+      );
+      if (outcome instanceof Error) throw outcome;
+      if (outcome !== 0) throw new Error(`lock command rejected by ${sn} with code ${outcome}`);
     });
   }
 
