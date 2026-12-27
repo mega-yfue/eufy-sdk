@@ -1618,6 +1618,9 @@ export class P2PCommandRouter {
    * This is the only source of the freshly-generated credentials: the station regenerates them on every
    * publish toggle and the cloud record lags.
    *
+   * Once the switch is accepted, `CMD_NAS_TEST` (1146) value 1 goes out once, outside the station's request queue,
+   * so a station that never answers it holds up no later command. It has no part in settling the read.
+   *
    * The push settles the read whether or not the switch's answer has come; a refusal ends it. The switch
    * queues on the device as every command does ({@link sendAnswered}).
    *
@@ -1641,6 +1644,12 @@ export class P2PCommandRouter {
       // Arm the wait BEFORE the switch, so a push that beats its answer is not lost.
       const url = this.awaitRtspUrl(session, channel, signal);
       const answer = this.resolveScalarParam(sn, CommandType.CMD_NAS_SWITCH, 1);
+      answer
+        .then(() => this.sendUnansweredScalar(sn, CommandType.CMD_NAS_TEST, 1))
+        .then(
+          () => log.info("[p2p] livestream test (1146) sent after the RTSP publish switch"),
+          (e: unknown) => log.info("[p2p] livestream test (1146) not sent", e),
+        );
       return await Promise.race([url, answer.then(() => url)]);
     } catch (e) {
       log.debug(`[p2p] ${sn} live RTSP URL read ${signal.aborted ? "timed out" : "failed"}`, e);
