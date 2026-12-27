@@ -554,6 +554,12 @@ describe("decodeConsumableHours (ConsumableRuntime parts)", () => {
     expect(decodeConsumableHours(minutes, byteCodec, MOP)).toBe(1.5);
     expect(decodeConsumableHours(minutes, byteCodec, 7)).toBe(0);
   });
+
+  it("adds durationMin (field 2) to the whole hours, and reads it alone where the hours are 0", () => {
+    const parts = report([...sub(SIDE_BRUSH, [...int(1, 10), ...int(2, 45), ...int(3, 20)]), ...sub(7, int(2, 30))]);
+    expect(decodeConsumableHours(parts, byteCodec, SIDE_BRUSH)).toBe(10.75);
+    expect(decodeConsumableHours(parts, byteCodec, 7)).toBe(0.5);
+  });
 });
 
 describe("decodeDoNotDisturb (Undisturbed.sw → doNotDisturb)", () => {
