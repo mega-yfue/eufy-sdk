@@ -95,11 +95,13 @@ describe("lock capability — Bluetooth lock family", () => {
 });
 
 describe("lock capability — classic Wi-Fi lock family", () => {
-  it("classifies the classic lock as DeviceType 51 in the driven T8520 serial range, and nothing else", () => {
+  it("classifies the classic lock as DeviceType 51 with a T8520 serial outside the 8520P/8510P range, and nothing else", () => {
     expect(isClassicWifiLock(classicCtx)).toBe(true);
-    // The same DeviceType outside the driven range keeps the ff09 path, and so does type 53, on which no
-    // unit has answered this wire.
+    expect(isClassicWifiLock({ deviceType: 51, serial: "T8520Q1000000000" })).toBe(true);
+    // The T8520P (`9`) and T8510P (`8`) keep the ff09 path, and so does type 53, on which no unit has
+    // answered this wire.
     expect(isClassicWifiLock({ deviceType: 51, serial: "T8520Q8000000000" })).toBe(false);
+    expect(isClassicWifiLock({ deviceType: 51, serial: "T8520Q9000000000" })).toBe(false);
     expect(isClassicWifiLock({ deviceType: 51, serial: "T8500K2000000000" })).toBe(false);
     expect(isClassicWifiLock({ deviceType: 53, serial: "T8520Q2000000000" })).toBe(false);
     expect(isClassicWifiLock({ deviceType: 189, serial: "T8531K0000000000" })).toBe(false);
