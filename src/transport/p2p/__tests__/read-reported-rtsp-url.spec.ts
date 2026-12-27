@@ -3,6 +3,7 @@ import { buildDirectBinaryBody } from "../write-commands.js";
 import { connectedSession, routerWithSession, ACCOUNT_ID, DEVICE_SN, type FakeP2PSession } from "./session-fixtures.js";
 
 const CMD_NAS_SWITCH = 1145;
+const CMD_NAS_TEST = 1146;
 
 interface FakeSession extends FakeP2PSession {
   sendBytes: ReturnType<typeof vi.fn>;
@@ -19,38 +20,43 @@ function session(hasLevel2Key: boolean): FakeSession {
 }
 
 describe("P2PCommandRouter.readReportedRtspUrl", () => {
-  it("sends the publish switch alone and returns the pushed URL before the switch's answer, as the app does", async () => {
+  it("repeats the publish switch and the livestream test, and returns the pushed URL while they still go out", async () => {
     vi.useFakeTimers();
     try {
       const s = connectedSession(false) as FakeSession;
-      s.sendBytes = vi.fn(() => true); // the station never answers the switch
+      s.sendBytes = vi.fn(() => true); // the station never answers either
       const router = routerWithSession(s);
       const read = router.readReportedRtspUrl(DEVICE_SN);
-      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(300);
       s.emit("rtspUrl", { channel: 1, url: "rtsp://u:p@host/live0" });
       await expect(read).resolves.toBe("rtsp://u:p@host/live0");
 
-      await vi.advanceTimersByTimeAsync(60_000); // past the switch's answer window: nothing follows it
-      expect(s.sendBytes.mock.calls).toEqual([[buildDirectBinaryBody(1, ACCOUNT_ID, 1), 1, CMD_NAS_SWITCH]]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      const pair = [CMD_NAS_SWITCH, CMD_NAS_TEST].map((cmd) => [buildDirectBinaryBody(1, ACCOUNT_ID, 1), 1, cmd]);
+      expect(s.sendBytes.mock.calls).toEqual(Array.from({ length: 5 }, () => pair).flat());
+      expect(s.listenerCount("rtspUrl")).toBe(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("resolves undefined and leaves no listener when the station refuses the switch", async () => {
+  it("lets a publish asked for in the same turn finish its sends before the read's own", async () => {
     vi.useFakeTimers();
     try {
-      const s = connectedSession(false) as FakeSession;
-      s.sendBytes = vi.fn((_body: Buffer, channel: number, commandId: number) => {
-        queueMicrotask(() => s.emit("commandResult", { code: -1, channel, commandId }));
-        return true;
-      });
+      const s = session(false);
       const router = routerWithSession(s);
-      const read = router.readReportedRtspUrl(DEVICE_SN);
-      await vi.advanceTimersByTimeAsync(500); // well inside the read deadline
-
-      await expect(read).resolves.toBeUndefined();
-      expect(s.listenerCount("rtspUrl")).toBe(0);
+      const published = router.dispatchCommand(DEVICE_SN, {
+        kind: "set-param",
+        param: CMD_NAS_SWITCH,
+        value: 1,
+        channel: 1,
+      });
+      void router.readReportedRtspUrl(DEVICE_SN);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await published;
+      const sent = s.sendBytes.mock.calls.map(([, , cmd]) => cmd as number);
+      expect(sent.slice(0, 5)).toEqual(Array(5).fill(CMD_NAS_SWITCH));
+      expect(sent.slice(5)).toEqual(Array.from({ length: 5 }, () => [CMD_NAS_SWITCH, CMD_NAS_TEST]).flat());
     } finally {
       vi.useRealTimers();
     }
@@ -62,7 +68,7 @@ describe("P2PCommandRouter.readReportedRtspUrl", () => {
       const s = session(false);
       const router = routerWithSession(s);
       const read = router.readReportedRtspUrl(DEVICE_SN);
-      await vi.advanceTimersByTimeAsync(0); // arm the single listener
+      await vi.advanceTimersByTimeAsync(300); // arm the single listener
 
       // One persistent listener, so a wrong-channel push and the right one can land in the same turn —
       // no re-arm gap between them to lose the second.

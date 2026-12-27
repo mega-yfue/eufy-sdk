@@ -102,6 +102,10 @@ import { stationChannels, stationOf } from "./station-channels.js";
  */
 export const GET_PARAMS_BODY = Buffer.from("ff00000087030000", "hex");
 
+/** How often, and how far apart, the RTSP publish switch and the livestream test are sent ({@link P2PCommandRouter}). */
+const NAS_SENDS = 5;
+const NAS_SPACING_MS = 200;
+
 /**
  * The app's esiotkit pinger (`P2PPingManagerImpl`, `PingTask`): one 1139 every `PING_INTERVAL_MS` per parent serial
  * that is not a station, for `PING_WINDOW_MS` after each command and device-list change, without end while live view
@@ -844,6 +848,11 @@ export class P2PCommandRouter {
     switch (cmd.kind) {
       // ── Intents — the transport picks the encryption level (see resolveScalarParam / setJson). ──
       case "set-param":
+        if (cmd.param === CommandType.CMD_NAS_SWITCH) {
+          this.nasSwitchSends = this.sendRepeated(sn, [cmd.param], cmd.value);
+          await this.nasSwitchSends;
+          return false;
+        }
         if (cmd.param === CommandType.CMD_DEVS_SWITCH) {
           return this.sendUnansweredScalar(sn, cmd.param, cmd.value, cmd.form === "int-pair", cmd.stationAccount);
         }
@@ -1612,14 +1621,14 @@ export class P2PCommandRouter {
 
   /**
    * Read the camera's LIVE authoritative RTSP URL — host, path, and the credentials it enforces
-   * RIGHT NOW — as the vendor app's URL read does: one publish switch `CMD_NAS_SWITCH` on (idempotent when
+   * RIGHT NOW — by the publish switch `CMD_NAS_SWITCH` on (idempotent when
    * already on, and never touching the credentials themselves, so a NAS/NVR consuming the stream elsewhere is
-   * undisturbed), settled by the `rtspUrl` event `P2PSession` emits for a matching-channel `CMD_NAS_SWITCH` push.
+   * undisturbed) and the livestream test `CMD_NAS_TEST`, repeated together ({@link sendRepeated}), settled by the `rtspUrl` event `P2PSession` emits for a matching-channel `CMD_NAS_SWITCH` push.
    * This is the only source of the freshly-generated credentials: the station regenerates them on every
    * publish toggle and the cloud record lags.
    *
-   * The push settles the read whether or not the switch's answer has come; a refusal ends it. The switch
-   * queues on the device as every command does ({@link sendAnswered}).
+   * A publish still being sent finishes first, so the two bursts never interleave. Neither command's answer is
+   * read: the push alone settles the read, and the sends run on after it.
    *
    * A single channel-filtered listener is armed BEFORE the switch and torn down on either outcome,
    * so a fast push cannot fall in a re-arm gap and a station that never answers leaks nothing. The
@@ -1629,7 +1638,7 @@ export class P2PCommandRouter {
    * Bounded by {@link RTSP_URL_READ_TIMEOUT_MS}: the abort covers `resolveSession`'s connect wait and
    * the URL wait. The device/station resolution ahead of them relies on its own HTTP timeouts.
    *
-   * `undefined` on any failure: no route, a refused switch, or no matching push before the deadline.
+   * `undefined` on any failure: no route, or no matching push before the deadline.
    */
   async readReportedRtspUrl(sn: string): Promise<string | undefined> {
     const log = this.deps.logger ?? noopLogger;
@@ -1637,17 +1646,20 @@ export class P2PCommandRouter {
     const timer = setTimeout(() => controller.abort(), RTSP_URL_READ_TIMEOUT_MS);
     const { signal } = controller;
     try {
+      await sleep(NAS_SPACING_MS / 2, undefined, { signal }); // a publish asked for in the same turn registers first
+      await this.nasSwitchSends?.catch(() => undefined);
       const { session, channel } = await this.resolveSession(sn, { signal });
       // Arm the wait BEFORE the switch, so a push that beats its answer is not lost.
       const url = this.awaitRtspUrl(session, channel, signal);
-      const answer = this.resolveScalarParam(sn, CommandType.CMD_NAS_SWITCH, 1);
-      return await Promise.race([url, answer.then(() => url)]);
+      this.sendRepeated(sn, [CommandType.CMD_NAS_SWITCH, CommandType.CMD_NAS_TEST], 1).catch((e: unknown) =>
+        log.debug(`[p2p] ${sn} RTSP switch or livestream test not sent`, e),
+      );
+      return await url;
     } catch (e) {
       log.debug(`[p2p] ${sn} live RTSP URL read ${signal.aborted ? "timed out" : "failed"}`, e);
       return undefined;
     } finally {
       clearTimeout(timer);
-      controller.abort(); // a refused switch leaves the URL wait armed
     }
   }
 
@@ -1775,6 +1787,21 @@ export class P2PCommandRouter {
       const full = buildDirectBinaryBody(value, station ? zmediaAccountId : accountId, channel);
       return session.sendBytes(pair ? full.subarray(0, 8) : full, channel, outerCmd);
     };
+  }
+
+  /** The publish switch's sends still going out, which a URL read waits for before it sends its own. */
+  private nasSwitchSends?: Promise<void>;
+
+  /**
+   * Send each of `cmds` with `value` {@link NAS_SENDS} times, {@link NAS_SPACING_MS} apart, each copy a command of
+   * its own sequence, outside the station's request queue and without reading an answer.
+   */
+  private async sendRepeated(sn: string, cmds: readonly number[], value: number): Promise<void> {
+    for (let i = 0; i < NAS_SENDS; i++) {
+      for (const cmd of cmds) await this.sendUnansweredScalar(sn, cmd, value);
+      await sleep(NAS_SPACING_MS);
+    }
+    (this.deps.logger ?? noopLogger).info(`[p2p] sent ${cmds.join(" and ")} value ${value}, ${NAS_SENDS} times each`);
   }
 
   /**
