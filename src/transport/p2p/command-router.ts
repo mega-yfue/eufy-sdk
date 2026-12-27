@@ -1065,15 +1065,10 @@ export class P2PCommandRouter {
     station: RecordingStation,
     opts: RecordingDownloadOpts,
   ): Promise<{ recording: Promise<RecordingDownload>; drained: Promise<void> }> {
-    // `MediaP2PSendManager.d` quotes `MediaAccountInfo.userId`, `AccountDelegate.m(station)` (DefaultDownloadStrategy).
-    const {
-      session,
-      parentSn,
-      channel,
-      zmediaAccountId: accountId,
-    } = await this.resolveSession(sn, {
-      signal: opts.signal,
-    });
+    const { session, parentSn, channel } = await this.resolveSession(sn, { signal: opts.signal });
+    // The station record's admin, not its member rule: a HomeBase 2 shared with the user (`member_type` 2) never
+    // answers a request quoting the user's own id (#924).
+    const accountId = adminUserIdOf(this.recordFor(parentSn)?.raw) || this.deps.mega.auth?.userId || "";
     const path = station.path(channel, opts.recording, opts.storagePath);
     if (!path) {
       throw new RecordingDownloadError(
