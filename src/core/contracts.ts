@@ -416,9 +416,10 @@ export type Command =
      * `keyed-payload-actuate` — a `SET_PAYLOAD` envelope whose inner JSON is sealed with a fresh AES key
      * that the envelope itself carries, wrapped for the device's own public key. P2P-only; the router
      * resolves the device key. `adminUserId` is the inner `userId`, left out as the app's Gson does on a member
-     * stating none.
+     * stating none. `lockV12` seals the T8501/T8503's on/off TLV in its `ff09` frame instead, sent as
+     * `CMD_SET_PAYLOAD_LOCKV12` (1930).
      */
-    | ({ kind: "keyed-payload-actuate" } & Omit<Ff09Identity, "adminUserId"> & { adminUserId?: string })
+    | ({ kind: "keyed-payload-actuate" } & Omit<Ff09Identity, "adminUserId"> & { adminUserId?: string; lockV12?: true })
     /**
      * `doorlock-pass-through-actuate` — a lock/unlock the device's station relays to the lock it is paired to,
      * sealed under a key derived from the lock's member and the station serial. P2P-only; the router resolves

@@ -95,11 +95,13 @@ describe("lock capability — Bluetooth lock family", () => {
 });
 
 describe("lock capability — classic Wi-Fi lock family", () => {
-  it("classifies the classic lock as DeviceType 51 in the driven T8520 serial range, and nothing else", () => {
+  it("classifies the classic lock as DeviceType 51 with a T8520 serial outside the 8520P/8510P range, and nothing else", () => {
     expect(isClassicWifiLock(classicCtx)).toBe(true);
-    // The same DeviceType outside the driven range keeps the ff09 path, and so does type 53, on which no
-    // unit has answered this wire.
+    expect(isClassicWifiLock({ deviceType: 51, serial: "T8520Q1000000000" })).toBe(true);
+    // The T8520P (`9`) and T8510P (`8`) keep the ff09 path, and so does type 53, on which no unit has
+    // answered this wire.
     expect(isClassicWifiLock({ deviceType: 51, serial: "T8520Q8000000000" })).toBe(false);
+    expect(isClassicWifiLock({ deviceType: 51, serial: "T8520Q9000000000" })).toBe(false);
     expect(isClassicWifiLock({ deviceType: 51, serial: "T8500K2000000000" })).toBe(false);
     expect(isClassicWifiLock({ deviceType: 53, serial: "T8520Q2000000000" })).toBe(false);
     expect(isClassicWifiLock({ deviceType: 189, serial: "T8531K0000000000" })).toBe(false);
@@ -117,6 +119,24 @@ describe("lock capability — classic Wi-Fi lock family", () => {
     const video = lockOf(p2pCtx);
     await video.acts.lock!();
     expect(video.sent[0].kind).toBe("ff09-actuate");
+  });
+
+  it("lock/unlock on a T8501/T8503 emit the keyed intent with lockV12, and keep ff09 where param 6610 is 1", async () => {
+    const v12Ctx = { ...p2pCtx, deviceType: 53, model: "T8501", serial: "T8501Q0000000000" };
+    const v12 = lockOf(v12Ctx);
+    await v12.acts.lock!();
+    expect(v12.sent[0]).toEqual({
+      kind: "keyed-payload-actuate",
+      lockV12: true,
+      engage: true,
+      adminUserId: v12Ctx.adminUserId,
+      username: v12Ctx.accountName,
+      shortUserId: "0003",
+      deviceSn: v12Ctx.serial,
+    });
+    const g3 = lockOf({ ...v12Ctx, serial: "T8503Q0000000000", paramValue: (p) => (p === 6610 ? "1" : undefined) });
+    await g3.acts.unlock!();
+    expect(g3.sent[0].kind).toBe("ff09-actuate");
   });
 
   it("withholds the ff09 settings writes on the classic lock, which never takes that frame", () => {
