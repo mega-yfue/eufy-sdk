@@ -120,12 +120,9 @@ export const isBluetoothLock = (ctx: FamilyContext): boolean => ctx.deviceType =
 
 /**
  * The classic Wi-Fi smart lock — the unit whose actuation rides a per-command ECDH-wrapped key rather than
- * the shared `ff09` frame: DeviceType 51 with a serial in the `T8520` range whose seventh character is `2`.
- * The DeviceType alone does not identify it, since later units share the
- * number and take the `ff09` frame, and a device whose serial is unknown is not guessed either way.
+ * the shared `ff09` frame: DeviceType 51 with a `T8520` serial whose seventh character is neither `9` (T8520P)
+ * nor `8` (T8510P), the split the app draws. The DeviceType alone does not identify it, since those units share
+ * the number and take the `ff09` frame, and a device whose serial is unknown is not guessed either way.
  */
 export const isClassicWifiLock = (ctx: FamilyContext): boolean =>
-  ctx.deviceType === DeviceType.LOCK_WIFI &&
-  typeof ctx.serial === "string" &&
-  ctx.serial.startsWith("T8520") &&
-  ctx.serial.charAt(6) === "2";
+  ctx.deviceType === DeviceType.LOCK_WIFI && typeof ctx.serial === "string" && /^T8520.[^89]/.test(ctx.serial);
