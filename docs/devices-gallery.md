@@ -333,6 +333,18 @@ and no control.
   <figcaption>SoloCam E42 <span class="model">T8173</span></figcaption>
 </figure>
 <figure>
+  <img src="/devices/security/security-T8174.webp" alt="eufyCam E52 T8174" loading="lazy" />
+  <figcaption>eufyCam E52 <span class="model">T8174</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8180.webp" alt="SoloCam E50 T8180" loading="lazy" />
+  <figcaption>SoloCam E50 <span class="model">T8180</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8L60.webp" alt="TrackLight Cam S1 T8L60" loading="lazy" />
+  <figcaption>TrackLight Cam S1 <span class="model">T8L60</span></figcaption>
+</figure>
+<figure>
   <img src="/devices/security/security-T8400.webp" alt="Solo Indoor Cam C24 T8400" loading="lazy" />
   <figcaption>Solo Indoor Cam C24 <span class="model">T8400</span></figcaption>
 </figure>
@@ -401,12 +413,28 @@ and no control.
   <figcaption>PoE Cam E40 <span class="model">T8P00</span></figcaption>
 </figure>
 <figure>
+  <img src="/devices/security/security-T8P10.webp" alt="PoE Cam E41 T8P10" loading="lazy" />
+  <figcaption>PoE Cam E41 <span class="model">T8P10</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T7100.webp" alt="PoE Bullet PTZ Cam E50 T7100" loading="lazy" />
+  <figcaption>PoE Bullet PTZ Cam E50 <span class="model">T7100</span></figcaption>
+</figure>
+<figure>
   <img src="/devices/security/security-T8W11C.webp" alt="Indoor Cam C220 T8W11 · T8W11C · T8419N" loading="lazy" />
   <figcaption>Indoor Cam C220 <span class="model">T8W11 · T8W11C · T8419N</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8401.webp" alt="Solo Indoor Cam C22 T8401" loading="lazy" />
   <figcaption>Solo Indoor Cam C22 <span class="model">T8401</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T8404.webp" alt="Window Camera E10 T8404" loading="lazy" />
+  <figcaption>Window Camera E10 <span class="model">T8404</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T7200.webp" alt="Pet Dog Camera D605 T7200" loading="lazy" />
+  <figcaption>Pet Dog Camera D605 <span class="model">T7200</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8442.webp" alt="Solo Outdoor Cam C22 T8442" loading="lazy" />
