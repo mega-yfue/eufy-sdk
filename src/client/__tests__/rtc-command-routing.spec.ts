@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Command } from "../../core/contracts.js";
+import type { Command, MediaProvider } from "../../core/contracts.js";
 import type { EufyDevice } from "../../core/types.js";
 import type { ThingDescription, ThingProperty } from "../../model/capabilities/thing-description.js";
 import { DeviceType } from "../../model/device-types.js";
@@ -195,6 +195,22 @@ describe("native RTC routing off is_connect_webrtc", () => {
       internals.registry.devices[1]!.model = "T8223";
       await readRtsp.reportedRtspUrl(CAMERA);
       expect(p2p).toHaveBeenCalledExactlyOnceWith(CAMERA);
+    });
+
+    it("sends a listed child's query over RTC and a T8223's over P2P, both on RTC media", async () => {
+      const { internals } = fixture("T8030", sub('["T8425","T8223"]'));
+      const wires = internals as unknown as {
+        rtc: { query(route: RtcRoute, channel: number, subCmd: number, opts?: object): Promise<object> };
+        p2p: { p2pQuery(sn: string, subCmd: number, opts?: object): Promise<object> };
+        rtcMediaFor(sn: string): MediaProvider;
+      };
+      const rtc = vi.spyOn(wires.rtc, "query").mockResolvedValue({ over: "rtc" });
+      const p2p = vi.spyOn(wires.p2p, "p2pQuery").mockResolvedValue({ over: "p2p" });
+      await expect(wires.rtcMediaFor(CAMERA).p2pQuery!(6237)).resolves.toEqual({ over: "rtc" });
+      expect(rtc).toHaveBeenCalledExactlyOnceWith(route(true), 3, 6237, undefined);
+      internals.registry.devices[1]!.model = "T8223";
+      await expect(wires.rtcMediaFor(CAMERA).p2pQuery!(6237)).resolves.toEqual({ over: "p2p" });
+      expect(p2p).toHaveBeenCalledExactlyOnceWith(CAMERA, 6237, undefined);
     });
 
     it("keeps every command on P2P when no child model is listed", async () => {
