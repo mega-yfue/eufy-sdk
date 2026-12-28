@@ -32,9 +32,8 @@ A standalone **battery** camera is reached over P2P when something needs it — 
 stream or fresh `snapshotLive()`, a pre-warm you opted into — and, as in the eufy app, on every
 `getDevices()`, which reads params over P2P from each root device. The SDK pings the camera for a window
 after each of those (5 min by default, or the product's `p2p_ping_timeout`), then stops pinging and leaves
-the session open: the camera ends it itself. A session that ends after it connected is opened again at
-once, whatever the power tier, unless the station's model is on the app's no-reconnect list (most
-standalone battery cameras are).
+the session open: the camera ends it itself, and the session stays closed until something needs the camera
+again. Only a wired station's session is reopened when it ends.
 
 - **Listing on a timer: pass `readParams: false`.** `getDevices({ readParams: false })` answers the cloud's
   list alone and reaches no camera. A plain `getDevices()` repeated more often than the ping window keeps a

@@ -101,8 +101,8 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * the always-on event channels itself — FCM push + secure MQTT (if the account has appliances) — and
    * eagerly warms P2P only for **wired** stations (HomeBases / mains cameras). Battery cameras are reached when a
    * command, a stream, a pre-warm opted into via {@link EufyMegaOptions.prewarmEvents} or a {@link EufyMega.getDevices}
-   * params read needs them, and end their session themselves afterwards; a session that ends is reopened at once
-   * unless the station's model is on the app's no-reconnect list. The host calls no
+   * params read needs them, and end their session themselves afterwards; only a wired station's session is
+   * reopened when it ends. The host calls no
    * `connect*` — connectivity is transport-agnostic. Set `false` to manage nothing automatically
    * (advanced/testing).
    */
