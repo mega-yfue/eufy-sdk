@@ -341,6 +341,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     unit: "s",
     kind: "seconds",
     requires: [BATTERY_PARAM.RECORD_DURATION],
+    // The product's description names it `video_clip_length`; a mains camera reporting 1249 lists none.
+    available: described("video_clip_length"),
     min: 0,
     description:
       "How long each motion-triggered recording runs, in seconds (1249 SET_RECORD_DURATION). Applies in the " +
@@ -358,6 +360,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     unit: "s",
     kind: "seconds",
     requires: [BATTERY_PARAM.RECORD_INTERVAL],
+    // `trigger_interval_time`; on a mains camera 1250 carries the notification interval instead.
+    available: described("trigger_interval_time"),
     min: 0,
     description:
       "Minimum seconds the device waits after one recording before it will start another (1250 " +
@@ -373,6 +377,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "bool",
     kind: "boolean",
     requires: [BATTERY_PARAM.RECORD_AUTO_STOP],
+    available: described("motion_stop_end_early"),
     invert: true,
     description:
       "Stop a recording as soon as motion ends, rather than running the full recordDuration (1251 " +
