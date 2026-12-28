@@ -404,7 +404,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
   },
   /**
    * Remaining cell capacity as a percentage of new — a slow-moving ageing figure, NOT the current
-   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`.
+   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`. The app
+   * writes nothing for a report of 0 on 1198, so the last reading stands; a 0 on 1314 is kept.
    */
   health: {
     param: BATTERY_PARAM.BATTERY_HEALTH,
@@ -414,7 +415,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     kind: "percent",
     readAvailable: (ctx) => !reportsHealthV1Only(ctx),
     readAliases: [{ paramType: BATTERY_PARAM.BATTERY_HEALTH_V1, available: reportsHealthV1Only }],
-    description: "Battery health 0-100 (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2, 1314 APP_CMD_DEV_BATTERY_HEALTHY).",
+    skip: (raw, param) => param === BATTERY_PARAM.BATTERY_HEALTH && Number(raw) === 0,
+    description: "Battery health (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2 1-100, 1314 APP_CMD_DEV_BATTERY_HEALTHY 0-100).",
   },
   /**
    * How much light the solar panel is currently harvesting. A bare `scalar` on purpose: only the zero

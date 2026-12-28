@@ -234,6 +234,8 @@ export interface PropertySpec {
     param?: number,
     other?: (param: number) => string | undefined,
   ) => boolean | number | string;
+  /** Whether a raw report, on the param it arrived on, carries no reading. Such a report is not stored, so the last value stands. */
+  skip?: (raw: string | number | boolean, param: number) => boolean;
   /**
    * This param carries a STRUCTURED PAYLOAD rather than a scalar — a base64 protobuf that the
    * capability's own getter reads a field out of, with the injected codec in scope.

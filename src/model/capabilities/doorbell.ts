@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { coerceEnumValue, enumLabels } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
 import { DoorbellPushEvent } from "../push-events.js";
-import { levelToPercent, percentToLevel, setScalar } from "./access.js";
+import { coercePercent, percentToLevel, setScalar } from "./access.js";
 import { bundled, thingWrite, wired } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { CapabilityModule } from "./types.js";
@@ -178,10 +178,7 @@ export const DOORBELL_MEMBERS = {
     description:
       "Doorbell chime volume 0..100, sent as a level on the product's described range; distinct from ringtoneVolume.",
     ...wired("device_chime_hb_ring_volume", String),
-    coerceFor: (ctx) => (raw) => {
-      const level = Number(raw);
-      return Number.isFinite(level) ? levelToPercent("device_chime_hb_ring_volume", level, ctx) : String(raw);
-    },
+    coerceFor: coercePercent("device_chime_hb_ring_volume"),
     write: (v, ctx) => {
       const raw = String(percentToLevel("device_chime_hb_ring_volume", Number(v), ctx));
       const cmd = thingWrite("device_chime_hb_ring_volume", raw, ctx);

@@ -400,6 +400,8 @@ export class Device {
    * really answered. A capability that never resolved withholds nothing: a param arriving before its
    * capability is still the device's own, and keeps its dictionary name.
    *
+   * A report its spec's {@link PropertySpec.skip} matches is dropped: nothing is stored and nothing changes.
+   *
    * @param params param_type → raw value.
    * @param ts observation time (epoch ms); defaults to `Date.now()`.
    * @returns the list of property names whose value changed.
@@ -414,6 +416,7 @@ export class Device {
       // always consulted (even when a capability spec exists) because `encoding` lives there.
       const hit = this.specByParam.get(pt);
       const spec = hit?.spec;
+      if (spec?.skip?.(rawVal, pt)) continue;
       const def = this.withheld.has(pt) ? undefined : paramDef(this.namespace, pt);
       const name = spec ? spec.name : def ? def.name : `${UNKNOWN_PARAM_PREFIX}${pt}`;
       const value: ParamValue =
