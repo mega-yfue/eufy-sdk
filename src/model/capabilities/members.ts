@@ -728,7 +728,8 @@ function readbackOf(
   value: boolean | number | string,
   ctx: CommandContext,
 ): { param: number; raw: string } | undefined {
-  if (m.param === undefined || m.writeOnly || m.decode || m.coerce || m.coerceFor || m.observation) return undefined;
+  if (m.param === undefined || m.writeOnly || m.decode || m.coerce || m.coerceFor?.(ctx) || m.observation)
+    return undefined;
   const primary = !m.readAvailable || m.readAvailable(ctx);
   const alias = primary ? undefined : m.readAliases?.find((a) => !a.available || a.available(ctx));
   if (!primary && !alias) return undefined;

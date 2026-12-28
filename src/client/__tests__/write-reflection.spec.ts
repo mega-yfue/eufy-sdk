@@ -165,7 +165,7 @@ describe("a member write's readback", () => {
     expect(commandReflection(memberWrite("enabled", CAMERA_MEMBERS.enabled, true, hb3))).toBeUndefined();
   });
 
-  it("names the read of a bundled switch on the param the device reports it on, and none before it does", () => {
+  it("names the read of a bundled switch, as for any plain member", () => {
     const led = (paramIds: number[]) =>
       ({
         channel: 0,
@@ -185,7 +185,10 @@ describe("a member write's readback", () => {
       param: 1045,
       raw: "1",
     });
-    expect(commandReflection(memberWrite("statusLed", CAMERA_MEMBERS.statusLed, false, led([])))).toBeUndefined();
+    expect(commandReflection(memberWrite("statusLed", CAMERA_MEMBERS.statusLed, false, led([])))).toEqual({
+      param: 1045,
+      raw: "0",
+    });
   });
 
   it("names none for a getter that decodes the raw value", () => {

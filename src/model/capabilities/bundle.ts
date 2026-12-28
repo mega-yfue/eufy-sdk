@@ -1947,20 +1947,11 @@ export function bundled(
       };
     },
     write: (v: boolean | number | string, ctx: CommandContext): Command | undefined => {
-      /**
-       * A switch's readback: its "1"/"0" as the raw value on the param the device reports it on, mapped through
-       * the read (inverted where the read is); none where the device reported no param the read takes.
-       */
-      const reportedReadback = (identifier: string, value: string, c: CommandContext) => {
-        const rank = ranksOf(entry(c)?.read).find((r) => r.some((p) => c.paramIds?.has(p)));
-        const p = rank?.findLast((q) => c.paramIds?.has(q));
-        return p === undefined ? undefined : thingReadback(identifier, value, c, p);
-      };
       const i = id(ctx);
       if (i === undefined) return undefined;
       const value = enumerated ? String(v) : asBool(v) ? "1" : "0";
       const cmd = thingWrite(i, value, ctx);
-      const readback = cmd && (enumerated ? thingReadback(i, value, ctx) : reportedReadback(i, value, ctx));
+      const readback = enumerated && cmd && thingReadback(i, value, ctx);
       return readback ? reflectCommand(cmd, readback) : cmd;
     },
   };
