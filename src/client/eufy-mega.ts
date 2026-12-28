@@ -1048,7 +1048,10 @@ export class EufyMega extends EventEmitter {
    * current. With nothing retained the refusal stands.
    */
   private mediaProviderFor(sn: string): MediaProvider {
-    const media = this.rtcMediaFor(sn) ?? this.p2p.mediaProviderFor(sn);
+    const media: MediaProvider = {
+      ...(this.rtcMediaFor(sn) ?? this.p2p.mediaProviderFor(sn)),
+      voiceClips: () => this.mega.getVoiceClips(sn),
+    };
     const cache = this.storedImages;
     if (!cache) return media;
     const retainedStill = () => {

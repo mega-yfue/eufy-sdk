@@ -26,6 +26,7 @@ import {
 } from "../../core/crypto.js";
 import { MemorySessionStore, isSessionValid, type SessionStore } from "../../core/store.js";
 import type { RtcToken } from "../rtc/signal-client.js";
+import type { VoiceClip } from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import type { EufyDevice } from "../../core/types.js";
 import type { SecureMqttCredentials } from "../mqtt/secure-mqtt.js";
@@ -1585,10 +1586,43 @@ export class MegaHttpClient {
   async getDevicePublicKey(deviceSn: string): Promise<string> {
     const cached = this.devicePublicKeys.get(deviceSn);
     if (cached) return cached;
+    const data = await this.securityAppGet<{ public_key?: string }>(
+      `/v3/app/public_key/query?device_sn=${encodeURIComponent(deviceSn)}&type=2`,
+    );
+    const key = data?.public_key;
+    if (typeof key !== "string" || !key.length)
+      throw new MegaApiError("public_key/query failed: no public key", undefined, undefined);
+    this.devicePublicKeys.set(deviceSn, key);
+    return key;
+  }
+
+  /** Per-serial cache for {@link getDevicePublicKey}. */
+  private readonly devicePublicKeys = new Map<string, string>();
+
+  /**
+   * The voice clips the cloud keeps for a device, `GET /v3/voice/response/lists/{device_sn}` on the security-app
+   * host: each row's `voice_id`, its `desc` as the name, its `voice_link`, and `voice_type` 0 for one eufy ships.
+   */
+  async getVoiceClips(deviceSn: string): Promise<VoiceClip[]> {
+    const rows = await this.securityAppGet<
+      { voice_id?: unknown; desc?: unknown; voice_link?: unknown; voice_type?: unknown }[]
+    >(`/v3/voice/response/lists/${encodeURIComponent(deviceSn)}`);
+    return (Array.isArray(rows) ? rows : []).map((r) => ({
+      voiceId: Number(r.voice_id),
+      name: typeof r.desc === "string" ? r.desc : "",
+      path: typeof r.voice_link === "string" ? r.voice_link : "",
+      custom: r.voice_type !== 0,
+    }));
+  }
+
+  /**
+   * A signed GET on the security-app host with `app-tab: eufy_security`; answers the envelope's `data`, decrypted. HTTP
+   * 463 or 403 drops the session key the call was signed with, so the next call exchanges a fresh one.
+   */
+  private async securityAppGet<T>(path: string): Promise<T | undefined> {
     const host = this.securityAppHost();
     const entry = await this.ensureSessionKey(host);
-    const url = `https://${host}/v3/app/public_key/query?device_sn=${encodeURIComponent(deviceSn)}&type=2`;
-    const res = await fetch(url, {
+    const res = await fetch(`https://${host}${path}`, {
       method: "GET",
       headers: {
         ...this.baseHeaders(),
@@ -1599,25 +1633,20 @@ export class MegaHttpClient {
       },
       signal: AbortSignal.timeout(20_000),
     });
-    const env = parseMaybeJson(await res.text()) as ApiEnvelope<{ public_key?: string } | string> | undefined;
-    const data =
-      typeof env?.data === "string"
-        ? parseMaybeJson(decryptBody(env.data, entry.shareKey).toString("utf-8"))
-        : env?.data;
-    const key = (data as { public_key?: string } | undefined)?.public_key;
-    if (res.status !== 200 || env?.code !== 0 || typeof key !== "string" || !key.length) {
+    if ((res.status === 463 || res.status === 403) && this.sessionKeys.get(host) === entry)
+      this.sessionKeys.delete(host);
+    const env = parseMaybeJson(await res.text()) as ApiEnvelope<T | string> | undefined;
+    if (res.status !== 200 || env?.code !== 0) {
       throw new MegaApiError(
-        `public_key/query failed (${res.status}/${env?.code}): ${env?.msg ?? "no public key"}`,
+        `${path.split("?")[0]} failed (${res.status}/${env?.code}): ${env?.msg}`,
         env?.code,
         res.status,
       );
     }
-    this.devicePublicKeys.set(deviceSn, key);
-    return key;
+    return typeof env.data === "string" && env.data
+      ? (parseMaybeJson(decryptBody(env.data, entry.shareKey).toString("utf-8")) as T)
+      : ((env.data || undefined) as T | undefined);
   }
-
-  /** Per-serial cache for {@link getDevicePublicKey}. */
-  private readonly devicePublicKeys = new Map<string, string>();
 
   /**
    * Signed+encrypted POST to the security-app data host (face recognition, etc.).
