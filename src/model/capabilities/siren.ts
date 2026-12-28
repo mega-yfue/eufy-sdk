@@ -34,8 +34,8 @@ export const SIREN_CMD = {
 const STATION_CHANNEL = 255;
 
 /**
- * Siren alarm volume — a small device level 1-3 (Low/Mid/High), NOT a percentage. Pass a value to
- * `setVolume`.
+ * Siren alarm volume, a device level, NOT a percentage: the set `setVolume` takes where the product's
+ * description names no wire values (`audio_alert_volume`).
  */
 export const SirenVolume = { Low: 1, Mid: 2, High: 3 } as const;
 /** A siren volume level — the value side of {@link SirenVolume}. */
@@ -94,8 +94,7 @@ function alarmWrite(payload: string, ctx: CommandContext, key = payload): Comman
 
 /**
  * The device levels a standalone siren's description lists (`audio_alert_volume`), each option's own wire value
- * with its label; `undefined` where the description names no wire values. The levels differ per product: the
- * T8970 has 0 and 5, the others 1-3.
+ * with its label; `undefined` where the description names no wire values.
  */
 function listedVolumes(ctx: AvailabilityContext): Record<number, string> | undefined {
   const listed = ctx.things?.properties.audio_alert_volume?.members.filter((m) => /^\d+$/.test(m.wireValue ?? ""));
@@ -241,8 +240,8 @@ export const SIREN_MEMBERS = {
     thing: ["audio_alert_volume"],
     args: [{ name: "level", kind: "scalar", description: "A device level the product lists, not a percentage." }],
     description:
-      "Alarm volume (1825 APP_CMD_SIREN_SENSOR_SET_ALARM_VOL), a device level the product lists (1-3 on " +
-      "most, 0 and 5 on the T8970), NOT a percentage. Write: 1350 SET_PAYLOAD {volume}.",
+      "Alarm volume (1825 APP_CMD_SIREN_SENSOR_SET_ALARM_VOL), a device level the product lists, NOT a " +
+      "percentage. Write: 1350 SET_PAYLOAD {volume}.",
     write: (v, ctx) => {
       const level = Number(v);
       return !(level in (listedVolumes(ctx) ?? enumLabels(SirenVolume)))
