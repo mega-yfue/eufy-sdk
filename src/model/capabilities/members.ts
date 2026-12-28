@@ -245,6 +245,8 @@ export interface ValueMember {
   ) =>
     | ((raw: unknown, param?: number, other?: (param: number) => string | undefined) => boolean | number | string)
     | undefined;
+  /** See {@link PropertySpec.skip}. */
+  skip?: PropertySpec["skip"];
   /**
    * Derive the getter's value from the stored one, for a param delivered as a payload rather than a
    * scalar. Its return type wins over {@link type} on the surface, since it IS the value a caller gets —
@@ -674,6 +676,7 @@ export function propertiesOf(members: Members, ctx?: AvailabilityContext): Prope
         enumValues,
         invert: promoted?.invert ?? (ctx ? m.invertFor?.(ctx) : undefined) ?? m.invert,
         decode: promoted?.coerce ?? (ctx && m.coerceFor?.(ctx)) ?? m.coerce,
+        skip: m.skip,
         // A member with a getter-side `decode` reads a field out of a structured payload, so the
         // stored value is that payload — see `PropertySpec.raw`.
         raw: m.decode ? true : undefined,

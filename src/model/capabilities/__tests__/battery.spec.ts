@@ -210,6 +210,24 @@ describe("battery capability module", () => {
     expect(Object.keys(cell.getProperties())).not.toContain("unknown_1101");
   });
 
+  it.each([
+    ["90", "0", 90, 90],
+    ["0", "90", undefined, 90],
+  ])("reads a battery health of %s then %s, skipping the 0", (first, second, before, after) => {
+    const dev = Device.fromRecord("T0000P0000000000", {
+      deviceType: 30,
+      model: "T0000",
+      category: "eufy_security",
+      params: { 1101: "84", 1198: first },
+      things: CELL,
+    } as never);
+    dev.bindActions(evidenced({ paramIds: new Set([1101, 1198]), things: CELL }), { dispatch: async () => undefined });
+    expect(dev.battery?.()?.health).toBe(before);
+    expect(dev.applyParams({ 1198: second })).toEqual(before === after ? [] : ["batteryHealth"]);
+    expect(dev.battery?.()?.health).toBe(after);
+    expect(dev.getProperty("batteryHealth")?.value).toBe(after);
+  });
+
   it("gates the READS only — detection and the cell alerts are untouched, deliberately", () => {
     // The claim this guard makes is about what a device REPORTS, and it stops there. `evidenceParams`
     // still names 1101, so a mains camera reporting that sentinel still resolves as `battery` — which is
