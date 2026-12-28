@@ -395,8 +395,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
   },
   /**
    * Remaining cell capacity as a percentage of new — a slow-moving ageing figure, NOT the current
-   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`. A working cell has
-   * capacity left, so a reported 0 is no measurement and the member is withheld.
+   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`. The app
+   * skips a report of 0, so that reads `undefined`.
    */
   health: {
     param: BATTERY_PARAM.BATTERY_HEALTH,
@@ -404,7 +404,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
-    available: (ctx: AvailabilityContext) => Number(ctx.paramValue?.(BATTERY_PARAM.BATTERY_HEALTH) ?? NaN) !== 0,
+    decode: (raw) => Number(raw) || undefined,
     description: "Battery health 1-100 (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2).",
   },
   /**

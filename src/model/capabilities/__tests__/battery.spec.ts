@@ -211,22 +211,20 @@ describe("battery capability module", () => {
   });
 
   it.each([
-    ["0", undefined],
-    ["86", 86],
-  ])("reads a battery health of %s as %s, offering none where the device measures none", (raw, health) => {
-    const params = { 1101: "84", 1198: raw };
+    ["90", "0", 90, undefined],
+    ["0", "90", undefined, 90],
+  ])("reads a battery health of %s then %s, a 0 as no reading", (first, second, before, after) => {
     const dev = Device.fromRecord("T0000P0000000000", {
       deviceType: 30,
       model: "T0000",
       category: "eufy_security",
-      params,
+      params: { 1101: "84", 1198: first },
       things: CELL,
     } as never);
     dev.bindActions(evidenced({ paramIds: new Set([1101, 1198]), things: CELL }), { dispatch: async () => undefined });
-    expect(dev.battery?.()?.health).toBe(health);
-    const reads = dev.describe().details.flatMap((d) => d.reads.map((r) => r.property));
-    expect(reads.includes("batteryHealth")).toBe(health !== undefined);
-    expect(dev.battery?.()?.level).toBe(84);
+    expect(dev.battery?.()?.health).toBe(before);
+    dev.applyParams({ 1198: second });
+    expect(dev.battery?.()?.health).toBe(after);
   });
 
   it("gates the READS only — detection and the cell alerts are untouched, deliberately", () => {
