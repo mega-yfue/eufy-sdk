@@ -1436,8 +1436,9 @@ export function decodeUnisettingTopLevel(
  * **8 and 9 are deliberately unused by the vendor.** Do not renumber around the gap: the parts after it
  * really do sit at 10 and 11, and closing the hole would silently read the wrong counter.
  *
- * Each part is a `Duration` carrying the time used, counting up: hours in `duration` (field 1)
- * with the minutes past them in `durationMin` (field 2), or total minutes in `durMins` (field 22). The vendor does not send a percentage remaining and this does not invent one — a life expectancy per part is a
+ * Each part is a `Duration` carrying the time used, counting up: hours in `duration` (field 1) with the
+ * minutes past them in `durationMin` (field 2), or total minutes in `durMins` (field 22). The vendor does
+ * not send a percentage remaining and this does not invent one — a life expectancy per part is a
  * calibration, not something the device reports.
  */
 const CONSUMABLE_FIELD = {

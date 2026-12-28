@@ -1,7 +1,7 @@
 import { asBool, coerceEnumValue, enumLabels, isStationSerial } from "../../core/util.js";
 import { HOMEBASE_TYPES, isHomeBase } from "../device-family.js";
 import { BATTERY_PARAM } from "./battery.js";
-import { levelToPercent, percentToLevel, setPayload, setStationScalar } from "./access.js";
+import { coercePercent, percentToLevel, setPayload, setStationScalar } from "./access.js";
 import { bundled, thingRead, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
@@ -272,10 +272,7 @@ export const SIREN_MEMBERS = {
     min: 0,
     max: 100,
     description: "HomeBase alarm volume 0..100 (1235 CMD_SET_HUB_SPK_VOLUME).",
-    coerceFor: (ctx) => (raw) => {
-      const level = Number(raw);
-      return Number.isFinite(level) ? levelToPercent("alarm_volume_value", level, ctx) : String(raw);
-    },
+    coerceFor: coercePercent("alarm_volume_value"),
     write: (v, ctx) => {
       const level = percentToLevel("alarm_volume_value", Number(v), ctx);
       return reflectCommand(setStationScalar(SIREN_CMD.HUB_SPK_VOLUME, level, STATION_CHANNEL), {
