@@ -697,7 +697,6 @@ export class RtcCommandRouter {
         );
       data.on("notify", onNotify).once("close", onClose);
       signal.addEventListener("abort", onAbort, { once: true });
-      // A connect slower than `timeoutMs` has already fired the abort, so no listener would hear it.
       if (signal.aborted) return onAbort();
       send(data).catch((e: unknown) => settle(() => reject(e)));
     });
