@@ -1,4 +1,4 @@
-import { SIREN, SIREN_PARAM, SirenVolume, HubAlarmTone, type SirenActions } from "../siren.js";
+import { SIREN, SIREN_MEMBERS, SIREN_PARAM, SirenVolume, HubAlarmTone, type SirenActions } from "../siren.js";
 import { DeviceType } from "../../device-types.js";
 import { bind } from "./bind.js";
 import { parseThingsList } from "../thing-description.js";
@@ -168,6 +168,25 @@ describe("siren capability module", () => {
       await expect(a.setVolume!(4)).rejects.toThrow(/1\/2\/3/);
       await expect(a.setVolume!(0)).rejects.toThrow(/1\/2\/3/);
       expect(sent).toEqual([]);
+    });
+
+    it("reads and sends the volume levels the product's description lists, by their wire value", async () => {
+      const members = [
+        { value: "0", desc: "Low", associatedValue: "0" },
+        { value: "1", desc: "High", associatedValue: "5" },
+      ];
+      const property = { identifier: "audio_alert_volume", data_type: { type: "ienum", specs: { eunmList: members } } };
+      const things = parseThingsList({
+        things_list: [{ profile: { product_code: "T8970" }, properties: [property] }],
+      }).T8970!;
+      const siren = { ...ctx(), model: "T8970", serial: "T897000000000000", things };
+      const volume = propertiesOf(SIREN_MEMBERS, siren).find((p) => p.name === "sirenVolume");
+      expect(volume?.enumValues).toEqual({ 0: "Low", 5: "High" });
+      const { acts, sent } = sirenOf(siren);
+      await acts.setVolume!(5);
+      expect(sent[0]).toMatchObject({ payload: { volume: 5 } });
+      await expect(acts.setVolume!(3)).rejects.toThrow(/0\/5/);
+      expect(sent).toHaveLength(1);
     });
 
     it("keeps its own value sets for volume, duration and tone, whatever the description lists", async () => {
