@@ -38,7 +38,9 @@ standalone battery cameras are).
 
 - **Listing on a timer: pass `readParams: false`.** `getDevices({ readParams: false })` answers the cloud's
   list alone and reaches no camera. A plain `getDevices()` repeated more often than the ping window keeps a
-  battery camera awake for as long as the timer runs.
+  battery camera awake for as long as the timer runs. The client's own lookups (resolving a serial in
+  `getDevice`, opening a station, a database read) list without reading params; only a plain `getDevices()`
+  and the first list of a realtime start read them.
 - **Reads don't wake the camera.** `dev.getProperty(...)` is served from cache / the cloud, never a
   P2P pull — so a host polling a device every ~15 s does not drain the battery.
 - **Stored snapshots don't wake the camera.** `snapshotStored()` only reads a push thumbnail already

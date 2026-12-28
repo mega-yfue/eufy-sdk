@@ -602,7 +602,7 @@ export class DeviceRegistry {
    */
   async refreshedList(sn: string): Promise<EufyDevice | undefined> {
     if (Date.now() - this.listFetchedAtMs < LIST_REUSE_MS) return this.devices.find((d) => d.sn === sn);
-    this.listInFlight ??= this.getDevices().finally(() => {
+    this.listInFlight ??= this.getDevices(false).finally(() => {
       this.listInFlight = undefined;
     });
     try {

@@ -305,4 +305,29 @@ describe("params read on a device-list fetch", () => {
     await client.getDevices();
     expect(getParams).toHaveBeenCalledExactlyOnceWith(sn);
   });
+
+  it("reaches no device when the client lists for its own lookups", async () => {
+    const client = new EufyMega({ email: "test@example.com", password: "synthetic", autoRealtime: false, pollMs: 0 });
+    const internals = client as unknown as {
+      mega: object;
+      p2p: { getParams: (sn: string) => Promise<void>; deps: { ensureDevices: () => Promise<void> } };
+      mqtt: { deps: { ensureDevices: () => Promise<void> } };
+    };
+    const sn = "T8134P0000000000";
+    const camera = { ...RECORD, device_sn: sn, device_model: "T8134", station_sn: sn, category: "eufy_security" };
+    const unfaked = async () => Promise.reject(new Error("not faked"));
+    Object.assign(internals.mega, {
+      post: async (_s: string, path: string) =>
+        path.endsWith("get_house_list") ? { house_infos: [] } : { devices: [camera] },
+      getDeviceRelationList: unfaked,
+      getThingsList: unfaked,
+    });
+    const getParams = vi.spyOn(internals.p2p, "getParams").mockResolvedValue(undefined);
+
+    // A fresh client resolving a serial, as a host's per-stream client does first.
+    expect((await client.getDevice(sn)).sn).toBe(sn);
+    await internals.p2p.deps.ensureDevices();
+    await internals.mqtt.deps.ensureDevices();
+    expect(getParams).not.toHaveBeenCalled();
+  });
 });
