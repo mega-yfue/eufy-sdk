@@ -713,8 +713,9 @@ export interface ReceivedVideoFrame {
 }
 
 /**
- * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame as a
- * byte in the `CMD_AUDIO_FRAME` header — unlike video, nothing is sniffed. These are the three values
+ * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame, unlike
+ * video nothing is sniffed: the P2P frame header picks the frame's layout, and in it either that header or the
+ * codec byte of the `CMD_AUDIO_FRAME` header names the codec. These are the three values
  * the v6 app accepts (`AudioReader.setAudioSpecificConfig`: 0 → `mp4a.40.2`, 2 → G.711 A-law,
  * 7 → `mp4a.40.39`); it fails the stream on anything else. Over RTC the app's decoder reads the frame: an ADTS sync
  * is `aac-lc`, anything else `aac-eld`.
