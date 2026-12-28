@@ -224,6 +224,8 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private running = false;
   private closed = false;
   private firstUnit = false;
+  /** The result of the last {@link command}'s `ANKE` answer when it was 0 or below and not -1 (none queued). */
+  private refusal?: number;
   private firstKey = false;
   private waitKey = false;
   private startedAt = 0;
@@ -306,8 +308,9 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   }
 
   private async sendStart(): Promise<void> {
-    if (!(await this.command(this.startCommand!)) && this.running)
-      this.fail(new Error("rtc pm live: start not answered"));
+    if ((await this.command(this.startCommand!)) || !this.running) return;
+    const why = this.refusal === undefined ? "not answered" : `refused (${this.refusal})`;
+    this.fail(new Error(`rtc pm live: start ${why}`));
   }
 
   /**
@@ -330,15 +333,20 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
 
   /**
    * Send a command: over `ANKE`, its answer checked as the app does (`setCmd2Rtcp`), or by its own `send`. `true` on
-   * success.
+   * success. An `ANKE` answer of 0 or below other than -1 is kept in {@link refusal}; a command never answered, or
+   * one sent by its own `send` (which keeps no code), leaves it unset.
    */
   async command(c: RtcLiveCommand): Promise<boolean> {
+    this.refusal = undefined;
     if (c.send) return c.send();
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
       const r = this.anke.result(c.cmd);
       if (r > 0 || this.firstUnit) return true;
-      if (r !== -1) return false;
+      if (r !== -1) {
+        this.refusal = r;
+        return false;
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     return false;
