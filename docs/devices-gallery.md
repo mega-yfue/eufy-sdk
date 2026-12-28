@@ -897,6 +897,10 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
 <div class="device-gallery">
 
 <figure>
+  <img src="/devices/security/security-T8340.webp" alt="Smart Sock T8340" loading="lazy" />
+  <figcaption>Smart Sock <span class="model">T8340</span></figcaption>
+</figure>
+<figure>
   <img src="/devices/security/security-T8354.webp" alt="Baby Monitor E21 T8354" loading="lazy" />
   <figcaption>Baby Monitor E21 <span class="model">T8354</span></figcaption>
 </figure>
@@ -917,11 +921,11 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
 
 <figure>
   <img src="/devices/life/life-T600P.webp" alt="Wearable Breast Pump S2 T600P" loading="lazy" />
-  <figcaption>Wearable Breast Pump S2 <span class="model">T600P</span></figcaption>
+  <figcaption>Wearable Breast Pump S2 <span class="model">T600P</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/life/life-T6010.webp" alt="Bottle Washer S1 T6010" loading="lazy" />
-  <figcaption>Bottle Washer S1 <span class="model">T6010</span></figcaption>
+  <figcaption>Bottle Washer S1 <span class="model">T6010</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 
 </div>
@@ -1063,5 +1067,9 @@ one model.
 .device-gallery figcaption .model {
   display: block; font-size: 11px; color: var(--vp-c-text-3);
   font-family: var(--vp-font-family-mono);
+}
+.device-gallery .in-progress {
+  display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 10px;
+  font-size: 11px; color: var(--vp-c-warning-1); background: var(--vp-c-warning-soft);
 }
 </style>
