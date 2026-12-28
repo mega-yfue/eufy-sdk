@@ -92,6 +92,16 @@ function alarmWrite(payload: string, ctx: CommandContext, key = payload): Comman
   return ctx.things?.properties.set_alarm_type ? thingWrite("set_alarm_type", payload, ctx, key) : undefined;
 }
 
+/**
+ * The device levels a standalone siren's description lists (`audio_alert_volume`), each option's own wire value
+ * with its label; `undefined` where the description names no wire values. The levels differ per product: the
+ * T8970 has 0 and 5, the others 1-3.
+ */
+function listedVolumes(ctx: AvailabilityContext): Record<number, string> | undefined {
+  const listed = ctx.things?.properties.audio_alert_volume?.members.filter((m) => /^\d+$/.test(m.wireValue ?? ""));
+  return listed?.length ? Object.fromEntries(listed.map((m) => [Number(m.wireValue), m.desc.trim()])) : undefined;
+}
+
 /** The live view's alarm types: 0 sound, 1 light, 2 sound and light, 3 HomeBase sound. */
 const alarmTypes = (ctx: AvailabilityContext) =>
   ctx.things?.properties.set_alarm_type?.members.map((m) => Number(m.value)) ?? [];
@@ -227,14 +237,17 @@ export const SIREN_MEMBERS = {
     available: isSensorCodec,
     requires: [SIREN_PARAM.ALARM_VOLUME],
     enumValues: enumLabels(SirenVolume),
+    enumValuesFor: listedVolumes,
     thing: ["audio_alert_volume"],
-    args: [{ name: "level", kind: "scalar", description: "A device level 1-3 (Low/Mid/High), not a percentage." }],
+    args: [{ name: "level", kind: "scalar", description: "A device level the product lists, not a percentage." }],
     description:
-      "Alarm volume (1825 APP_CMD_SIREN_SENSOR_SET_ALARM_VOL), a device level 1-3 (Low/Mid/High), NOT " +
-      "a percentage. Write: 1350 SET_PAYLOAD {volume}.",
+      "Alarm volume (1825 APP_CMD_SIREN_SENSOR_SET_ALARM_VOL), a device level the product lists (1-3 on " +
+      "most, 0 and 5 on the T8970), NOT a percentage. Write: 1350 SET_PAYLOAD {volume}.",
     write: (v, ctx) => {
-      const level = coerceEnumValue(SirenVolume, v);
-      return level === undefined ? undefined : sirenPayload(SIREN_PARAM.ALARM_VOLUME, { volume: level }, ctx);
+      const level = Number(v);
+      return !(level in (listedVolumes(ctx) ?? enumLabels(SirenVolume)))
+        ? undefined
+        : sirenPayload(SIREN_PARAM.ALARM_VOLUME, { volume: level }, ctx);
     },
   },
   /** The app's UI value for `sensor_alarm_timeout` (the description names each); absent where it lists none. */
