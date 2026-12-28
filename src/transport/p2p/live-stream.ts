@@ -224,9 +224,8 @@ export class LiveStream extends EventEmitter {
         }
       } else if (f.commandId === CMD_AUDIO_FRAME) {
         const read = readAudioFrame(f, f.data, this.decoder?.currentMediaKey);
-        const audio = read?.data;
-        if (read && audio?.length) {
-          const { codecId } = read;
+        if (read?.data.length) {
+          const { codecId, data: audio } = read;
           const codec = AUDIO_CODECS[codecId];
           if (!codec) {
             this.logger.debug(`[live] dropping audio frame: unknown codec id ${codecId}`);

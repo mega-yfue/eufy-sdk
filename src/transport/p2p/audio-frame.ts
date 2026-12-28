@@ -100,7 +100,7 @@ export function readAudioFrame(
     return codecId === undefined ? undefined : { codecId, data: clear() };
   }
   if ((version & 0xfe) === 8) {
-    const data = mediaKey && frame.length >= AUDIO_BODY_START ? openGcm(frame, mediaKey, frame.length) : undefined;
+    const data = mediaKey ? openGcm(frame, mediaKey, frame.length) : undefined;
     return data && { codecId: frame[AUDIO_TYPE_OFFSET]!, data };
   }
   if ((version & 0xfe) === 4 && signCode >= 2) return undefined;
