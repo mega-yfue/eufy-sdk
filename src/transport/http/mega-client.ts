@@ -26,7 +26,7 @@ import {
 } from "../../core/crypto.js";
 import { MemorySessionStore, isSessionValid, type SessionStore } from "../../core/store.js";
 import type { RtcToken } from "../rtc/signal-client.js";
-import type { CloudVoiceClip } from "../../core/contracts.js";
+import type { VoiceClip } from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import type { EufyDevice } from "../../core/types.js";
 import type { SecureMqttCredentials } from "../mqtt/secure-mqtt.js";
@@ -1603,19 +1603,22 @@ export class MegaHttpClient {
    * The voice clips the cloud keeps for a device, `GET /v3/voice/response/lists/{device_sn}` on the security-app
    * host: each row's `voice_id`, its `desc` as the name, its `voice_link`, and `voice_type` 0 for one eufy ships.
    */
-  async getVoiceClips(deviceSn: string): Promise<CloudVoiceClip[]> {
+  async getVoiceClips(deviceSn: string): Promise<VoiceClip[]> {
     const rows = await this.securityAppGet<
       { voice_id?: unknown; desc?: unknown; voice_link?: unknown; voice_type?: unknown }[]
     >(`/v3/voice/response/lists/${encodeURIComponent(deviceSn)}`);
     return (Array.isArray(rows) ? rows : []).map((r) => ({
-      id: Number(r.voice_id),
+      voiceId: Number(r.voice_id),
       name: typeof r.desc === "string" ? r.desc : "",
-      url: typeof r.voice_link === "string" ? r.voice_link : "",
-      builtIn: r.voice_type === 0,
+      path: typeof r.voice_link === "string" ? r.voice_link : "",
+      custom: r.voice_type !== 0,
     }));
   }
 
-  /** A signed GET on the security-app host with `app-tab: eufy_security`; answers the envelope's `data`, decrypted. */
+  /**
+   * A signed GET on the security-app host with `app-tab: eufy_security`; answers the envelope's `data`, decrypted. HTTP
+   * 463 or 403 drops the session key the call was signed with, so the next call exchanges a fresh one.
+   */
   private async securityAppGet<T>(path: string): Promise<T | undefined> {
     const host = this.securityAppHost();
     const entry = await this.ensureSessionKey(host);
@@ -1630,6 +1633,8 @@ export class MegaHttpClient {
       },
       signal: AbortSignal.timeout(20_000),
     });
+    if ((res.status === 463 || res.status === 403) && this.sessionKeys.get(host) === entry)
+      this.sessionKeys.delete(host);
     const env = parseMaybeJson(await res.text()) as ApiEnvelope<T | string> | undefined;
     if (res.status !== 200 || env?.code !== 0) {
       throw new MegaApiError(

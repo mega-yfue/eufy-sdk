@@ -33,8 +33,8 @@ describe("MegaHttpClient.getVoiceClips", () => {
       ],
     });
     expect(await mega.getVoiceClips("T8213P0000000000")).toEqual([
-      { id: 1, name: "Leave it", url: "https://cloud.invalid/1", builtIn: true },
-      { id: 9, name: "Mine", url: "https://cloud.invalid/9", builtIn: false },
+      { voiceId: 1, name: "Leave it", path: "https://cloud.invalid/1", custom: false },
+      { voiceId: 9, name: "Mine", path: "https://cloud.invalid/9", custom: true },
     ]);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("https://security-app.eufylife.com/v3/voice/response/lists/T8213P0000000000");
@@ -44,5 +44,19 @@ describe("MegaHttpClient.getVoiceClips", () => {
   it("answers an empty list for a device with none, and throws on a refusal", async () => {
     expect(await client({ code: 0, data: null }).mega.getVoiceClips("T8213P0000000000")).toEqual([]);
     await expect(client({ code: 26006, msg: "no" }).mega.getVoiceClips("T8213P0000000000")).rejects.toThrow(/26006/);
+  });
+
+  it.each([463, 403])("drops the session key it signed with on HTTP %i", async (status) => {
+    const { mega } = client({ code: 4404 }, status);
+    const internals = mega as unknown as {
+      ensureSessionKey: () => Promise<unknown>;
+      sessionKeys: Map<string, unknown>;
+    };
+    const host = "security-app.eufylife.com";
+    const entry = await internals.ensureSessionKey();
+    internals.ensureSessionKey = async () => entry;
+    internals.sessionKeys.set(host, entry);
+    await expect(mega.getVoiceClips("T8213P0000000000")).rejects.toThrow();
+    expect(internals.sessionKeys.has(host)).toBe(false);
   });
 });

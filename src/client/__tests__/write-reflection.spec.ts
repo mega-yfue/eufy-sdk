@@ -10,7 +10,7 @@ import { parseThingsList } from "../../model/capabilities/thing-description.js";
 // The product's settings-bundle data, synthetic: the spec is about the code, not the shipped data.
 vi.mock("../../model/capabilities/bundle-wires.generated.json", async () => {
   const f = await import("../../model/capabilities/__tests__/bundle-fixture.js");
-  return f.bundleData("T8410", { camera_on_off: f.power() });
+  return f.bundleData("T8410", { camera_on_off: f.power(), led_on_off: f.toggle(1045) });
 });
 
 const SENSOR = "T8000P0000000000";
@@ -163,6 +163,32 @@ describe("a member write's readback", () => {
       }).T8410,
     } as unknown as CommandContext;
     expect(commandReflection(memberWrite("enabled", CAMERA_MEMBERS.enabled, true, hb3))).toBeUndefined();
+  });
+
+  it("names the read of a bundled switch, as for any plain member", () => {
+    const led = (paramIds: number[]) =>
+      ({
+        channel: 0,
+        codec: "camera",
+        model: "T8410",
+        firmwareVersion: "2.3.1.0",
+        paramIds: new Set(paramIds),
+        things: parseThingsList({
+          things_list: [{ profile: { product_code: "T8410" }, properties: [{ identifier: "led_on_off" }] }],
+        }).T8410,
+      }) as unknown as CommandContext;
+    expect(commandReflection(memberWrite("statusLed", CAMERA_MEMBERS.statusLed, false, led([1045])))).toEqual({
+      param: 1045,
+      raw: "0",
+    });
+    expect(commandReflection(memberWrite("statusLed", CAMERA_MEMBERS.statusLed, true, led([1045])))).toEqual({
+      param: 1045,
+      raw: "1",
+    });
+    expect(commandReflection(memberWrite("statusLed", CAMERA_MEMBERS.statusLed, false, led([])))).toEqual({
+      param: 1045,
+      raw: "0",
+    });
   });
 
   it("names none for a getter that decodes the raw value", () => {

@@ -62,7 +62,7 @@
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "format:check": "prettier --check --cache .",
     "guard:capability-ownership": "bash scripts/ci/guard-capability-ownership.sh",
     "guard:consumer-agnostic": "bash scripts/ci/guard-consumer-agnostic.sh",
     "guard:decorrelation": "bash scripts/ci/guard-decorrelation.sh",

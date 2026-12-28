@@ -950,16 +950,19 @@ export interface SharedSourceHints {
   view?: number;
 }
 
-/** A voice clip the cloud keeps for one device. */
-export interface CloudVoiceClip {
+/** A voice clip a device can play, held on the device or in the cloud. */
+export interface VoiceClip {
   /** The clip's `voice_id`. */
-  id: number;
-  /** Its label. */
+  voiceId: number;
+  /** Human-readable label, e.g. "Please leave it at the door". */
   name: string;
-  /** Where the cloud serves its audio; empty when the row names no link. */
-  url: string;
-  /** Whether eufy ships it, rather than the account having recorded it. */
-  builtIn: boolean;
+  /**
+   * On-device audio path, e.g. `/system/snd//QuickReply_1.snd` or `/user/quick_respone_diy//QuickReply_5.aac`, or the
+   * cloud's link for a clip the cloud lists; empty when the source names neither.
+   */
+  path: string;
+  /** `false` = predefined/eufy-shipped (`/system/snd/`, or the cloud's `voice_type` 0); `true` = user-recorded. */
+  custom: boolean;
 }
 
 /**
@@ -1092,7 +1095,7 @@ export interface MediaProvider {
    * The voice clips the cloud keeps for this device. A cloud read: the device is neither reached nor woken.
    * @internal
    */
-  voiceClips?(): Promise<CloudVoiceClip[]>;
+  voiceClips?(): Promise<VoiceClip[]>;
   /**
    * Generic P2P request/reply query: send a `SET_PAYLOAD` sub-command and resolve with the reply
    * frame's `payload` (the reply whose `cmd` echoes `subCmd`). Transport-only — the caller owns the

@@ -96,8 +96,8 @@ describe("doorbell quick-response source", () => {
     voice_path: `/user/quick_respone_diy//${voice_id}.aac`,
   });
   const clips = [
-    { id: 1, name: "Leave it", url: "https://cloud.invalid/1", builtIn: true },
-    { id: 9, name: "Cloud recording", url: "https://cloud.invalid/9", builtIn: false },
+    { voiceId: 1, name: "Leave it", path: "https://cloud.invalid/1", custom: false },
+    { voiceId: 9, name: "Cloud recording", path: "https://cloud.invalid/9", custom: true },
   ];
   const setup = (things: CommandContext["things"], fail: { local?: boolean; cloud?: boolean } = {}) => {
     const p2pQuery = vi.fn(async () => {
@@ -136,6 +136,12 @@ describe("doorbell quick-response source", () => {
 
   it("merges the cloud's predefined responses before the device's, the cloud's winning a shared name", async () => {
     expect(await setup(thing([LOCAL], [MERGE])).ids()).toEqual([1, 101]);
+  });
+
+  it("keeps to the cloud's predefined responses on a merging device with no device query bound", async () => {
+    const media = { voiceClips: async () => clips } as unknown as MediaProvider;
+    const { acts } = bind<DoorbellActions>("doorbell", { ...ctx, things: thing([LOCAL], [MERGE]) }, { media });
+    expect((await acts.quickResponses!()).map((r) => r.voiceId)).toEqual([1]);
   });
 
   it("answers the other source's list when one fails, and throws when both do", async () => {
