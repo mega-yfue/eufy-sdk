@@ -208,6 +208,21 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("names a read unanswered when the data channel connects only after its timeout", async () => {
+    const { router, signal, data } = layers();
+    signal.loggedIn = false;
+    signal.start.mockImplementation(
+      async () =>
+        void setTimeout(() => {
+          signal.loggedIn = true;
+          signal.emit("login", "contact");
+        }, 50),
+    );
+    await expect(router.readTable(ROUTE, "synthetic_table", { timeoutMs: 10 })).rejects.toThrow("within 10 ms");
+    expect(data.command).not.toHaveBeenCalled();
+    router.close();
+  });
+
   it("hands every station notify on the data channel to the inbound path as a P2P frame, its params lifted", async () => {
     const onFrame = vi.fn();
     const { router, data } = layers(onFrame);
