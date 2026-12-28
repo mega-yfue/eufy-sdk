@@ -168,10 +168,12 @@ export class Fmp4Muxer {
       sample = frame.data;
     } else {
       const header = parseAdtsHeader(frame.data);
-      if (!header || header.frameLength > frame.data.length) {
-        throw new Error(`fMP4 muxer: ${frame.codec} frame is not a complete ADTS access unit`);
-      }
-      if (header.frequencyIndex !== ADTS_FREQUENCY_INDEX_16K || header.channels !== ADTS_CHANNELS_MONO) {
+      if (
+        !header ||
+        header.frameLength > frame.data.length ||
+        header.frequencyIndex !== ADTS_FREQUENCY_INDEX_16K ||
+        header.channels !== ADTS_CHANNELS_MONO
+      ) {
         return this.disableAudio();
       }
       sample = frame.data.subarray(header.headerLength, header.frameLength);
