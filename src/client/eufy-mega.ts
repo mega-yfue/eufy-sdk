@@ -1418,7 +1418,7 @@ export class EufyMega extends EventEmitter {
    * `CommandContext.adminUserId`'s own doc: "present on lock-family devices, absent elsewhere").
    *
    * It earns its own boundary because `GET_SETTINGS` is a request/reply query that neither
-   * `CommandSink` (write-only) nor `MediaProvider.p2pQuery` (P2P-only, no decrypt) fits. Named for the
+   * `CommandSink` (write-only) nor `MediaProvider.p2pQuery` (no decrypt) fits. Named for the
    * frame family rather than the capability, so this facade stays capability-neutral like the layers
    * below it — see `CapabilityModule.actions`'s doc before adding another. `exchange` takes the same transport.
    */
