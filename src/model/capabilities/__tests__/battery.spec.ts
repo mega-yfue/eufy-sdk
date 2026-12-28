@@ -211,9 +211,9 @@ describe("battery capability module", () => {
   });
 
   it.each([
-    ["90", "0", 90, undefined],
+    ["90", "0", 90, 90],
     ["0", "90", undefined, 90],
-  ])("reads a battery health of %s then %s, a 0 as no reading", (first, second, before, after) => {
+  ])("reads a battery health of %s then %s, skipping the 0", (first, second, before, after) => {
     const dev = Device.fromRecord("T0000P0000000000", {
       deviceType: 30,
       model: "T0000",
@@ -223,8 +223,9 @@ describe("battery capability module", () => {
     } as never);
     dev.bindActions(evidenced({ paramIds: new Set([1101, 1198]), things: CELL }), { dispatch: async () => undefined });
     expect(dev.battery?.()?.health).toBe(before);
-    dev.applyParams({ 1198: second });
+    expect(dev.applyParams({ 1198: second })).toEqual(before === after ? [] : ["batteryHealth"]);
     expect(dev.battery?.()?.health).toBe(after);
+    expect(dev.getProperty("batteryHealth")?.value).toBe(after);
   });
 
   it("gates the READS only — detection and the cell alerts are untouched, deliberately", () => {
