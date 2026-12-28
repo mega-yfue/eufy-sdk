@@ -1893,6 +1893,26 @@ export class EufyMega extends EventEmitter {
     return d && this.powerOf(d);
   }
 
+  /**
+   * Whether a listed device's station recognises familiar faces: the station's description (the device's own, for a
+   * station or a standalone device) reads `is_support_familiar_face` true. `false` where it reads false or does not
+   * list it; `undefined` for a serial the device list does not hold, or a station whose description is not fetched.
+   *
+   * @example
+   * ```ts
+   * if (eufy.familiarFacesOf(sn)) {
+   *   // the station names the people it recognises
+   * }
+   * ```
+   */
+  familiarFacesOf(sn: string): boolean | undefined {
+    const { target, stationSn } = this.stationOf(sn);
+    if (!target) return undefined;
+    const things = this.registry.thingsOf(stationSn);
+    if (!things) return undefined;
+    return ["1", "true"].includes(things.properties.is_support_familiar_face?.defaultValue ?? "");
+  }
+
   /** {@link cameraPowerTier} for a listed device, on the context its resolved capabilities and description give. */
   private powerOf(d: EufyDevice): PowerTier {
     const raw = (d.raw ?? {}) as Record<string, any>;
