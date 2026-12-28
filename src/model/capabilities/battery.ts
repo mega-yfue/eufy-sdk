@@ -156,7 +156,8 @@ const hasCell = (ctx: AvailabilityContext): boolean => {
  * What is NOT here matters as much.
  *
  *  - `workingMode` and the three `record*` settings describe how hard the camera works, not what powers
- *    it, and a mains camera genuinely has them. They are the reason the capability stays attached.
+ *    it, and a mains camera may list some of them in its description. They are the reason the capability
+ *    stays attached.
  *  - `cameraInfo` (1103) is a number whose meaning is unevidenced. Gating it would assert it is a
  *    battery fact, which is the kind of claim this guard exists to stop making.
  *  - `powerSource` (1293) is gated on the product's description instead (`power_charge_mode`).
@@ -333,7 +334,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    * One of the three Customize-Recording settings, and the pair to `recordInterval`: this bounds how
    * long a clip runs, that bounds how soon the next may begin. Writing it on a device in another
    * working mode changes the stored setting but nothing observable, so set `workingMode` first. Gated
-   * on the device reporting 1249, since "has a battery" does not mean "speaks this setting".
+   * on the device reporting 1249, since "has a battery" does not mean "speaks this setting", and on its
+   * description listing `video_clip_length`: a mains camera can report 1249 without having the setting.
    */
   recordDuration: {
     param: BATTERY_PARAM.RECORD_DURATION,
@@ -341,6 +343,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     unit: "s",
     kind: "seconds",
     requires: [BATTERY_PARAM.RECORD_DURATION],
+    available: described("video_clip_length"),
     min: 0,
     description:
       "How long each motion-triggered recording runs, in seconds (1249 SET_RECORD_DURATION). Applies in the " +
@@ -350,7 +353,9 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
   /**
    * The motion re-arm gap: seconds of enforced quiet after a clip ends before another may start, so it
    * is the setting that decides how much a busy scene costs the battery. Same Customize-Recording
-   * scope and same per-param gate as `recordDuration`; the two are usually tuned together.
+   * scope as `recordDuration`, and the two are usually tuned together. Gated on the device reporting 1250
+   * and on its description listing `trigger_interval_time`: on a mains camera 1250 carries the notification
+   * interval (`notification_interval_time`) instead.
    */
   recordInterval: {
     param: BATTERY_PARAM.RECORD_INTERVAL,
@@ -358,6 +363,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     unit: "s",
     kind: "seconds",
     requires: [BATTERY_PARAM.RECORD_INTERVAL],
+    available: described("trigger_interval_time"),
     min: 0,
     description:
       "Minimum seconds the device waits after one recording before it will start another (1250 " +
@@ -367,12 +373,14 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
   /**
    * INVERTED on the wire (a disable flag): the app decodes `stop-early = (value === 0)` (Hermes
    * `motion_stop_end_early = asBooleanToIntString("0" === value)`), so raw 0 means the feature is ON.
+   * Gated on the device reporting 1251 and on its description listing `motion_stop_end_early`.
    */
   recordAutoStop: {
     param: BATTERY_PARAM.RECORD_AUTO_STOP,
     type: "bool",
     kind: "boolean",
     requires: [BATTERY_PARAM.RECORD_AUTO_STOP],
+    available: described("motion_stop_end_early"),
     invert: true,
     description:
       "Stop a recording as soon as motion ends, rather than running the full recordDuration (1251 " +

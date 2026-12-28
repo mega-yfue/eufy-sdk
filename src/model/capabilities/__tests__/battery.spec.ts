@@ -131,8 +131,24 @@ describe("battery capability module", () => {
       expect(published(MAINS), `a mains camera still publishes ${param}`).not.toContain(param);
       expect(published(MAINS, "T8114"), `not from the model: ${param}`).not.toContain(param);
     }
-    // The settings beside them stay, which is the whole reason the capability remains attached.
-    expect(published(MAINS)).toContain(BATTERY_PARAM.RECORD_DURATION);
+    // The settings its description lists stay, which is the whole reason the capability remains attached;
+    // one it does not list goes.
+    const autoStop = {
+      ...MAINS,
+      properties: {
+        ...MAINS.properties,
+        motion_stop_end_early: {
+          identifier: "motion_stop_end_early",
+          accessMode: "RW",
+          type: "bool",
+          members: [],
+          readConditions: [],
+          availableConditions: [],
+        },
+      },
+    } as ThingDescription;
+    expect(published(autoStop)).toContain(BATTERY_PARAM.RECORD_AUTO_STOP);
+    expect(published(MAINS)).not.toContain(BATTERY_PARAM.RECORD_DURATION);
     // A battery cam keeps every one of them, whatever its model.
     for (const param of CELL_PARAMS) expect(published(CELL, "T8410")).toContain(param);
   });
@@ -392,7 +408,15 @@ describe("battery capability module", () => {
    * function-valued half. The getter list is every one the schema publishes, and neither unexposed param.
    */
   it("the bound object exposes the fluent dev.battery() setters that dispatch the decrypted wires", async () => {
-    const ctx = evidenced({ channel: 6, things: MODES("T8140", "power_charge_mode", "battery_value") });
+    const things = MODES(
+      "T8140",
+      "power_charge_mode",
+      "battery_value",
+      "video_clip_length",
+      "trigger_interval_time",
+      "motion_stop_end_early",
+    );
+    const ctx = evidenced({ channel: 6, things });
     const { acts, sent } = bind<BatteryActions>("battery", ctx);
     const own = Object.getOwnPropertyDescriptors(acts);
     expect(
