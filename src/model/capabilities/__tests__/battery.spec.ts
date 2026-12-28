@@ -468,3 +468,18 @@ export const _surfaceAssertions = [
   _noPowerStats,
   _batteryLow,
 ];
+
+describe("battery health", () => {
+  const health = (params: Record<number, string>) =>
+    Device.fromRecord("T0000P0000000000", {
+      deviceType: 30,
+      model: "T0000",
+      category: "eufy_security",
+      params: { 1101: "88", ...params },
+      things: CELL,
+    } as never).getProperty("batteryHealth")?.value;
+
+  it("reads 1314 on a device that reports it and never 1198", () => {
+    expect(health({ 1314: "87" })).toBe(87);
+  });
+});

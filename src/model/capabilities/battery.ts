@@ -28,6 +28,8 @@ export const BATTERY_PARAM = {
   BATTERY_TEMP: 1138,
   /** Battery health 0-100 (app `APP_CMD_DEV_BATTERY_HEALTHY_V2`). */
   BATTERY_HEALTH: 1198,
+  /** Battery health 0-100 (app `APP_CMD_DEV_BATTERY_HEALTHY`), read by a bundle building `BatteryHealthyParser("v1")`. */
+  BATTERY_HEALTH_V1: 1314,
   /** Charging-in-progress flag (app `APP_CMD_SET_POWER_CHARGE`). */
   POWER_CHARGE: 1293,
   /** Power **working mode** enum, e.g. optimal-battery / optimal-surveillance / custom (app `SET_INDOOR_POWER_MODE`). */
@@ -182,6 +184,13 @@ const chargeFrames = (ctx: AvailabilityContext) => Object.values(bundleEntry("po
 
 /** A bundle building `PowerChargeModeParser("v2")` sends 1350 {@link TEST_WIRING} and reads the value off its answer. */
 const readsTestWiring = (ctx: AvailabilityContext) => chargeFrames(ctx).some((f) => f.subCmd === TEST_WIRING);
+
+/**
+ * Whether the device reads its battery health on 1314. A bundle builds `BatteryHealthyParser` as `v2`, reading 1198
+ * only, or as `v1`, reading 1314 only; a device that reported 1314 and never 1198 is a `v1` one.
+ */
+const reportsHealthV1Only = (ctx: AvailabilityContext): boolean =>
+  !!ctx.paramIds?.has(BATTERY_PARAM.BATTERY_HEALTH_V1) && !ctx.paramIds.has(BATTERY_PARAM.BATTERY_HEALTH);
 
 /**
  * Apply {@link hasCell} to every member reading a {@link CELL_PARAMS} param, as the table is built.
@@ -403,7 +412,9 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
-    description: "Battery health 0-100 (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2).",
+    readAvailable: (ctx) => !reportsHealthV1Only(ctx),
+    readAliases: [{ paramType: BATTERY_PARAM.BATTERY_HEALTH_V1, available: reportsHealthV1Only }],
+    description: "Battery health 0-100 (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2, 1314 APP_CMD_DEV_BATTERY_HEALTHY).",
   },
   /**
    * How much light the solar panel is currently harvesting. A bare `scalar` on purpose: only the zero
