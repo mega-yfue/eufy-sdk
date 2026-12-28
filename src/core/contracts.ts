@@ -950,6 +950,18 @@ export interface SharedSourceHints {
   view?: number;
 }
 
+/** A voice clip the cloud keeps for one device. */
+export interface CloudVoiceClip {
+  /** The clip's `voice_id`. */
+  id: number;
+  /** Its label. */
+  name: string;
+  /** Where the cloud serves its audio; empty when the row names no link. */
+  url: string;
+  /** Whether eufy ships it, rather than the account having recorded it. */
+  builtIn: boolean;
+}
+
 /**
  * The **media / device-query boundary** — the second transport, for operations that RETURN data (a
  * still, a live stream, a recording, a P2P request/reply query). The client implements it (P2P media
@@ -1076,6 +1088,11 @@ export interface MediaProvider {
       timeoutMs?: number;
     } & AbortableCall,
   ): Promise<RecordingDownload>;
+  /**
+   * The voice clips the cloud keeps for this device. A cloud read: the device is neither reached nor woken.
+   * @internal
+   */
+  voiceClips?(): Promise<CloudVoiceClip[]>;
   /**
    * Generic P2P request/reply query: send a `SET_PAYLOAD` sub-command and resolve with the reply
    * frame's `payload` (the reply whose `cmd` echoes `subCmd`). Transport-only — the caller owns the

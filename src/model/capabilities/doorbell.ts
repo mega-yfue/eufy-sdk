@@ -68,9 +68,12 @@ export interface QuickResponse {
   voiceId: number;
   /** Human-readable label, e.g. "Please leave it at the door". */
   name: string;
-  /** On-device audio path, e.g. `/system/snd//QuickReply_1.snd` or `/user/quick_respone_diy//QuickReply_5.aac`. */
+  /**
+   * On-device audio path, e.g. `/system/snd//QuickReply_1.snd` or `/user/quick_respone_diy//QuickReply_5.aac`, or the
+   * cloud's link for a response the cloud lists.
+   */
   path: string;
-  /** `false` = predefined/eufy-shipped (`/system/snd/`); `true` = user-recorded custom (`/user/…`). */
+  /** `false` = predefined/eufy-shipped (`/system/snd/`, or the cloud's `voice_type` 0); `true` = user-recorded. */
   custom: boolean;
 }
 
@@ -78,8 +81,8 @@ export interface QuickResponse {
  * Bound doorbell controls — the object returned by `dev.doorbell()`. The status LED is NOT here: a
  * doorbell is a `camera`-codec device, so its LED lives on the shared `dev.camera().setStatusLed()`
  * surface, which swaps to the doorbell's own wire by family (one action, not a duplicate here).
- * `playQuickResponse` is always present (it orchestrates a live stream); `quickResponses` (a P2P
- * request/reply query that RETURNS data) is present only when the device is bound to a live client
+ * `playQuickResponse` is always present (it orchestrates a live stream); `quickResponses` (a
+ * query that RETURNS data) is present only when the device is bound to a live client
  * with a {@link MediaProvider} — hence optional, call with `?.`.
  */
 export type DoorbellActions = Surface<typeof DOORBELL_MEMBERS>;
@@ -267,23 +270,49 @@ export const DOORBELL_MEMBERS = {
   ),
 
   /**
-   * Fetch the doorbell's quick-response list — a P2P request/reply query that returns data, so it
-   * exists only on a device bound to a media provider that offers one.
+   * Fetch the doorbell's quick-response list, from the source the product's description names, as the app does:
    *
-   * The transport stays doorbell-agnostic: it runs a GENERIC SET_PAYLOAD query (sub-cmd → reply
-   * payload); this capability owns the sub-command id (6237) and the reply parsing.
+   * - The device, by a GENERIC SET_PAYLOAD query (sub-cmd 6237 → reply payload), where the description offers the
+   *   action `play_quickresponse_p2p`, or where there is no description.
+   * - The cloud, where it does not: a product that keeps no list of its own, or one behind a station whose firmware
+   *   does not serve it.
+   * - Both where the description lists `need_merge_quickresponse_list`: the cloud's predefined responses, then the
+   *   device's whose name none of those has. One source failing leaves the other's list; both failing throws.
    */
   quickResponses: provided(
     "media",
-    (m) =>
-      m.p2pQuery &&
-      (async (opts?: { timeoutMs?: number }): Promise<QuickResponse[]> => {
-        const payload = await m.p2pQuery!(DOORBELL_CMD.GET_QUICK_RESPONSE_LIST, opts);
-        const voiceList = Array.isArray(payload?.voice_list)
-          ? (payload.voice_list as Array<Record<string, unknown>>)
-          : [];
-        return parseQuickResponses(voiceList);
-      }),
+    ({ p2pQuery, voiceClips }, { ctx }) => {
+      const onDevice = !ctx.things || "play_quickresponse_p2p" in ctx.things.actions;
+      const merge = !!ctx.things && "need_merge_quickresponse_list" in ctx.things.properties;
+      const local =
+        onDevice &&
+        p2pQuery &&
+        (async (opts?: { timeoutMs?: number }) => {
+          const { voice_list } = (await p2pQuery(DOORBELL_CMD.GET_QUICK_RESPONSE_LIST, opts)) ?? {};
+          return parseQuickResponses(Array.isArray(voice_list) ? voice_list : []);
+        });
+      const cloud =
+        (merge || !onDevice) &&
+        voiceClips &&
+        (async () =>
+          (await voiceClips()).map((c): QuickResponse => ({
+            voiceId: c.id,
+            name: c.name,
+            path: c.url,
+            custom: !c.builtIn,
+          })));
+      if (!local || !cloud) return local || cloud || undefined;
+      return async (opts?: { timeoutMs?: number }): Promise<QuickResponse[]> => {
+        const [shipped, own] = await Promise.allSettled([cloud(), local(opts)]);
+        if (shipped.status === "rejected") {
+          if (own.status === "rejected") throw own.reason;
+          return own.value;
+        }
+        const list = shipped.value.filter((r) => !r.custom);
+        const names = new Set(list.map((r) => r.name));
+        return own.status === "rejected" ? list : [...list, ...own.value.filter((r) => !names.has(r.name))];
+      };
+    },
     "Fetch the doorbell's quick-response list.",
   ),
 } as const satisfies Members;
