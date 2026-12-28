@@ -182,15 +182,6 @@ const withUser = (x: unknown, accountId: string) => JSON.stringify(x, (_, v) => 
 /** A reply's code as the app's `ack_processor_process_response` reads it: its first int32, 0 for an empty body. */
 const replyCode = (reply: Buffer) => (reply.length >= 4 ? reply.readInt32LE(0) : 0);
 
-/** A notify's JSON object up to its first NUL; `undefined` for a body that is not one. */
-const parseJson = (body: Buffer): Record<string, unknown> | undefined => {
-  try {
-    return (JSON.parse(readNullTerminatedString(body)) as Record<string, unknown> | null) ?? undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 const u32s = (...v: number[]) => Buffer.from(new Uint32Array(v.map((x) => x >>> 0)).buffer);
 
 /**
@@ -354,11 +345,10 @@ export class RtcCommandRouter {
     const send = () =>
       this.dispatchCommand(route, { kind: "set-payload", cmd: subCmd, payload, channel, stationAccount: true });
     return this.read(route, [CommandType.CMD_NOTIFY_PAYLOAD], send, { timeoutMs }, (body, head) => {
-      if (route.attached && head[12] !== channel) return undefined;
-      const json = parseJson(body);
-      return json?.cmd === subCmd && json.payload && typeof json.payload === "object"
-        ? (json.payload as Record<string, unknown>)
-        : undefined;
+      const frame = decodeFrame(route.stationSn, parseDataFrameHeader(head), body, body, P2PDataType.DATA);
+      if (route.attached && frame.channel !== channel) return undefined;
+      const answer = frame.json?.cmd === subCmd ? frame.json.payload : undefined;
+      return answer && typeof answer === "object" ? (answer as Record<string, unknown>) : undefined;
     });
   }
 
@@ -658,8 +648,12 @@ export class RtcCommandRouter {
     const json = setPayloadJson(cmd, payload, { accountId: this.accountId(route), channel: STATION_CHANNEL });
     const send = (data: RtcDataChannel) => data.command(1350, json, STATION_CHANNEL).catch(() => undefined);
     return this.read(route, [cmd], send, opts, (body) => {
-      const json = parseJson(body);
-      return json && pick(json);
+      try {
+        return pick(JSON.parse(readNullTerminatedString(body)) as Record<string, unknown>);
+      } catch (e) {
+        if (e instanceof SyntaxError) return undefined;
+        throw e;
+      }
     });
   }
 
