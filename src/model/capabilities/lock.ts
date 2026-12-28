@@ -481,62 +481,73 @@ export interface KeypadPasscode {
   when?: KeypadValidity;
 }
 
-/** The field `tag` of a listed user, `length` bytes long where one is given; throws on a user without it. */
-function listedField(user: ReadonlyMap<number, Buffer>, tag: number, length?: number): Buffer {
-  const value = user.get(tag);
+/** The field `tag` of a listed code, `length` bytes long where one is given; throws on a code without it. */
+function listedField(code: ReadonlyMap<number, Buffer>, tag: number, length?: number): Buffer {
+  const value = code.get(tag);
   if (!value || (length !== undefined && value.length !== length))
-    throw new Error(`lock.listPasscodes: a listed user carries no usable field ${tag.toString(16)}`);
+    throw new Error(`lock.listPasscodes: a listed code carries no usable field ${tag.toString(16)}`);
   return value;
 }
 
 /**
- * When a listed user's code admits its holder, `undefined` for a permanent one: user type `a2` `5` is a One-Time
- * code, validity `ad` `2` a Time Span on every weekday, `1` a Repeated Entry on all day, and no `ad` with dates
- * `00000000` to `ffffffff`, every weekday and all day a permanent code, the account's own included. The dates `a4`–`a5`, weekday byte `a6` and times
- * `a7`–`a8` are spelled as {@link KeypadWindow} sends them. Throws on any other window.
+ * When a listed code admits its holder, `undefined` for a permanent one: user type `a2` `5` is a One-Time code,
+ * validity `ad` `2` a Time Span on every weekday, `1` a Repeated Entry on all day, and no `ad` with dates `00000000`
+ * to `ffffffff`, every weekday and all day a permanent code, the account's own included. The dates `a4`–`a5`, weekday
+ * byte `a6` and times `a7`–`a8` are spelled as {@link KeypadWindow} sends them. Throws on any other window.
  */
-function listedValidity(user: ReadonlyMap<number, Buffer>): KeypadValidity | undefined {
+function listedValidity(code: ReadonlyMap<number, Buffer>): KeypadValidity | undefined {
   const two = (n: number | undefined) => String(n).padStart(2, "0");
   const day = (tag: number) => {
-    const d = listedField(user, tag, 4);
+    const d = listedField(code, tag, 4);
     return `${String(d.readUInt16LE(0)).padStart(4, "0")}-${two(d[2])}-${two(d[3])}`;
   };
-  const time = (tag: number) => [...listedField(user, tag, 2)].map(two).join(":");
-  const week = listedField(user, 0xa6, 1)[0]!;
+  const time = (tag: number) => [...listedField(code, tag, 2)].map(two).join(":");
+  const week = listedField(code, 0xa6, 1)[0]!;
   const allDay =
-    listedField(user, 0xa7, 2).readUInt16BE(0) === 0 && listedField(user, 0xa8, 2).readUInt16BE(0) === 0xffff;
-  const validity = user.get(0xad)?.[0];
-  if (listedField(user, 0xa2, 1)[0] === 5) return { once: true };
+    listedField(code, 0xa7, 2).readUInt16BE(0) === 0 && listedField(code, 0xa8, 2).readUInt16BE(0) === 0xffff;
+  const validity = code.get(0xad)?.[0];
+  if (listedField(code, 0xa2, 1)[0] === 5) return { once: true };
   const unbounded =
-    listedField(user, 0xa4, 4).readUInt32BE(0) === 0 && listedField(user, 0xa5, 4).readUInt32BE(0) === 0xffffffff;
+    listedField(code, 0xa4, 4).readUInt32BE(0) === 0 && listedField(code, 0xa5, 4).readUInt32BE(0) === 0xffffffff;
   if (validity === undefined && unbounded && allDay && (week & 0x7f) === 0x7f) return undefined;
   if (validity === 1 && allDay)
     return { starts: day(0xa4), ends: day(0xa5), days: WEEKDAYS.filter((_, bit) => week & (1 << bit)) };
   if (validity === 2 && week === 0xff)
     return { starts: `${day(0xa4)}T${time(0xa7)}`, ends: `${day(0xa5)}T${time(0xa8)}` };
-  const window = [0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xad].map((tag) => user.get(tag)?.toString("hex") ?? "-").join(" ");
-  throw new Error(`lock.listPasscodes: user ${shortHex(listedField(user, 0xa3, 2))} has an unknown window ${window}`);
+  const window = [0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xad].map((tag) => code.get(tag)?.toString("hex") ?? "-").join(" ");
+  throw new Error(`lock.listPasscodes: code ${shortHex(listedField(code, 0xa3, 2))} has an unknown window ${window}`);
 }
 
 /**
- * List a lock's keypad codes as the app does: one query, whose reply repeats the fields `a1`–`ad` once per user, `a1`
- * first. The account's own user is always among them, so a reply that lists none rejects with its status; a list
- * arrives under status `5` as well as `0`.
+ * List a lock's keypad codes as the app does. The lock answers in pages: each query carries the number of entries
+ * received so far, and status `0` promises another page where `5` ends the list, on an empty page too. An entry is
+ * the fields `a1`–`ad`, `a1` first, and stands for one credential whose type `a1` states: `1` a fingerprint, `2` a
+ * keypad code, `3` an NFC card, `4` a palm vein, `5` a face. Every entry counts towards the next page and the codes
+ * alone are listed, `a3` their password id and `aa` their user's short id. Any other status, and a page that promises
+ * more and holds no entry, rejects the whole list.
  */
 async function listPasscodes(exchange: NonNullable<Ff09SettingsReader["exchange"]>): Promise<KeypadPasscode[]> {
-  const reply = await exchange(KEYPAD.list, KEYPAD.apiCommand, [Buffer.from([0])]);
-  const users: Map<number, Buffer>[] = [];
-  for (const { tag, value } of reply.run) {
-    if (tag === 0xa1) users.push(new Map());
-    users.at(-1)?.set(tag, value);
-  }
-  if (!users.length) throw new Error(`lock.listPasscodes: device result ${reply.status}`);
-  return users.map((user) => ({
-    shortUserId: shortHex(listedField(user, 0xa3, 2)),
-    passwordId: shortHex(listedField(user, 0xaa, 2)),
-    name: listedField(user, 0xa9).toString("utf8"),
-    when: listedValidity(user),
-  }));
+  const entries: Map<number, Buffer>[] = [];
+  let status: number;
+  do {
+    const received = entries.length;
+    const reply = await exchange(KEYPAD.list, KEYPAD.apiCommand, [Buffer.from([received])]);
+    for (const { tag, value } of reply.run) {
+      if (tag === 0xa1) entries.push(new Map());
+      entries.at(-1)?.set(tag, value);
+    }
+    status = reply.status;
+    if (status !== 5 && (status !== 0 || entries.length === received))
+      throw new Error(`lock.listPasscodes: device result ${status} after ${received} entries`);
+  } while (status === 0);
+  return entries
+    .filter((entry) => entry.get(0xa1)?.[0] === 2)
+    .map((code) => ({
+      shortUserId: shortHex(listedField(code, 0xaa, 2)),
+      passwordId: shortHex(listedField(code, 0xa3, 2)),
+      name: listedField(code, 0xa9).toString("utf8"),
+      when: listedValidity(code),
+    }));
 }
 
 /**

@@ -636,62 +636,97 @@ describe("lock capability — keypad passcodes", () => {
     expect(has(c33Ctx, { ff09Settings: readOnly, deviceUsers })).toBe(false);
   });
 
-  /** One listed user as the lock sends it: type, id, window `a4`–`a8`, name, single-use flag and validity. */
-  const listed = (type: string, id: string, window: string[], name: string, once = "00", validity?: string) =>
+  /**
+   * One listed entry as the lock sends it: credential type (`02` a code), user type, password id, window `a4`–`a8`,
+   * name, short user id, single-use flag and validity.
+   */
+  const listed = (
+    userType: string,
+    [passwordId, shortUserId]: [string, string],
+    window: string[],
+    name: string,
+    { once = "00", validity, credential = "02" }: { once?: string; validity?: string; credential?: string } = {},
+  ) =>
     [
-      [0xa1, "02"],
-      [0xa2, type],
-      [0xa3, id],
+      [0xa1, credential],
+      [0xa2, userType],
+      [0xa3, passwordId],
       ...window.map((v, i) => [0xa4 + i, v] as const),
       [0xa9, Buffer.from(name).toString("hex")],
-      [0xaa, id],
+      [0xaa, shortUserId],
       [0xab, once],
       [0xac, "01"],
       ...(validity ? [[0xad, validity] as const] : []),
     ].map(([tag, hex]) => ({ tag: tag as number, value: Buffer.from(hex as string, "hex") }));
-  const list = (status: number, ...users: Ff09Reply["run"][]): Ff09Reply => ({
+  const page = (status: number, ...entries: Ff09Reply["run"][]): Ff09Reply => ({
     status,
     fields: new Map(),
-    run: users.flat(),
+    run: entries.flat(),
   });
-  const own = listed("01", "0000", ["00000000", "ffffffff", "ff", "0000", "ffff"], "Owner");
+  const pages = (...replies: Ff09Reply[]) => keypad(async () => replies.shift()!);
+  const ALWAYS = ["00000000", "ffffffff", "ff", "0000", "ffff"];
+  const own = listed("01", ["0000", "0000"], ALWAYS, "Owner");
+  const cleaner = listed("04", ["0007", "0003"], ALWAYS, "Cleaner");
+  const fingerprint = listed("01", ["0000", "0000"], ALWAYS, "Finger", { credential: "01" });
 
-  it("lists every code the lock holds, each window as addPasscode takes it", async () => {
+  it("lists every code the lock holds under its own ids, each window as addPasscode takes it", async () => {
     const { acts, ff09Settings, order } = keypad(
-      list(
+      page(
         5,
         own,
-        listed("04", "0007", ["00000000", "ffffffff", "7f", "0000", "ffff"], "Cleaner"),
-        listed("04", "000a", ["ea070c01", "ea070c04", "ff", "0f00", "0b1e"], "Guést", "00", "02"),
-        listed("04", "000b", ["ea070c01", "eb07021c", "aa", "0000", "ffff"], "Staff", "00", "01"),
-        listed("05", "000c", ["ea070c01", "ffffffff", "ff", "0000", "ffff"], "Courier", "01"),
+        listed("04", ["0007", "0003"], ["00000000", "ffffffff", "7f", "0000", "ffff"], "Cleaner"),
+        listed("04", ["000a", "0004"], ["ea070c01", "ea070c04", "ff", "0f00", "0b1e"], "Guést", { validity: "02" }),
+        listed("04", ["000b", "0005"], ["ea070c01", "eb07021c", "aa", "0000", "ffff"], "Staff", { validity: "01" }),
+        listed("05", ["000c", "0006"], ["ea070c01", "ffffffff", "ff", "0000", "ffff"], "Courier", { once: "01" }),
       ),
     );
 
     await expect(acts.listPasscodes!()).resolves.toEqual([
       { shortUserId: "0000", passwordId: "0000", name: "Owner" },
-      { shortUserId: "0007", passwordId: "0007", name: "Cleaner" },
+      { shortUserId: "0003", passwordId: "0007", name: "Cleaner" },
       {
-        shortUserId: "000A",
+        shortUserId: "0004",
         passwordId: "000A",
         name: "Guést",
         when: { starts: "2026-12-01T15:00", ends: "2026-12-04T11:30" },
       },
       {
-        shortUserId: "000B",
+        shortUserId: "0005",
         passwordId: "000B",
         name: "Staff",
         when: { starts: "2026-12-01", ends: "2027-02-28", days: ["monday", "wednesday", "friday"] },
       },
-      { shortUserId: "000C", passwordId: "000C", name: "Courier", when: { once: true } },
+      { shortUserId: "0006", passwordId: "000C", name: "Courier", when: { once: true } },
     ]);
     expect(ff09Settings.exchange).toHaveBeenCalledExactlyOnceWith(0x2c, 6012, [Buffer.from([0])]);
     expect(order).toEqual(["exchange"]);
   });
 
-  it("lists under status 0 too, and rejects a reply that lists no user with its status", async () => {
-    await expect(keypad(list(0, own)).acts.listPasscodes!()).resolves.toHaveLength(1);
-    await expect(keypad(list(1)).acts.listPasscodes!()).rejects.toThrow("lock.listPasscodes: device result 1");
+  it("asks for the next page by the entries received so far, and lists the codes among them", async () => {
+    const { acts, ff09Settings } = pages(page(0, own, fingerprint), page(5, cleaner));
+
+    await expect(acts.listPasscodes!()).resolves.toEqual([
+      { shortUserId: "0000", passwordId: "0000", name: "Owner" },
+      { shortUserId: "0003", passwordId: "0007", name: "Cleaner" },
+    ]);
+    expect(vi.mocked(ff09Settings.exchange!).mock.calls).toEqual([
+      [0x2c, 6012, [Buffer.from([0])]],
+      [0x2c, 6012, [Buffer.from([2])]],
+    ]);
+  });
+
+  it("ends the list on an empty last page", async () => {
+    const { acts, ff09Settings } = pages(page(0, own), page(5));
+    await expect(acts.listPasscodes!()).resolves.toHaveLength(1);
+    expect(ff09Settings.exchange).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a refusal", [page(1)], "device result 1 after 0 entries"],
+    ["a refused later page", [page(0, own), page(1)], "device result 1 after 1 entries"],
+    ["a page that promises more and holds none", [page(0, own), page(0)], "device result 0 after 1 entries"],
+  ])("rejects %s with its status rather than list a part", async (_, replies, message) => {
+    await expect(pages(...replies).acts.listPasscodes!()).rejects.toThrow(`lock.listPasscodes: ${message}`);
   });
 
   it.each([
@@ -701,13 +736,14 @@ describe("lock capability — keypad passcodes", () => {
     ["a time span on some weekdays only", ["ea070c01", "ea070c04", "aa", "0f00", "0b1e"], "02"],
     ["a repeated entry with hours", ["ea070c01", "ea070c04", "aa", "0f00", "0b1e"], "01"],
   ])("rejects a list holding %s rather than misstate the code's window", async (_, window, validity) => {
-    const reply = list(5, own, listed("04", "000a", window, "Guest", "00", validity));
-    await expect(keypad(reply).acts.listPasscodes!()).rejects.toThrow(/user 000A has an unknown window ea070c01/);
+    const reply = page(5, own, listed("04", ["000a", "0004"], window, "Guest", { validity }));
+    await expect(keypad(reply).acts.listPasscodes!()).rejects.toThrow(/code 000A has an unknown window ea070c01/);
   });
 
-  it("rejects a list whose last user is cut short", async () => {
-    const reply = list(5, own, listed("04", "000a", ["00000000"], "Guest").slice(0, 4));
-    await expect(keypad(reply).acts.listPasscodes!()).rejects.toThrow(/carries no usable field/);
+  it("rejects a list whose last code is cut short", async () => {
+    await expect(keypad(page(5, own, cleaner.slice(0, 4))).acts.listPasscodes!()).rejects.toThrow(
+      /carries no usable field/,
+    );
   });
 
   it("offers listPasscodes on a C33, C30, C220 or S3 bound to an ff09 exchange, cloud users or not", () => {
