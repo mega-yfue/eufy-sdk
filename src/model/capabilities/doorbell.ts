@@ -6,7 +6,7 @@ import { coercePercent, percentToLevel, setScalar } from "./access.js";
 import { bundled, thingWrite, wired } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { CapabilityModule } from "./types.js";
-import { reflectCommand, type MediaProvider } from "../../core/contracts.js";
+import { reflectCommand, type MediaProvider, type VoiceClip } from "../../core/contracts.js";
 
 /**
  * The P2P **feature-command ids** this doorbell capability drives. Capability-owned wire vocabulary
@@ -63,19 +63,7 @@ export type DoorbellRingtoneValue = (typeof DoorbellRingtone)[keyof typeof Doorb
  * Returned by `dev.doorbell()?.quickResponses()`; pass `voiceId` to `playQuickResponse`. Owned by the
  * doorbell capability (the client transport stays doorbell-agnostic — it only knows generic P2P).
  */
-export interface QuickResponse {
-  /** The response's `voice_id` — pass to `playQuickResponse` to play it. */
-  voiceId: number;
-  /** Human-readable label, e.g. "Please leave it at the door". */
-  name: string;
-  /**
-   * On-device audio path, e.g. `/system/snd//QuickReply_1.snd` or `/user/quick_respone_diy//QuickReply_5.aac`, or the
-   * cloud's link for a response the cloud lists.
-   */
-  path: string;
-  /** `false` = predefined/eufy-shipped (`/system/snd/`, or the cloud's `voice_type` 0); `true` = user-recorded. */
-  custom: boolean;
-}
+export type QuickResponse = VoiceClip;
 
 /**
  * Bound doorbell controls — the object returned by `dev.doorbell()`. The status LED is NOT here: a
@@ -292,15 +280,7 @@ export const DOORBELL_MEMBERS = {
           return parseQuickResponses(Array.isArray(voice_list) ? voice_list : []);
         });
       const cloud =
-        (merge || !onDevice) &&
-        voiceClips &&
-        (async () =>
-          (await voiceClips()).map((c): QuickResponse => ({
-            voiceId: c.id,
-            name: c.name,
-            path: c.url,
-            custom: !c.builtIn,
-          })));
+        (merge || !onDevice) && voiceClips && (async () => (await voiceClips()).filter((c) => !onDevice || !c.custom));
       if (!local || !cloud) return local || cloud || undefined;
       return async (opts?: { timeoutMs?: number }): Promise<QuickResponse[]> => {
         const [shipped, own] = await Promise.allSettled([cloud(), local(opts)]);
@@ -308,9 +288,9 @@ export const DOORBELL_MEMBERS = {
           if (own.status === "rejected") throw own.reason;
           return own.value;
         }
-        const list = shipped.value.filter((r) => !r.custom);
-        const names = new Set(list.map((r) => r.name));
-        return own.status === "rejected" ? list : [...list, ...own.value.filter((r) => !names.has(r.name))];
+        if (own.status === "rejected") return shipped.value;
+        const names = new Set(shipped.value.map((r) => r.name));
+        return [...shipped.value, ...own.value.filter((r) => !names.has(r.name))];
       };
     },
     "Fetch the doorbell's quick-response list.",
