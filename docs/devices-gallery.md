@@ -95,6 +95,9 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
 [Under the hood](/architecture) for the model behind it.
 :::
 
+Devices marked **🚧 Support in progress** are pictured, but the SDK has no capability for them yet: no reading
+and no control.
+
 <div class="device-search">
   <input
     type="search"
@@ -560,11 +563,11 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
 
 <figure>
   <img src="/devices/security/security-T87B0.webp" alt="SmartTrack Link T87B0" loading="lazy" />
-  <figcaption>SmartTrack Link <span class="model">T87B0</span></figcaption>
+  <figcaption>SmartTrack Link <span class="model">T87B0</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T87B2.webp" alt="SmartTrack Card T87B2" loading="lazy" />
-  <figcaption>SmartTrack Card <span class="model">T87B2</span></figcaption>
+  <figcaption>SmartTrack Card <span class="model">T87B2</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 
 </div>
