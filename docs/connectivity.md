@@ -36,11 +36,11 @@ the session open: the camera ends it itself. A session that ends after it connec
 once, whatever the power tier, unless the station's model is on the app's no-reconnect list (most
 standalone battery cameras are).
 
-- **Listing on a timer: pass `readParams: false`.** `getDevices({ readParams: false })` answers the cloud's
-  list alone and reaches no camera. A plain `getDevices()` repeated more often than the ping window keeps a
-  battery camera awake for as long as the timer runs. The client's own lookups (resolving a serial in
-  `getDevice`, opening a station, a database read) list without reading params; only a plain `getDevices()`
-  and the first list of a realtime start read them.
+- **`getDevices()` is the app's foreground refresh.** The app lists devices at startup and on a user gesture,
+  never on a timer, and every list reads params over P2P from each root device. `login()` runs one unless
+  `autoRealtime: false`. A host that needs the list on a timer keeps its own: one `getDevices()`, kept current
+  from `deviceAdded` / `deviceRemoved` (the poll, which reaches no device), and `getDevice(sn)` for a lookup.
+  The client's own lookups never read params.
 - **Reads don't wake the camera.** `dev.getProperty(...)` is served from cache / the cloud, never a
   P2P pull — so a host polling a device every ~15 s does not drain the battery.
 - **Stored snapshots don't wake the camera.** `snapshotStored()` only reads a push thumbnail already

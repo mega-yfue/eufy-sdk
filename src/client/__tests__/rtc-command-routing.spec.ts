@@ -282,7 +282,7 @@ describe("params read on a device-list fetch", () => {
     expect(rtcRead).toHaveBeenCalledWith(expect.objectContaining({ stationSn: sn }), 255);
   });
 
-  it("reaches a standalone battery camera on a plain fetch, and not with `readParams: false`", async () => {
+  it("reaches a standalone battery camera on a plain fetch", async () => {
     const client = new EufyMega({ email: "test@example.com", password: "synthetic", autoRealtime: false, pollMs: 0 });
     const internals = client as unknown as {
       mega: object;
@@ -298,9 +298,6 @@ describe("params read on a device-list fetch", () => {
       getThingsList: unfaked,
     });
     const getParams = vi.spyOn(internals.p2p, "getParams").mockResolvedValue(undefined);
-
-    expect((await client.getDevices({ readParams: false })).map((d) => d.sn)).toEqual([sn]);
-    expect(getParams).not.toHaveBeenCalled();
 
     await client.getDevices();
     expect(getParams).toHaveBeenCalledExactlyOnceWith(sn);
