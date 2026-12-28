@@ -36,6 +36,9 @@ the session open: the camera ends it itself. A session that ends after it connec
 once, whatever the power tier, unless the station's model is on the app's no-reconnect list (most
 standalone battery cameras are).
 
+- **Listing on a timer: pass `readParams: false`.** `getDevices({ readParams: false })` answers the cloud's
+  list alone and reaches no camera. A plain `getDevices()` repeated more often than the ping window keeps a
+  battery camera awake for as long as the timer runs.
 - **Reads don't wake the camera.** `dev.getProperty(...)` is served from cache / the cloud, never a
   P2P pull — so a host polling a device every ~15 s does not drain the battery.
 - **Stored snapshots don't wake the camera.** `snapshotStored()` only reads a push thumbnail already
