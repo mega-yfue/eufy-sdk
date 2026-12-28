@@ -697,6 +697,7 @@ export class RtcCommandRouter {
         );
       data.on("notify", onNotify).once("close", onClose);
       signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) return onAbort();
       send(data).catch((e: unknown) => settle(() => reject(e)));
     });
   }
