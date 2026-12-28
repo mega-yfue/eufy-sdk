@@ -1283,10 +1283,11 @@ export class EufyMega extends EventEmitter {
    * indistinguishable from an account with no devices.
    *
    * Each call also reads params over P2P from every root device (see `getParamsOnRefresh`), which wakes
-   * standalone battery cameras.
+   * standalone battery cameras. `readParams: false` answers the cloud's list alone and reaches no device, as the
+   * poll does.
    */
-  async getDevices(): Promise<EufyDevice[]> {
-    const devices = await this.registry.getDevices();
+  async getDevices({ readParams = true }: { readParams?: boolean } = {}): Promise<EufyDevice[]> {
+    const devices = await this.registry.getDevices(readParams);
     for (const dev of devices) {
       if (!isTuyaVacuum(dev)) continue;
       const raw = (dev.raw ?? {}) as Record<string, unknown>;

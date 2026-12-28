@@ -1,16 +1,15 @@
 import { asBool, coerceEnumValue, enumLabels, isStationSerial } from "../../core/util.js";
 import { HOMEBASE_TYPES, isHomeBase } from "../device-family.js";
 import { BATTERY_PARAM } from "./battery.js";
-import { percentToLevel, setPayload, setStationScalar } from "./access.js";
+import { coercePercent, percentToLevel, setPayload, setStationScalar } from "./access.js";
 import { bundled, thingRead, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
-import type { Command } from "../../core/contracts.js";
+import { reflectCommand, type Command } from "../../core/contracts.js";
 
 /**
  * The siren's **state-backed param ids** — each is a param the device reports (and some are also
- * writable). Named `SIREN_PARAM` vs `SIREN_CMD` below (momentary triggers with no reported state) so
- * the split the code implements is explicit.
+ * writable). {@link SIREN_CMD} holds the HomeBase's own.
  */
 export const SIREN_PARAM = {
   /** Whether the siren is sounding (app `APP_CMD_DEV_RING_STATUS`). 1 = sounding, 0 = silent. */
@@ -23,7 +22,7 @@ export const SIREN_PARAM = {
   NOT_DISTURB: 1828,
 } as const;
 
-/** The HomeBase alarm-output **write-only command ids**, installed on reported evidence. */
+/** The HomeBase alarm-output ids, each written as a command and reported as a param; installed on reported evidence. */
 export const SIREN_CMD = {
   /** HomeBase alarm volume percentage (app `CMD_SET_HUB_SPK_VOLUME`). */
   HUB_SPK_VOLUME: 1235,
@@ -259,20 +258,28 @@ export const SIREN_MEMBERS = {
     description: "Do-not-disturb (1828 APP_CMD_SENSOR_NOT_DISTURB).",
   },
 
-  /** HomeBase alarm volume: a percentage, sent as a level on the range its description lists (`alarm_volume_value`). */
+  /**
+   * HomeBase alarm volume: a percentage of the range its description lists (`alarm_volume_value`). The bundles
+   * write and read 1235 as the level itself, so both directions convert.
+   */
   alarmVolume: {
     param: SIREN_CMD.HUB_SPK_VOLUME,
     type: "number",
     unit: "%",
     kind: "percent",
-    writeOnly: true,
     available: isHomeBase,
     requires: HUB_ALARM_EVIDENCE,
     min: 0,
     max: 100,
     description: "HomeBase alarm volume 0..100 (1235 CMD_SET_HUB_SPK_VOLUME).",
-    write: (v, ctx) =>
-      setStationScalar(SIREN_CMD.HUB_SPK_VOLUME, percentToLevel("alarm_volume_value", Number(v), ctx), STATION_CHANNEL),
+    coerceFor: coercePercent("alarm_volume_value"),
+    write: (v, ctx) => {
+      const level = percentToLevel("alarm_volume_value", Number(v), ctx);
+      return reflectCommand(setStationScalar(SIREN_CMD.HUB_SPK_VOLUME, level, STATION_CHANNEL), {
+        param: SIREN_CMD.HUB_SPK_VOLUME,
+        raw: String(level),
+      });
+    },
   },
   /** HomeBase alarm tones, the ones the product's description lists (`alarm_tones_mode`), else both. */
   alarmTone: {
