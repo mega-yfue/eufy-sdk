@@ -227,7 +227,7 @@ describe("motion capability module", () => {
   describe("aiDetectType buildCommand", () => {
     it("emits the 1350 SET_PAYLOAD envelope on cmd 1298 (mChannel 0, mValue3 0, channel in payload)", () => {
       // Live-observed: 1298 is the detailed bitmask; the value passes through raw (here 0x3000f).
-      const cmd = intent("aiDetectType", 0x3000f, ctx([], 3));
+      const cmd = intent("aiDetectType", 0x3000f, ctx([MOTION_CMD.AI_DETECT_TYPE], 3));
       expect(cmd).toMatchObject({
         kind: "set-payload",
         cmd: MOTION_CMD.AI_DETECT_TYPE, // 1298 — mirrors the night-vision envelope
@@ -238,8 +238,23 @@ describe("motion capability module", () => {
     });
 
     it("throws on a non-integer / negative value (no bogus bitmask on the wire)", () => {
-      expect(() => intent("aiDetectType", -1, ctx([]))).toThrow(/aiDetectType: -1 is not a valid value/);
-      expect(() => intent("aiDetectType", "x", ctx([]))).toThrow(/aiDetectType: "x" is not a valid value/);
+      const reported = ctx([MOTION_CMD.AI_DETECT_TYPE]);
+      expect(() => intent("aiDetectType", -1, reported)).toThrow(/aiDetectType: -1 is not a valid value/);
+      expect(() => intent("aiDetectType", "x", reported)).toThrow(/aiDetectType: "x" is not a valid value/);
+    });
+
+    it("is offered only on a device that reports 1298", () => {
+      expect(
+        intent("aiDetectType", 0x3000f, { ...ctx([MOTION_CMD.MOTION_SENSITIVITY], 0), model: "T84A1" }),
+      ).toBeUndefined();
+    });
+
+    it("lists aiDetectType in dev.properties only once the device reports 1298", () => {
+      const record = { model: "T84A1", deviceType: 10005, params: { [MOTION_CMD.MOTION_SENSITIVITY]: "3" } };
+      const dev = Device.fromRecord("T84A1R", record);
+      expect(dev.properties.map((p) => p.name)).not.toContain("aiDetectType");
+      dev.reresolve({ ...record, params: { ...record.params, [MOTION_CMD.AI_DETECT_TYPE]: "196623" } });
+      expect(dev.properties.find((p) => p.name === "aiDetectType")?.reported).toBe(true);
     });
   });
 
