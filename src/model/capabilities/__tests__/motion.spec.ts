@@ -244,10 +244,17 @@ describe("motion capability module", () => {
     });
 
     it("is offered only on a device that reports 1298", () => {
-      // A Wall Light Cam S100 (T84A1) reports motion but never 1298: its detection type rides 6330/6332.
       expect(
         intent("aiDetectType", 0x3000f, { ...ctx([MOTION_CMD.MOTION_SENSITIVITY], 0), model: "T84A1" }),
       ).toBeUndefined();
+    });
+
+    it("lists aiDetectType in dev.properties only once the device reports 1298", () => {
+      const record = { model: "T84A1", deviceType: 10005, params: { [MOTION_CMD.MOTION_SENSITIVITY]: "3" } };
+      const dev = Device.fromRecord("T84A1R", record);
+      expect(dev.properties.map((p) => p.name)).not.toContain("aiDetectType");
+      dev.reresolve({ ...record, params: { ...record.params, [MOTION_CMD.AI_DETECT_TYPE]: "196623" } });
+      expect(dev.properties.find((p) => p.name === "aiDetectType")?.reported).toBe(true);
     });
   });
 

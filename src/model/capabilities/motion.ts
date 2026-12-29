@@ -555,13 +555,12 @@ export const MOTION_MEMBERS = {
    * The value arrives in two shapes, both read by the app's 1298 parser: a bare bitmask, or a JSON
    * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}).
    *
-   * Gated on the device reporting 1298: a camera that never reports it, such as the Wall Light Cam S100
-   * (T84A1), whose detection type rides 6330/6332, has no such setting.
+   * Offered once the device reports 1298.
    */
   aiDetectType: {
     param: MOTION_CMD.AI_DETECT_TYPE,
     type: "string",
-    requires: [MOTION_CMD.AI_DETECT_TYPE],
+    available: (ctx: AvailabilityContext) => ctx.paramIds?.has(MOTION_CMD.AI_DETECT_TYPE) === true,
     decode: decodeAiDetectTypeParam,
     decodedKind: "bitfield",
     description:

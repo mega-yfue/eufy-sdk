@@ -18,7 +18,11 @@ const spy = (): { logger: Logger; warn: ReturnType<typeof vi.fn> } => {
 const noopSink: CommandSink = { dispatch: async () => undefined };
 
 const camera = (wire: string | number, logger: Logger): Device => {
-  const dev = Device.fromRecord("T8000P0000000000", { deviceType: 9, model: "T8114" }, logger);
+  const dev = Device.fromRecord(
+    "T8000P0000000000",
+    { deviceType: 9, model: "T8114", params: { 1298: String(wire) } },
+    logger,
+  );
   dev.applyParams({ 1298: wire });
   dev.bindActions({ channel: 0, codec: "camera", paramIds: new Set([1298]) }, noopSink);
   return dev;
