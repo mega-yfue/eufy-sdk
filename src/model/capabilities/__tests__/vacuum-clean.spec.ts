@@ -47,6 +47,7 @@ import { Device } from "../../device.js";
 import { thingWrite } from "../bundle.js";
 import { cleanVerb } from "../clean-verb.js";
 import type { MemberDeps } from "../members.js";
+import type { ThingDescription } from "../thing-description.js";
 import { AIOT_ROBOTS } from "./aiot-robots.js";
 import { ALL_FUNCTIONS, describing } from "./clean-functions.js";
 import { bind } from "./bind.js";
@@ -823,8 +824,51 @@ describe("one payload, many reads — DP 176 settings and DP 168 consumables", (
     expect(acts.staFilterTrayHours).toBe(0.5);
   });
 
+  it("reads the maintenance counters the product's description lists", () => {
+    const report = frame(
+      sub(1, [
+        ...sub(2, int(1, 97)),
+        ...sub(40, [
+          ...sub(1, int(1, 11)),
+          ...sub(2, int(1, 12)),
+          ...sub(3, [...int(1, 13), ...int(2, 30)]),
+          ...sub(4, int(1, 14)),
+          ...sub(8, []),
+          ...sub(14, int(1, 15)),
+        ]),
+      ]),
+    );
+    const listing = (...parts: string[]) => {
+      const properties = Object.fromEntries(parts.map((part) => [`ecl_consumable_maintenance_${part}`, {}]));
+      const ctx = { ...fakeCtx(undefined, undefined, dps), things: { properties } as unknown as ThingDescription };
+      return bind<VacuumCleanActions>("vacuum_clean", ctx, {
+        rawDp: byteCodec,
+        read: (name) => (name === "sideBrushHours" ? { value: report } : undefined),
+      }).acts;
+    };
+    const members = {
+      filter_mesh: "filterMaintenanceHours",
+      side_brush: "sideBrushMaintenanceHours",
+      rolling_brush: "rollingBrushMaintenanceHours",
+      sensor: "sensorMaintenanceHours",
+      sta_filter_tray: "staFilterTrayMaintenanceHours",
+      rob_dirty_water_basin: "robDirtyWaterBasinMaintenanceHours",
+    };
+    const installed = (acts: object) => Object.keys(acts).filter((name) => name.endsWith("MaintenanceHours"));
+    const acts = listing(...Object.keys(members));
+    expect(acts.rollingBrushHours).toBe(97);
+    expect(acts.filterMaintenanceHours).toBe(11);
+    expect(acts.sideBrushMaintenanceHours).toBe(12);
+    expect(acts.rollingBrushMaintenanceHours).toBe(13.5);
+    expect(acts.sensorMaintenanceHours).toBe(14);
+    expect(acts.staFilterTrayMaintenanceHours).toBe(0);
+    expect(acts.robDirtyWaterBasinMaintenanceHours).toBe(15);
+    for (const [part, member] of Object.entries(members)) expect(installed(listing(part))).toEqual([member]);
+    expect(installed(bound().acts)).toEqual([]);
+  });
+
   it("publishes exactly one property per DP, however many members read it", () => {
-    // Eighteen getters over two data points. The schema still describes two reports, because that is
+    // Many getters over two data points. The schema still describes two reports, because that is
     // what the device sends — the extra readings are derived, not extra wire claims.
     const named = (dp: number) => VACUUM_CLEAN.properties.filter((p) => p.paramType === dp).map((p) => p.name);
     expect(named(VACUUM_DP.SETTINGS)).toEqual(["childLock"]);

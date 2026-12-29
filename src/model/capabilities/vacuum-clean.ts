@@ -1464,6 +1464,8 @@ const CONSUMABLE_FIELD = {
   ROB_DIRTY_WATER_BASIN_ALT: 12,
   /** `staFilterTray` in the schema that has no field 43. */
   STA_FILTER_TRAY_ALT: 13,
+  /** The `maintenance` block, whose parts are numbered by {@link MAINTENANCE_FIELD}. */
+  MAINTENANCE: 40,
   /** `duration` within a `Duration`, in hours. */
   DURATION: 1,
   /** `durationMin` within a `Duration`: the minutes past the whole hours. The schema with `durMins` has none. */
@@ -1471,6 +1473,22 @@ const CONSUMABLE_FIELD = {
   /** `durMins` within a `Duration`: the total, in minutes. */
   DUR_MINS: 22,
 } as const;
+
+/** Field numbers inside `ConsumableRuntime.maintenance`: the time since each part's last maintenance. */
+const MAINTENANCE_FIELD = {
+  FILTER_MESH: 1,
+  SIDE_BRUSH: 2,
+  ROLLING_BRUSH: 3,
+  SENSOR: 4,
+  STA_FILTER_TRAY: 8,
+  ROB_DIRTY_WATER_BASIN: 14,
+} as const;
+
+/** Whether the product's thing description lists a maintenance counter for `part`. */
+const listsMaintenance =
+  (part: string) =>
+  (ctx: AvailabilityContext): boolean =>
+    !!ctx.things?.properties[`ecl_consumable_maintenance_${part}`];
 
 /**
  * `ConsumableRequest.Type` — which part a reset clears, in the vendor's REQUEST numbering.
@@ -1531,7 +1549,7 @@ export function encodeConsumableReset(part: ConsumablePart): string {
 /**
  * Decode one part's hours-used out of a `ConsumableRuntime` (DP 168).
  *
- * Same two-level shape for every part, so one reader serves all nine and each member names its field.
+ * Same shape for every part, so one reader serves them all and each member names the path to its field.
  *
  * A present-but-empty `Duration` reads as `0`, not as missing: a part fitted and never run has no hours
  * on it, and proto3 omits the zero. An absent `Duration` is `undefined` — this robot does not track
@@ -1544,17 +1562,17 @@ export function encodeConsumableReset(part: ConsumablePart): string {
 export function decodeConsumableHours(
   raw: ParamValue | undefined,
   codec: RawDpCodec | undefined,
-  field: number,
+  ...path: number[]
 ): number | undefined {
   if (typeof raw !== "string" || !codec) return undefined;
-  // The parts sit one level DOWN, inside the report's field 1 — not at the top level.
-  const runtime = codec.decode(raw)?.find((f) => f.field === CONSUMABLE_FIELD.RUNTIME);
-  if (runtime?.kind !== "bytes") return undefined;
-  const part = codec.nested(runtime.value)?.find((f) => f.field === field);
-  if (part?.kind !== "bytes") return undefined;
-  const duration = codec.nested(part.value);
+  let fields = codec.decode(raw);
+  for (const field of [CONSUMABLE_FIELD.RUNTIME, ...path]) {
+    const hit = fields?.find((f) => f.field === field);
+    if (hit?.kind !== "bytes") return undefined;
+    fields = codec.nested(hit.value);
+  }
   const count = (id: number): number | undefined => {
-    const value = duration?.find((f) => f.field === id);
+    const value = fields?.find((f) => f.field === id);
     return value && (value.kind === "int" ? Number(value.value) : NaN);
   };
   const hours = count(CONSUMABLE_FIELD.DURATION);
@@ -2302,7 +2320,7 @@ export const VACUUM_CLEAN_MEMBERS = {
   /**
    * Hours run on the current side brush.
    *
-   * The owner of DP 168 — the other eight counters read their own field out of this same payload, which
+   * The owner of DP 168 — the other counters read their own field out of this same payload, which
    * is why they declare `readsFrom` rather than a wire of their own. Hours USED, counting up: the
    * vendor sends no life expectancy, so a percentage remaining is a calibration rather than a number
    * this SDK can invent.
@@ -2354,7 +2372,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     description: "Scraper hours used — ConsumableRuntime.scrape (DP 168, Raw protobuf).",
   },
   /**
-   * Hours since the sensors were last cleaned.
+   * Hours run on the sensors.
    */
   sensorHours: {
     readsFrom: "sideBrushHours",
@@ -2363,7 +2381,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     kind: "hours",
     decode: (raw, codec) => decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.SENSOR),
     decodedKind: "hours",
-    description: "Hours since the sensors were cleaned — ConsumableRuntime.sensor (DP 168, Raw protobuf).",
+    description: "Sensor hours used — ConsumableRuntime.sensor (DP 168, Raw protobuf).",
   },
   /**
    * Hours run on the current mop pad.
@@ -2443,6 +2461,124 @@ export const VACUUM_CLEAN_MEMBERS = {
       decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.STA_FILTER_TRAY_ALT),
     decodedKind: "hours",
     description: "Station filter-tray hours — ConsumableRuntime.sta_filter_tray (DP 168, Raw protobuf).",
+  },
+  /**
+   * Hours run since the last maintenance of the side brush.
+   */
+  sideBrushMaintenanceHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(
+        raw as ParamValue | undefined,
+        codec,
+        CONSUMABLE_FIELD.MAINTENANCE,
+        MAINTENANCE_FIELD.SIDE_BRUSH,
+      ),
+    decodedKind: "hours",
+    description:
+      "Side-brush hours since maintenance — ConsumableRuntime.maintenance.side_brush (DP 168, Raw protobuf).",
+    available: listsMaintenance("side_brush"),
+  },
+  /**
+   * Hours run since the last maintenance of the rolling brush.
+   */
+  rollingBrushMaintenanceHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(
+        raw as ParamValue | undefined,
+        codec,
+        CONSUMABLE_FIELD.MAINTENANCE,
+        MAINTENANCE_FIELD.ROLLING_BRUSH,
+      ),
+    decodedKind: "hours",
+    description:
+      "Rolling-brush hours since maintenance — ConsumableRuntime.maintenance.rolling_brush (DP 168, Raw protobuf).",
+    available: listsMaintenance("rolling_brush"),
+  },
+  /**
+   * Hours run since the last maintenance of the filter mesh.
+   */
+  filterMaintenanceHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(
+        raw as ParamValue | undefined,
+        codec,
+        CONSUMABLE_FIELD.MAINTENANCE,
+        MAINTENANCE_FIELD.FILTER_MESH,
+      ),
+    decodedKind: "hours",
+    description: "Filter hours since maintenance — ConsumableRuntime.maintenance.filter_mesh (DP 168, Raw protobuf).",
+    available: listsMaintenance("filter_mesh"),
+  },
+  /**
+   * Hours run since the last maintenance of the sensors.
+   */
+  sensorMaintenanceHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(
+        raw as ParamValue | undefined,
+        codec,
+        CONSUMABLE_FIELD.MAINTENANCE,
+        MAINTENANCE_FIELD.SENSOR,
+      ),
+    decodedKind: "hours",
+    description: "Sensor hours since maintenance — ConsumableRuntime.maintenance.sensor (DP 168, Raw protobuf).",
+    available: listsMaintenance("sensor"),
+  },
+  /**
+   * Hours run since the last maintenance of the robot's own dirty-water basin.
+   */
+  robDirtyWaterBasinMaintenanceHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(
+        raw as ParamValue | undefined,
+        codec,
+        CONSUMABLE_FIELD.MAINTENANCE,
+        MAINTENANCE_FIELD.ROB_DIRTY_WATER_BASIN,
+      ),
+    decodedKind: "hours",
+    description:
+      "Robot dirty-water-basin hours since maintenance — ConsumableRuntime.maintenance.rob_dirty_water_basin (DP 168, Raw protobuf).",
+    available: listsMaintenance("rob_dirty_water_basin"),
+  },
+  /**
+   * Hours run since the last maintenance of the station's filter tray.
+   */
+  staFilterTrayMaintenanceHours: {
+    readsFrom: "sideBrushHours",
+    type: "number",
+    unit: "h",
+    kind: "hours",
+    decode: (raw, codec) =>
+      decodeConsumableHours(
+        raw as ParamValue | undefined,
+        codec,
+        CONSUMABLE_FIELD.MAINTENANCE,
+        MAINTENANCE_FIELD.STA_FILTER_TRAY,
+      ),
+    decodedKind: "hours",
+    description:
+      "Station filter-tray hours since maintenance — ConsumableRuntime.maintenance.sta_filter_tray (DP 168, Raw protobuf).",
+    available: listsMaintenance("sta_filter_tray"),
   },
   /**
    * Do-not-disturb — when on, the robot suppresses its voice announcements.
