@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { MemorySessionStore, type PersistedSession } from "../../../core/store.js";
@@ -13,6 +15,7 @@ import { LoginStatus, MegaHttpClient, type LoginResult } from "../mega-client.js
 const storedSession = (extra: Partial<PersistedSession> = {}): PersistedSession => ({
   userId: "synthetic-user",
   accountUserId: "synthetic-user",
+  account: createHash("sha256").update("synthetic@example.invalid").digest("hex"),
   authToken: "synthetic-token",
   region: "us-pr",
   openudid: "SYNTHETIC-UDID",

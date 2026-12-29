@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PersistedSession, SessionStore } from "../../../core/store.js";
@@ -80,6 +82,7 @@ function storedSession(authToken: string): PersistedSession {
     userId: "synthetic-user",
     accountUserId: "synthetic-user",
     authToken,
+    account: createHash("sha256").update("synthetic@example.invalid").digest("hex"),
     region: "us-pr",
     openudid: "0".repeat(16),
     shareKey: "00".repeat(32),
