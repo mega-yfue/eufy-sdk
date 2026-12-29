@@ -121,9 +121,17 @@ interface RawParam {
 }
 
 /**
+ * The smallest `update_time` read as milliseconds: unix seconds reach it in the year 33658, unix milliseconds
+ * passed it in September 2001.
+ */
+const MS_STAMP_FLOOR = 1e12;
+
+/**
  * Merge a raw param array into `params` (value) + `paramUpdatedAt` (freshness), in place.
  *
- * `update_time` is the wire's own **unix-seconds** stamp and is optional per entry, so a param without
+ * `update_time` is the wire's own **unix-seconds** stamp, except on some locks' records, which stamp
+ * milliseconds; a stamp of at least {@link MS_STAMP_FLOOR} is converted to seconds. It is optional per
+ * entry, so a param without
  * one contributes a value and no timestamp rather than a zero — a fake `0` would read as "last seen in
  * 1970" and poison {@link lastSeenMsOf}. An entry with no `param_value` is skipped entirely rather than
  * stringified: `"undefined"` would be indistinguishable from a real value, and the id would still land
@@ -139,7 +147,7 @@ function mergeParams(
     if (!p || p.param_type == null || p.param_value == null) continue;
     params[p.param_type] = String(p.param_value);
     const ts = Number(p.update_time);
-    if (Number.isFinite(ts) && ts > 0) paramUpdatedAt[p.param_type] = ts;
+    if (Number.isFinite(ts) && ts > 0) paramUpdatedAt[p.param_type] = ts >= MS_STAMP_FLOOR ? Math.floor(ts / 1000) : ts;
   }
 }
 
