@@ -5,7 +5,7 @@ import type { CommandContext } from "../types.js";
 
 describe("NVR recording settings", () => {
   const stationSerial = "T8N00P0000000000";
-  const device = (model: string, schedule: string[], params: Record<number, string>, parentSn = stationSerial) => {
+  const device = (model: string, choices: string[], params: Record<number, string>, parentSn = stationSerial) => {
     const description = parseThingsList({
       things_list: [
         {
@@ -18,7 +18,7 @@ describe("NVR recording settings", () => {
                 type: "enum",
                 specs: {
                   defaultValue: "0",
-                  eunmList: schedule.map((m) => {
+                  eunmList: choices.map((m) => {
                     const [value, desc] = m.split("=");
                     return { value, associatedValue: value, desc };
                   }),
@@ -45,39 +45,45 @@ describe("NVR recording settings", () => {
   };
 
   it.each([
-    { model: "T8E00", options: ["0=Continuous", "2=Event-based", "3=No recording"], other: 2, invalid: 1 },
-    { model: "T8P10", options: ["0=All time", "1=Scheduled"], other: 1, invalid: 2 },
-  ])("reads $model's reported settings and keeps its own schedule labels", ({ model, options, other, invalid }) => {
+    { model: "T8E00", options: ["0=Continuous", "2=Event-based", "3=No recording"] },
+    { model: "T8P10", options: ["0=All time", "1=Scheduled"] },
+  ])("reads $model's recording mode and when to record independently", ({ model, options }) => {
     const { dev, settings, c } = device(model, options, { 6010: "3", 6011: "0" });
     expect(settings?.type).toBe(3);
     if (!settings) throw Error("missing recorder settings");
-    expect(settings.schedule).toBe(0);
+    expect(settings.whenToRecord).toBe(0);
     expect(dev.getProperty("nvrRecordingType")?.value).toBe(3);
-    expect(dev.getProperty("continuousRecordingSchedule")?.value).toBe(0);
+    expect(dev.getProperty("nvrWhenToRecord")?.value).toBe(0);
     expect(dev.getProperty("pwList")).toBeUndefined();
     expect(dev.getProperty("statusInServer")).toBeUndefined();
-    const schedule = dev.properties.find((p) => p.name === "continuousRecordingSchedule");
-    expect(schedule?.enumValues).toEqual(Object.fromEntries(options.map((s) => s.split("="))));
-    expect(schedule).toMatchObject({ kind: "enum", writable: false });
+    expect(dev.properties.find((p) => p.name === "nvrRecordingType")).toMatchObject({
+      enumValues: { 2: "Event-based", 3: "Continuous" },
+      writable: false,
+    });
+    expect(dev.properties.find((p) => p.name === "nvrWhenToRecord")).toMatchObject({
+      kind: "enum",
+      enumValues: { 0: "Always", 1: "Custom", 3: "Never" },
+      writable: false,
+    });
     expect("setType" in settings).toBe(false);
-    expect("setSchedule" in settings).toBe(false);
+    expect("setWhenToRecord" in settings).toBe(false);
     expect(buildCommand("nvrRecordingType", 2, c)).toBeUndefined();
-    expect(buildCommand("continuousRecordingSchedule", other, c)).toBeUndefined();
-    dev.applyParams({ 6011: other });
-    expect(settings.schedule).toBe(other);
-    dev.applyParams({ 6010: 2 });
+    expect(buildCommand("nvrWhenToRecord", 1, c)).toBeUndefined();
+    dev.applyParams({ 6010: 2, 6011: 1 });
     expect(settings.type).toBe(2);
-    expect(settings.schedule).toBeUndefined();
+    expect(settings.whenToRecord).toBe(1);
+    dev.applyParams({ 6011: 3 });
+    expect(settings.whenToRecord).toBe(3);
     for (const value of [0, 1, 4, "", true, "03", "bad"]) {
       dev.applyParams({ 6010: value });
       expect(settings.type).toBeUndefined();
-      expect(settings.schedule).toBeUndefined();
+      expect(settings.whenToRecord).toBe(3);
     }
     dev.applyParams({ 6010: "3" });
-    expect(settings.schedule).toBe(other);
-    for (const value of [invalid, 9, "", true, "00", "bad"]) {
+    for (const value of [2, 9, "", true, "00", "bad"]) {
       dev.applyParams({ 6011: value });
-      expect(settings.schedule).toBeUndefined();
+      expect(settings.whenToRecord).toBeUndefined();
+      expect(settings.type).toBe(3);
     }
   });
 
@@ -86,10 +92,10 @@ describe("NVR recording settings", () => {
     expect(settings?.type).toBe(3);
     dev.applyParams({ 6271: 1 });
     expect(settings?.type).toBeUndefined();
-    expect(settings?.schedule).toBeUndefined();
+    expect(settings?.whenToRecord).toBeUndefined();
     dev.applyParams({ 6271: 0, 6010: 2 });
     expect(settings?.type).toBe(2);
-    expect(settings?.schedule).toBeUndefined();
+    expect(settings?.whenToRecord).toBe(0);
   });
 
   it("uses a report for each setting and restricts both getters to the recorder topology", () => {
@@ -105,10 +111,10 @@ describe("NVR recording settings", () => {
     const saved = device("T8P10", options, { 6011: "0" });
     expect(saved.dev.thingValue("device_recording_type")).toBe("3");
     expect(saved.settings?.type).toBeUndefined();
-    expect(saved.settings?.schedule).toBeUndefined();
+    expect(saved.settings?.whenToRecord).toBe(0);
     const only = device("T8P10", options, { 6010: "3" });
     expect(only.settings?.type).toBe(3);
-    expect(only.settings?.schedule).toBeUndefined();
+    expect(only.settings?.whenToRecord).toBeUndefined();
     const other = device("T8P10", options, { 6010: "3", 6011: "0" }, "T8010-synthetic");
     expect(other.dev.properties.some((p) => p.paramType === 6010 || p.paramType === 6011)).toBe(false);
     expect(other.settings).toBeUndefined();
@@ -118,6 +124,6 @@ describe("NVR recording settings", () => {
     expect(standalone.settings).toBeUndefined();
     const unnamed = device("T8P10", [], { 6010: "3", 6011: "0" });
     expect(unnamed.settings?.type).toBe(3);
-    expect(unnamed.settings?.schedule).toBeUndefined();
+    expect(unnamed.settings?.whenToRecord).toBe(0);
   });
 });

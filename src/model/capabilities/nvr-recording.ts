@@ -4,7 +4,7 @@ import { propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule } from "./types.js";
 
 const NVR_TYPE = bundled(["device_recording_type"], 6010, true);
-const NVR_SCHEDULE = bundled(["device_continuous_recording_time"], 6011, true);
+const NVR_TIME = bundled(["device_continuous_recording_time"], 6011, true);
 
 /** The recorder's own recording type, distinct from the NAS mode that shares the parameter. */
 const nvrRecording = (ctx: AvailabilityContext) =>
@@ -19,8 +19,11 @@ const recordingCode = (setting: ReturnType<typeof bundled>) => (ctx: Availabilit
   };
 };
 
-/** Read-only recorder settings on an attached camera. */
-const NVR_RECORDING_MEMBERS = {
+/**
+ * Read-only recorder settings on an attached camera.
+ * @internal
+ */
+export const NVR_RECORDING_MEMBERS = {
   /** 2 and 3 select the recorder's mode. The 0 and 1 sent for NAS recording have no such meaning. */
   type: {
     property: "nvrRecordingType",
@@ -33,28 +36,22 @@ const NVR_RECORDING_MEMBERS = {
     decode: (value, _codec, ctx) => (bundleTopology(ctx) === "nvr" && (value === 2 || value === 3) ? value : undefined),
     description: "Reported NVR recording type. Independent of RTSP recording mode.",
   },
-  /** The saved schedule applies to continuous recording only. Its labels depend on the product. */
-  schedule: {
-    property: "continuousRecordingSchedule",
-    param: NVR_SCHEDULE.param,
-    type: "number",
-    kind: "scalar",
-    available: (ctx: AvailabilityContext) =>
-      nvrRecording(ctx) && NVR_SCHEDULE.readAvailable(ctx) && !!NVR_SCHEDULE.enumValuesFor(ctx),
-    enumValuesFor: NVR_SCHEDULE.enumValuesFor,
-    coerceFor: recordingCode(NVR_SCHEDULE),
+  /** The recorder reads the time selection independently of the recording mode. */
+  whenToRecord: {
+    property: "nvrWhenToRecord",
+    param: NVR_TIME.param,
+    type: "enum",
+    kind: "enum",
+    enumValues: { 0: "Always", 1: "Custom", 3: "Never" },
+    available: (ctx: AvailabilityContext) => nvrRecording(ctx) && NVR_TIME.readAvailable(ctx),
+    coerceFor: recordingCode(NVR_TIME),
     decode: (value, _codec, ctx) =>
-      bundleTopology(ctx) === "nvr" &&
-      ctx.paramValue?.(NVR_TYPE.param) === "3" &&
-      typeof value === "number" &&
-      NVR_SCHEDULE.enumValuesFor(ctx)?.[value]
-        ? value
-        : undefined,
-    description: "Saved continuous recording schedule, in the product's own values. Applies only in continuous mode.",
+      bundleTopology(ctx) === "nvr" && (value === 0 || value === 1 || value === 3) ? value : undefined,
+    description: "When the recorder records. Custom selects a separate weekly schedule.",
   },
 } as const satisfies Members;
 
-/** The recording type and continuous schedule reported by an NVR camera. */
+/** Recording mode and time selection reported by a camera on an NVR. */
 export type NvrRecordingActions = Surface<typeof NVR_RECORDING_MEMBERS>;
 
 /** Only an NVR camera whose product reads the recording type owns these parameters. */

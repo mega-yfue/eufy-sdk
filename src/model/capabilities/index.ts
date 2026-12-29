@@ -1121,6 +1121,7 @@ export { LOCATE_MEMBERS } from "./locate.js";
 export { TREAT_MEMBERS } from "./treat.js";
 export { LOCK_MEMBERS } from "./lock.js";
 export { MOTION_MEMBERS } from "./motion.js";
+export { NVR_RECORDING_MEMBERS } from "./nvr-recording.js";
 export { PTZ_MEMBERS } from "./ptz.js";
 export { RTSP_MEMBERS } from "./rtsp.js";
 export { SIREN_MEMBERS } from "./siren.js";
