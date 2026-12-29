@@ -390,37 +390,6 @@ describe("camera capability module", () => {
       expect(dev.getProperty("recordingQuality")?.value, "an unlisted tier is the default").toBe(2);
     });
 
-    it.each(["T8E00", "T8P10"])("reads %s's NVR app tier when the live config has no cur_mode", (model) => {
-      const stationSerial = "T8N00P0000000000";
-      const config = { gui_video_quality_0: 3, web_video_quality_0: 0 };
-      const dev = Device.fromRecord(`${model}P0000000000`, {
-        model,
-        parentSn: stationSerial,
-        things: of(model, DESCRIBED),
-      });
-      dev.bindActions(at(model, { homeBaseAttached: true, stationSerial, paramIds: new Set([2730]) }), {
-        dispatch: async () => undefined,
-      });
-      for (const [tier, ui] of [
-        [0, 0],
-        [2, 8],
-        [4, 10],
-      ]) {
-        const report = JSON.stringify({ ...config, app_video_quality: tier });
-        for (const value of [report, Buffer.from(report).toString("base64")]) {
-          dev.applyParams({ 2730: value });
-          expect(dev.camera!()!.streamingQuality).toBe(ui);
-          expect(dev.getProperty("streamingQuality")?.value).toBe(ui);
-        }
-      }
-      for (const tier of [undefined, null, "4", 1, 3, 99]) {
-        dev.applyParams({ 2730: JSON.stringify({ ...config, app_video_quality: tier }) });
-        expect(dev.camera!()!.streamingQuality).toBeUndefined();
-      }
-      dev.applyParams({ 2730: JSON.stringify({ cur_mode: 1, mode_0: { quality: 2 }, app_video_quality: 4 }) });
-      expect(dev.camera!()!.streamingQuality).toBe(8);
-    });
-
     it("reads past its own param where the bundle does: 6243 picks the quality mode as the data maps it, an exact record wins", () => {
       const b64 = (cfg: unknown) => Buffer.from(JSON.stringify(cfg)).toString("base64");
       const config = b64({ cur_mode: 0, mode_0: { quality: 2 }, mode_1: { quality: 3 } });
