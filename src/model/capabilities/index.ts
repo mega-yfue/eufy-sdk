@@ -862,7 +862,7 @@ export interface DeviceActionMap {
   mower: MowerActions;
   /** RoboVac locate (find-robot beep): `locating`; `locate(on?)`. */
   locate: LocateActions;
-  /** Dog-camera treat launcher (read-only): `lastTossAt`. */
+  /** Dog-camera treat launcher: `lastTossAt`; `toss(distance)`, sent once and never resent. */
   treat: TreatActions;
   /** Smart Display (read-only): `battery`. No display write is captured. */
   display: DisplayActions;
