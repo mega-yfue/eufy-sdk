@@ -137,6 +137,13 @@ const bat = dev.battery?.();
 bat?.recordDuration; // undefined
 ```
 
+For a camera on an NVR, `dev.nvrRecording?.()?.type` reads the reported recorder setting
+(2 for event-based, 3 for continuous). A missing report leaves it unknown. The separate RTSP
+recording mode describes NAS recording. In continuous mode, `dev.nvrRecording?.()?.schedule`
+reads the saved schedule code. Look up its label in the `continuousRecordingSchedule` property’s `enumValues` on that device.
+Both settings are read-only. The flat property map keeps the last report even when the mode changes.
+Use the getters for the settings that apply now. A schedule alone cannot establish whether a recording exists.
+
 **Setters are gated too, on the same evidence.** A device that never reported a setting does not get the
 method that writes it — an entry sensor reports a battery level and nothing else, so it carries
 `battery()?.level` and no setters at all. That matters because these writes are fire-and-forget: a method

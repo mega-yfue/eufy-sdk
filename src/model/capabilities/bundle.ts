@@ -281,8 +281,7 @@ export function bundleEntry(identifier: string, ctx: AvailabilityContext): Bundl
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
   const attached = ctx.homeBaseAttached ?? ctx.stationSerial !== undefined;
-  const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
-  const topology = attached && !outdoor ? topologyOf(ctx.stationSerial ?? "") : "standalone";
+  const topology = bundleTopology(ctx);
   const java = javaEntry(identifier, model, !attached);
   if (java) return java;
   const frame = (f: BundleFrame | number) => (typeof f === "number" ? data.frames?.[f] : f);
@@ -506,6 +505,12 @@ function ownStationWrite(
     return frame ? [[k, frame] as const] : [];
   });
   return out.length ? Object.fromEntries(out) : undefined;
+}
+
+/** The settings topology, including the standalone mode of a device with a parent on its record. */
+export function bundleTopology(ctx: AvailabilityContext): string {
+  const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
+  return ctx.homeBaseAttached === false || outdoor ? "standalone" : topologyOf(ctx.stationSerial ?? "");
 }
 
 /**

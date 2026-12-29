@@ -80,6 +80,7 @@ export type {
 } from "./thing-description.js";
 import { DISPLAY } from "./display.js";
 import { LOCATE } from "./locate.js";
+import { NVR_RECORDING, type NvrRecordingActions } from "./nvr-recording.js";
 import { TREAT } from "./treat.js";
 import { INFO } from "./info.js";
 
@@ -140,6 +141,7 @@ const MODULES: CapabilityModule[] = [
   SUCTION,
   MOWER,
   LOCATE,
+  NVR_RECORDING,
   TREAT,
   DISPLAY,
   LINK,
@@ -864,6 +866,8 @@ export interface DeviceActionMap {
   locate: LocateActions;
   /** Dog-camera treat launcher (read-only): `lastTossAt`. */
   treat: TreatActions;
+  /** Read-only recording type and continuous schedule of a camera attached to an NVR. */
+  nvrRecording: NvrRecordingActions;
   /** Smart Display (read-only): `battery`. No display write is captured. */
   display: DisplayActions;
   /** Identity metadata (read-only): `{ manufacturer, model, serialNumber, name, deviceType?, firmwareVersion?, hardwareVersion? }`. */
@@ -1092,6 +1096,7 @@ export type {
   SuctionActions,
   MowerActions,
   LocateActions,
+  NvrRecordingActions,
   TreatActions,
 };
 /**

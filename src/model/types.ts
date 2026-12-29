@@ -90,6 +90,7 @@ export type Capability =
   | "smart_drop"
   // A dog camera's treat launcher: time of the last toss.
   | "treat"
+  | "nvr_recording"
   // eufy_life smart lighting (own secure-MQTT DP namespace) — the T8L0x line's on/off/brightness/
   // effect control. Distinct from the camera-floodlight `light` capability above.
   | "smart_light"
