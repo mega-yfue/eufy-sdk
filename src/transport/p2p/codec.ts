@@ -96,6 +96,8 @@ export interface P2PDataFrameHeader {
   channel: number;
   signCode: number;
   type: number;
+  /** Byte 15: 3 on the audio frames the app reads as its floodlight layout, where byte 10 names the codec. */
+  layout: number;
 }
 
 /** Frame a UDP packet: `[msgType:2][payloadLen:2 BE][payload]`. */
@@ -546,6 +548,7 @@ export function parseDataFrameHeader(frame: Buffer): P2PDataFrameHeader {
     channel: frame.readUInt8(12),
     signCode: frame.readUInt8(13),
     type: frame.readUInt8(14),
+    layout: frame.readUInt8(15),
   };
 }
 

@@ -713,8 +713,9 @@ export interface ReceivedVideoFrame {
 }
 
 /**
- * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame as a
- * byte in the `CMD_AUDIO_FRAME` header — unlike video, nothing is sniffed. These are the three values
+ * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame, unlike
+ * video nothing is sniffed: the P2P frame header picks the frame's layout, and in it either that header or the
+ * codec byte of the `CMD_AUDIO_FRAME` header names the codec. These are the three values
  * the v6 app accepts (`AudioReader.setAudioSpecificConfig`: 0 → `mp4a.40.2`, 2 → G.711 A-law,
  * 7 → `mp4a.40.39`); it fails the stream on anything else. Over RTC the app's decoder reads the frame: an ADTS sync
  * is `aac-lc`, anything else `aac-eld`.
@@ -950,6 +951,21 @@ export interface SharedSourceHints {
   view?: number;
 }
 
+/** A voice clip a device can play, held on the device or in the cloud. */
+export interface VoiceClip {
+  /** The clip's `voice_id`. */
+  voiceId: number;
+  /** Human-readable label, e.g. "Please leave it at the door". */
+  name: string;
+  /**
+   * On-device audio path, e.g. `/system/snd//QuickReply_1.snd` or `/user/quick_respone_diy//QuickReply_5.aac`, or the
+   * cloud's link for a clip the cloud lists; empty when the source names neither.
+   */
+  path: string;
+  /** `false` = predefined/eufy-shipped (`/system/snd/`, or the cloud's `voice_type` 0); `true` = user-recorded. */
+  custom: boolean;
+}
+
 /**
  * The **media / device-query boundary** — the second transport, for operations that RETURN data (a
  * still, a live stream, a recording, a P2P request/reply query). The client implements it (P2P media
@@ -1076,6 +1092,11 @@ export interface MediaProvider {
       timeoutMs?: number;
     } & AbortableCall,
   ): Promise<RecordingDownload>;
+  /**
+   * The voice clips the cloud keeps for this device. A cloud read: the device is neither reached nor woken.
+   * @internal
+   */
+  voiceClips?(): Promise<VoiceClip[]>;
   /**
    * Generic P2P request/reply query: send a `SET_PAYLOAD` sub-command and resolve with the reply
    * frame's `payload` (the reply whose `cmd` echoes `subCmd`). Transport-only — the caller owns the
@@ -1222,10 +1243,15 @@ export interface AutoLockSnapshot {
   scheduleEndTime: [number, number];
 }
 
-/** A decrypted `ff09` reply: the device's status byte (`0` accepts) and its TLV fields by tag, numbered from `0xa1`. */
+/**
+ * A decrypted `ff09` reply: the device's status byte (`0` accepts a write) and its TLV fields by tag, numbered from
+ * `0xa1`. A reply that lists records repeats their tags: `run` is every field in wire order, `fields` the last of
+ * each tag.
+ */
 export interface Ff09Reply {
   status: number;
   fields: ReadonlyMap<number, Buffer>;
+  run: DpInboundFrame["fields"];
 }
 
 /**

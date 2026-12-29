@@ -216,15 +216,6 @@ const NATIVE_ANSWER = {
 /** How long the app's request queue holds a station after a hand-down without the call's result (`KmmP2PClient`). */
 const REQUEST_SLOT_MS = 500;
 
-/**
- * Serial prefixes of the stations the app does not reconnect when their session ends (`getConnectBlackList`, which
- * `P2PWatchDog` skips on a 1044). Every other station whose session ends after it connected is connected again at once.
- */
-const NO_RECONNECT_PREFIXES = (
-  "T8130 T8131 T8122 T8123 T8124 T8134 T8B00 T8170 T8171 T8173 T8790 T8214 T7401 T7400 T8510 T8520 T8500 T8501 " +
-  "T8503 T8502 T8506 T8531 T85V0 T87B0 T87B1 T87B2 T87B3 T87B4 T87B5 T8150 T8151 T8152 T8153 T86P2 T8110 T8115 T814X"
-).split(" ");
-
 /** The Wi-Fi bridge's serial prefix (`SnUtils.Z4`), whose session the app's `ESLWifiBridgeP2pReceiver` reads. */
 const WIFI_BRIDGE_PREFIX = "T8021";
 
@@ -600,9 +591,9 @@ export class P2PCommandRouter {
    * int, so 136 zero bytes, sent through the session's sender like any command.
    *
    * The `close` handler drops the session from the {@link SessionManager} and disposes any shared live
-   * source riding this station (consumers get `stop`; a later attach rebuilds via the factory). A station session
-   * that ends on its own after it connected, the app's 1044, is opened again at once unless its serial is on
-   * {@link NO_RECONNECT_PREFIXES}.
+   * source riding this station (consumers get `stop`; a later attach rebuilds via the factory). The router
+   * never reopens a session that ended: {@link P2PRouterDeps.onClose} reports it, and only the client knows whether
+   * the station is wired. A battery station ends its session to sleep, and a reopen wakes it.
    */
   private makeSession(
     stationSn: string,
@@ -638,16 +629,12 @@ export class P2PCommandRouter {
       });
       return session;
     }
-    let connected = false;
     session.on("connect", () => {
-      connected = true;
       if (this.manager.get(stationSn) === session) this.deps.onConnect(stationSn);
     });
     session.on("close", (reason: P2PCloseReason) => {
       if (this.manager.get(stationSn) !== session) return;
       this.tearDownStation(stationSn, reason);
-      if (connected && !NO_RECONNECT_PREFIXES.some((prefix) => stationSn.startsWith(prefix)))
-        void this.prewarm(stationSn);
     });
     session.on("level2Ready", ({ cipherId }: { cipherId: number }) => this.deps.onLevel2Ready(stationSn, cipherId));
     session.on("peerAnswer", (atMs: number) => {

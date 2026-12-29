@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Command } from "../../core/contracts.js";
+import type { Command, MediaProvider } from "../../core/contracts.js";
 import type { EufyDevice } from "../../core/types.js";
 import type { ThingDescription, ThingProperty } from "../../model/capabilities/thing-description.js";
 import { DeviceType } from "../../model/device-types.js";
@@ -197,6 +197,22 @@ describe("native RTC routing off is_connect_webrtc", () => {
       expect(p2p).toHaveBeenCalledExactlyOnceWith(CAMERA);
     });
 
+    it("sends a listed child's query over RTC and a T8223's over P2P, both on RTC media", async () => {
+      const { internals } = fixture("T8030", sub('["T8425","T8223"]'));
+      const wires = internals as unknown as {
+        rtc: { query(route: RtcRoute, channel: number, subCmd: number, opts?: object): Promise<object> };
+        p2p: { p2pQuery(sn: string, subCmd: number, opts?: object): Promise<object> };
+        rtcMediaFor(sn: string): MediaProvider;
+      };
+      const rtc = vi.spyOn(wires.rtc, "query").mockResolvedValue({ over: "rtc" });
+      const p2p = vi.spyOn(wires.p2p, "p2pQuery").mockResolvedValue({ over: "p2p" });
+      await expect(wires.rtcMediaFor(CAMERA).p2pQuery!(6237)).resolves.toEqual({ over: "rtc" });
+      expect(rtc).toHaveBeenCalledExactlyOnceWith(route(true), 3, 6237, undefined);
+      internals.registry.devices[1]!.model = "T8223";
+      await expect(wires.rtcMediaFor(CAMERA).p2pQuery!(6237)).resolves.toEqual({ over: "p2p" });
+      expect(p2p).toHaveBeenCalledExactlyOnceWith(CAMERA, 6237, undefined);
+    });
+
     it("keeps every command on P2P when no child model is listed", async () => {
       const { internals, rtc, p2p } = fixture("T8030", sub('["T8223"]'));
       await internals.routeCommand(CAMERA, command);
@@ -280,5 +296,51 @@ describe("params read on a device-list fetch", () => {
 
     expect(getParams).not.toHaveBeenCalled();
     expect(rtcRead).toHaveBeenCalledWith(expect.objectContaining({ stationSn: sn }), 255);
+  });
+
+  it("reaches a standalone battery camera on a plain fetch", async () => {
+    const client = new EufyMega({ email: "test@example.com", password: "synthetic", autoRealtime: false, pollMs: 0 });
+    const internals = client as unknown as {
+      mega: object;
+      p2p: { getParams: (sn: string) => Promise<void> };
+    };
+    const sn = "T8134P0000000000";
+    const camera = { ...RECORD, device_sn: sn, device_model: "T8134", station_sn: sn, category: "eufy_security" };
+    const unfaked = async () => Promise.reject(new Error("not faked"));
+    Object.assign(internals.mega, {
+      post: async (_s: string, path: string) =>
+        path.endsWith("get_house_list") ? { house_infos: [] } : { devices: [camera] },
+      getDeviceRelationList: unfaked,
+      getThingsList: unfaked,
+    });
+    const getParams = vi.spyOn(internals.p2p, "getParams").mockResolvedValue(undefined);
+
+    await client.getDevices();
+    expect(getParams).toHaveBeenCalledExactlyOnceWith(sn);
+  });
+
+  it("reaches no device when the client lists for its own lookups", async () => {
+    const client = new EufyMega({ email: "test@example.com", password: "synthetic", autoRealtime: false, pollMs: 0 });
+    const internals = client as unknown as {
+      mega: object;
+      p2p: { getParams: (sn: string) => Promise<void>; deps: { ensureDevices: () => Promise<void> } };
+      mqtt: { deps: { ensureDevices: () => Promise<void> } };
+    };
+    const sn = "T8134P0000000000";
+    const camera = { ...RECORD, device_sn: sn, device_model: "T8134", station_sn: sn, category: "eufy_security" };
+    const unfaked = async () => Promise.reject(new Error("not faked"));
+    Object.assign(internals.mega, {
+      post: async (_s: string, path: string) =>
+        path.endsWith("get_house_list") ? { house_infos: [] } : { devices: [camera] },
+      getDeviceRelationList: unfaked,
+      getThingsList: unfaked,
+    });
+    const getParams = vi.spyOn(internals.p2p, "getParams").mockResolvedValue(undefined);
+
+    // A fresh client resolving a serial, as a host's per-stream client does first.
+    expect((await client.getDevice(sn)).sn).toBe(sn);
+    await internals.p2p.deps.ensureDevices();
+    await internals.mqtt.deps.ensureDevices();
+    expect(getParams).not.toHaveBeenCalled();
   });
 });

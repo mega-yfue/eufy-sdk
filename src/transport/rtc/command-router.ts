@@ -331,6 +331,28 @@ export class RtcCommandRouter {
   }
 
   /**
+   * Send a `1350` carrying `subCmd` for the device on `channel` and answer the `payload` of the `1351` notify whose
+   * JSON `cmd` echoes it, on that channel for an attached device. The account id is the station's member one, as a
+   * legacy request carries. A refusal ends it. Bounded by `timeoutMs` (15 s).
+   */
+  query(
+    route: RtcRoute,
+    channel: number,
+    subCmd: number,
+    opts: { timeoutMs?: number; payload?: Record<string, unknown> } = {},
+  ): Promise<Record<string, unknown>> {
+    const { payload = {}, timeoutMs = 15_000 } = opts;
+    const send = () =>
+      this.dispatchCommand(route, { kind: "set-payload", cmd: subCmd, payload, channel, stationAccount: true });
+    return this.read(route, [CommandType.CMD_NOTIFY_PAYLOAD], send, { timeoutMs }, (body, head) => {
+      const frame = decodeFrame(route.stationSn, parseDataFrameHeader(head), body, body, P2PDataType.DATA);
+      if (route.attached && frame.channel !== channel) return undefined;
+      const answer = frame.json?.cmd === subCmd ? frame.json.payload : undefined;
+      return answer && typeof answer === "object" ? (answer as Record<string, unknown>) : undefined;
+    });
+  }
+
+  /**
    * The app's params read (`getParams`) over RTC: 1103 with {@link GET_PARAMS_BODY} `[u32 mValue][u32 mValueSub]` on
    * `channel`, as the app's RTC sender frames 1103 in a case of its own. The station's camera-info notify answers it
    * ({@link RtcCommandRouterDeps.onFrame}); the reply only carries a code.
@@ -675,6 +697,7 @@ export class RtcCommandRouter {
         );
       data.on("notify", onNotify).once("close", onClose);
       signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) return onAbort();
       send(data).catch((e: unknown) => settle(() => reject(e)));
     });
   }

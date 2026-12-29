@@ -32,10 +32,14 @@ A standalone **battery** camera is reached over P2P when something needs it — 
 stream or fresh `snapshotLive()`, a pre-warm you opted into — and, as in the eufy app, on every
 `getDevices()`, which reads params over P2P from each root device. The SDK pings the camera for a window
 after each of those (5 min by default, or the product's `p2p_ping_timeout`), then stops pinging and leaves
-the session open: the camera ends it itself. A session that ends after it connected is opened again at
-once, whatever the power tier, unless the station's model is on the app's no-reconnect list (most
-standalone battery cameras are).
+the session open: the camera ends it itself, and the session stays closed until something needs the camera
+again. Only a wired station's session is reopened when it ends.
 
+- **`getDevices()` is the app's foreground refresh.** The app lists devices at startup and on a user gesture,
+  never on a timer, and every list reads params over P2P from each root device. `login()` runs one unless
+  `autoRealtime: false`. A host that needs the list on a timer keeps its own: one `getDevices()`, kept current
+  from `deviceAdded` / `deviceRemoved` (the poll, which reaches no device), and `getDevice(sn)` for a lookup.
+  The client's own lookups never read params.
 - **Reads don't wake the camera.** `dev.getProperty(...)` is served from cache / the cloud, never a
   P2P pull — so a host polling a device every ~15 s does not drain the battery.
 - **Stored snapshots don't wake the camera.** `snapshotStored()` only reads a push thumbnail already

@@ -187,6 +187,42 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("answers a query with the payload of the 1351 notify echoing its id on the device's channel", async () => {
+    const { router, data } = layers();
+    const reply = (cmd: number, payload: unknown) => Buffer.from(JSON.stringify({ cmd, payload }) + "\0");
+    data.command.mockImplementation(async () => {
+      queueMicrotask(() => {
+        data.emit("notify", 1351, Buffer.from("not json"), head(1351, 3));
+        data.emit("notify", 1351, reply(6237, { from: "sibling" }), head(1351, 4));
+        data.emit("notify", 1351, reply(1955, { from: "other query" }), head(1351, 3));
+        data.emit("notify", 1351, reply(6237, { voice_list: [] }), head(1351, 3));
+      });
+      return u32(0);
+    });
+    const route = { ...ROUTE, attached: true, stationAccountId: "synthetic-member" };
+    await expect(router.query(route, 3, 6237, { timeoutMs: 100 })).resolves.toEqual({ voice_list: [] });
+    const body = { account_id: "synthetic-member", cmd: 6237, mChannel: 3, mValue3: 0, payload: {} };
+    expect(data.command).toHaveBeenCalledExactlyOnceWith(1350, JSON.stringify(body), 3);
+    data.command.mockResolvedValue(Buffer.from(new Int32Array([-1]).buffer));
+    await expect(router.query(route, 3, 6237, { timeoutMs: 100 })).rejects.toMatchObject({ code: -1 });
+    router.close();
+  });
+
+  it("names a read unanswered when the data channel connects only after its timeout", async () => {
+    const { router, signal, data } = layers();
+    signal.loggedIn = false;
+    signal.start.mockImplementation(
+      async () =>
+        void setTimeout(() => {
+          signal.loggedIn = true;
+          signal.emit("login", "contact");
+        }, 50),
+    );
+    await expect(router.readTable(ROUTE, "synthetic_table", { timeoutMs: 10 })).rejects.toThrow("within 10 ms");
+    expect(data.command).not.toHaveBeenCalled();
+    router.close();
+  });
+
   it("hands every station notify on the data channel to the inbound path as a P2P frame, its params lifted", async () => {
     const onFrame = vi.fn();
     const { router, data } = layers(onFrame);

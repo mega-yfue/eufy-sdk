@@ -235,9 +235,9 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
 
 /**
  * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
- * change one, and delete a user with every code stored under it.
+ * change one, list them all, and delete a user with every code stored under it.
  */
-const KEYPAD = { add: 0x24, change: 0x26, delete: 0x2d, apiCommand: 6012 } as const;
+const KEYPAD = { add: 0x24, change: 0x26, list: 0x2c, delete: 0x2d, apiCommand: 6012 } as const;
 
 /**
  * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
@@ -428,6 +428,9 @@ function famiLockSchedule({ fields: [startDay, endDay, week, startTime, endTime]
 export type KeypadValidity =
   { starts: string; ends: string } | { starts: string; ends: string; days: readonly Weekday[] } | { once: true };
 
+/** A two-byte short id or password id as the cloud spells it: upper-case hex. */
+const shortHex = (id: Buffer) => id.toString("hex").toUpperCase();
+
 /**
  * Add a keypad code under `window` as the app does: the cloud creates the user and assigns its short id, the lock
  * stores the code under it and answers the code's password id in `a1`, and the cloud records that id in upper-case
@@ -460,7 +463,7 @@ async function addPasscode(
       if (reply.status !== 0) throw new Error(`lock.addPasscode: device result ${reply.status} (${remains})`);
       const id = reply.fields.get(0xa1);
       if (id?.length !== 2) throw new Error(`lock.addPasscode: the reply carries no password id (${remains})`);
-      return id.toString("hex").toUpperCase();
+      return shortHex(id);
     },
     (e: Error) => {
       throw new Error(`lock.addPasscode: ${e.message}; the lock may hold the code (${remains})`, { cause: e });
@@ -473,6 +476,89 @@ async function addPasscode(
     );
   });
   return { shortUserId, passwordId };
+}
+
+/**
+ * A keypad code as its lock lists it: its user's short id and name, its password id, and when it admits its holder,
+ * absent for a permanent code. The lock lists no digits.
+ */
+export interface KeypadPasscode {
+  shortUserId: string;
+  passwordId: string;
+  name: string;
+  when?: KeypadValidity;
+}
+
+/** The field `tag` of a listed code, `length` bytes long where one is given; throws on a code without it. */
+function listedField(code: ReadonlyMap<number, Buffer>, tag: number, length?: number): Buffer {
+  const value = code.get(tag);
+  if (!value || (length !== undefined && value.length !== length))
+    throw new Error(`lock.listPasscodes: a listed code carries no usable field ${tag.toString(16)}`);
+  return value;
+}
+
+/**
+ * When a listed code admits its holder, `undefined` for a permanent one: user type `a2` `5` is a One-Time code,
+ * validity `ad` `2` a Time Span on every weekday, `1` a Repeated Entry on all day, and no `ad` with dates `00000000`
+ * to `ffffffff`, every weekday and all day a permanent code, the account's own included. A C30 may leave `ad` out of
+ * a scheduled code: with an end date, all day is a Repeated Entry and hours on every weekday a Time Span. The dates
+ * `a4`–`a5`, weekday byte `a6` and times `a7`–`a8` are spelled as {@link KeypadWindow} sends them. Throws on any
+ * other window.
+ */
+function listedValidity(code: ReadonlyMap<number, Buffer>): KeypadValidity | undefined {
+  const two = (n: number | undefined) => String(n).padStart(2, "0");
+  const day = (tag: number) => {
+    const d = listedField(code, tag, 4);
+    return `${String(d.readUInt16LE(0)).padStart(4, "0")}-${two(d[2])}-${two(d[3])}`;
+  };
+  const time = (tag: number) => [...listedField(code, tag, 2)].map(two).join(":");
+  const week = listedField(code, 0xa6, 1)[0]!;
+  const allDay =
+    listedField(code, 0xa7, 2).readUInt16BE(0) === 0 && listedField(code, 0xa8, 2).readUInt16BE(0) === 0xffff;
+  const validity = code.get(0xad)?.[0];
+  if (listedField(code, 0xa2, 1)[0] === 5) return { once: true };
+  const unbounded =
+    listedField(code, 0xa4, 4).readUInt32BE(0) === 0 && listedField(code, 0xa5, 4).readUInt32BE(0) === 0xffffffff;
+  if (validity === undefined && unbounded && allDay && (week & 0x7f) === 0x7f) return undefined;
+  const unstated = validity === undefined && listedField(code, 0xa5, 4).readUInt32BE(0) !== 0xffffffff;
+  if (allDay && (validity === 1 || unstated))
+    return { starts: day(0xa4), ends: day(0xa5), days: WEEKDAYS.filter((_, bit) => week & (1 << bit)) };
+  if (week === 0xff && (validity === 2 || unstated))
+    return { starts: `${day(0xa4)}T${time(0xa7)}`, ends: `${day(0xa5)}T${time(0xa8)}` };
+  const window = [0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xad].map((tag) => code.get(tag)?.toString("hex") ?? "-").join(" ");
+  throw new Error(`lock.listPasscodes: code ${shortHex(listedField(code, 0xa3, 2))} has an unknown window ${window}`);
+}
+
+/**
+ * List a lock's keypad codes as the app does. The lock answers in pages: each query carries the number of entries
+ * received so far, and status `0` promises another page where `5` ends the list, on an empty page too. An entry is
+ * the fields `a1`–`ad`, `a1` first, and stands for one credential whose type `a1` states: `1` a fingerprint, `2` a
+ * keypad code, `3` an NFC card, `4` a palm vein, `5` a face. Every entry counts towards the next page and the codes
+ * alone are listed, `a3` their password id and `aa` their user's short id. Any other status, and a page that promises
+ * more and holds no entry, rejects the whole list.
+ */
+async function listPasscodes(exchange: NonNullable<Ff09SettingsReader["exchange"]>): Promise<KeypadPasscode[]> {
+  const entries: Map<number, Buffer>[] = [];
+  let status: number;
+  do {
+    const received = entries.length;
+    const reply = await exchange(KEYPAD.list, KEYPAD.apiCommand, [Buffer.from([received])]);
+    for (const { tag, value } of reply.run) {
+      if (tag === 0xa1) entries.push(new Map());
+      entries.at(-1)?.set(tag, value);
+    }
+    status = reply.status;
+    if (status !== 5 && (status !== 0 || entries.length === received))
+      throw new Error(`lock.listPasscodes: device result ${status} after ${received} entries`);
+  } while (status === 0);
+  return entries
+    .filter((entry) => entry.get(0xa1)?.[0] === 2)
+    .map((code) => ({
+      shortUserId: shortHex(listedField(code, 0xaa, 2)),
+      passwordId: shortHex(listedField(code, 0xa3, 2)),
+      name: listedField(code, 0xa9).toString("utf8"),
+      when: listedValidity(code),
+    }));
 }
 
 /**
@@ -678,6 +764,22 @@ export const LOCK_MEMBERS = {
     },
     "Add a keypad passcode for a new user: permanent, within a time span, on repeated weekdays, or once.",
   ),
+
+  /**
+   * List the keypad codes a Smart Lock C33, C30 or C220 or a FamiLock S3 holds, the account's own included: each
+   * one's user, password id and window, on the lock's own clock, and never its digits.
+   */
+  listPasscodes: {
+    ...provided(
+      "ff09Settings",
+      (settings, { ctx }) => {
+        const exchange = settings.exchange?.bind(settings);
+        return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange ? () => listPasscodes(exchange) : undefined;
+      },
+      "List the keypad passcodes the lock holds: user, password id and schedule, without the digits.",
+    ),
+    answers: true,
+  },
 
   /**
    * Change a keypad code on a Smart Lock C33, C30 or C220 or a FamiLock S3 by the password id `addPasscode` answers,

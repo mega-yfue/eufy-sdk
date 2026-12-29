@@ -1,16 +1,15 @@
 import { asBool, coerceEnumValue, enumLabels, isStationSerial } from "../../core/util.js";
 import { HOMEBASE_TYPES, isHomeBase } from "../device-family.js";
 import { BATTERY_PARAM } from "./battery.js";
-import { percentToLevel, setPayload, setStationScalar } from "./access.js";
+import { coercePercent, percentToLevel, setPayload, setStationScalar } from "./access.js";
 import { bundled, thingRead, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
-import type { Command } from "../../core/contracts.js";
+import { reflectCommand, type Command } from "../../core/contracts.js";
 
 /**
  * The siren's **state-backed param ids** — each is a param the device reports (and some are also
- * writable). Named `SIREN_PARAM` vs `SIREN_CMD` below (momentary triggers with no reported state) so
- * the split the code implements is explicit.
+ * writable). {@link SIREN_CMD} holds the HomeBase's own.
  */
 export const SIREN_PARAM = {
   /** Whether the siren is sounding (app `APP_CMD_DEV_RING_STATUS`). 1 = sounding, 0 = silent. */
@@ -23,7 +22,7 @@ export const SIREN_PARAM = {
   NOT_DISTURB: 1828,
 } as const;
 
-/** The HomeBase alarm-output **write-only command ids**, installed on reported evidence. */
+/** The HomeBase alarm-output ids, each written as a command and reported as a param; installed on reported evidence. */
 export const SIREN_CMD = {
   /** HomeBase alarm volume percentage (app `CMD_SET_HUB_SPK_VOLUME`). */
   HUB_SPK_VOLUME: 1235,
@@ -35,8 +34,8 @@ export const SIREN_CMD = {
 const STATION_CHANNEL = 255;
 
 /**
- * Siren alarm volume — a small device level 1-3 (Low/Mid/High), NOT a percentage. Pass a value to
- * `setVolume`.
+ * Siren alarm volume, a device level, NOT a percentage: the set `setVolume` takes where the product's
+ * description names no wire values (`audio_alert_volume`).
  */
 export const SirenVolume = { Low: 1, Mid: 2, High: 3 } as const;
 /** A siren volume level — the value side of {@link SirenVolume}. */
@@ -91,6 +90,15 @@ function isSensorCodec(ctx: AvailabilityContext): boolean {
  */
 function alarmWrite(payload: string, ctx: CommandContext, key = payload): Command | undefined {
   return ctx.things?.properties.set_alarm_type ? thingWrite("set_alarm_type", payload, ctx, key) : undefined;
+}
+
+/**
+ * The device levels a standalone siren's description lists (`audio_alert_volume`), each option's own wire value
+ * with its label; `undefined` where the description names no wire values.
+ */
+function listedVolumes(ctx: AvailabilityContext): Record<number, string> | undefined {
+  const listed = ctx.things?.properties.audio_alert_volume?.members.filter((m) => /^\d+$/.test(m.wireValue ?? ""));
+  return listed?.length ? Object.fromEntries(listed.map((m) => [Number(m.wireValue), m.desc.trim()])) : undefined;
 }
 
 /** The live view's alarm types: 0 sound, 1 light, 2 sound and light, 3 HomeBase sound. */
@@ -228,14 +236,17 @@ export const SIREN_MEMBERS = {
     available: isSensorCodec,
     requires: [SIREN_PARAM.ALARM_VOLUME],
     enumValues: enumLabels(SirenVolume),
+    enumValuesFor: listedVolumes,
     thing: ["audio_alert_volume"],
-    args: [{ name: "level", kind: "scalar", description: "A device level 1-3 (Low/Mid/High), not a percentage." }],
+    args: [{ name: "level", kind: "scalar", description: "A device level the product lists, not a percentage." }],
     description:
-      "Alarm volume (1825 APP_CMD_SIREN_SENSOR_SET_ALARM_VOL), a device level 1-3 (Low/Mid/High), NOT " +
-      "a percentage. Write: 1350 SET_PAYLOAD {volume}.",
+      "Alarm volume (1825 APP_CMD_SIREN_SENSOR_SET_ALARM_VOL), a device level the product lists, NOT a " +
+      "percentage. Write: 1350 SET_PAYLOAD {volume}.",
     write: (v, ctx) => {
-      const level = coerceEnumValue(SirenVolume, v);
-      return level === undefined ? undefined : sirenPayload(SIREN_PARAM.ALARM_VOLUME, { volume: level }, ctx);
+      const level = Number(v);
+      return !(level in (listedVolumes(ctx) ?? enumLabels(SirenVolume)))
+        ? undefined
+        : sirenPayload(SIREN_PARAM.ALARM_VOLUME, { volume: level }, ctx);
     },
   },
   /** The app's UI value for `sensor_alarm_timeout` (the description names each); absent where it lists none. */
@@ -259,20 +270,28 @@ export const SIREN_MEMBERS = {
     description: "Do-not-disturb (1828 APP_CMD_SENSOR_NOT_DISTURB).",
   },
 
-  /** HomeBase alarm volume: a percentage, sent as a level on the range its description lists (`alarm_volume_value`). */
+  /**
+   * HomeBase alarm volume: a percentage of the range its description lists (`alarm_volume_value`). The bundles
+   * write and read 1235 as the level itself, so both directions convert.
+   */
   alarmVolume: {
     param: SIREN_CMD.HUB_SPK_VOLUME,
     type: "number",
     unit: "%",
     kind: "percent",
-    writeOnly: true,
     available: isHomeBase,
     requires: HUB_ALARM_EVIDENCE,
     min: 0,
     max: 100,
     description: "HomeBase alarm volume 0..100 (1235 CMD_SET_HUB_SPK_VOLUME).",
-    write: (v, ctx) =>
-      setStationScalar(SIREN_CMD.HUB_SPK_VOLUME, percentToLevel("alarm_volume_value", Number(v), ctx), STATION_CHANNEL),
+    coerceFor: coercePercent("alarm_volume_value"),
+    write: (v, ctx) => {
+      const level = percentToLevel("alarm_volume_value", Number(v), ctx);
+      return reflectCommand(setStationScalar(SIREN_CMD.HUB_SPK_VOLUME, level, STATION_CHANNEL), {
+        param: SIREN_CMD.HUB_SPK_VOLUME,
+        raw: String(level),
+      });
+    },
   },
   /** HomeBase alarm tones, the ones the product's description lists (`alarm_tones_mode`), else both. */
   alarmTone: {

@@ -372,16 +372,18 @@ describe("RtcPmLiveStream", () => {
     expect(frameOf(agent.write.mock.calls[0]![0])[20 + 14]).toBe(10);
     agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0, 1700))));
     await vi.advanceTimersByTimeAsync(1_100);
-    expect(errors.map((e) => e.message)).toEqual(["rtc pm live: start not answered"]);
+    expect(errors.map((e) => e.message)).toEqual(["rtc pm live: start refused (0)"]);
   });
 
-  it("fails at once on a reply of 0", async () => {
-    const { agent, s, errors } = stream();
-    s.start();
-    agent.emit("connected");
-    agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0))));
-    await vi.advanceTimersByTimeAsync(1_100);
-    expect(errors).toHaveLength(1);
+  it("fails at once on a reply of 0 or below, naming the station's result", async () => {
+    for (const result of [0, -5]) {
+      const { agent, s, errors } = stream();
+      s.start();
+      agent.emit("connected");
+      agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(result))));
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(errors.map((e) => e.message)).toEqual([`rtc pm live: start refused (${result})`]);
+    }
   });
 
   it("sends the stop as the next ANKE frame, inner cmd 1004", () => {
