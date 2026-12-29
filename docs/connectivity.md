@@ -35,9 +35,11 @@ after each of those (5 min by default, or the product's `p2p_ping_timeout`), the
 the session open: the camera ends it itself, and the session stays closed until something needs the camera
 again. Only a wired station's session is reopened when it ends.
 
-- **Listing on a timer: pass `readParams: false`.** `getDevices({ readParams: false })` answers the cloud's
-  list alone and reaches no camera. A plain `getDevices()` repeated more often than the ping window keeps a
-  battery camera awake for as long as the timer runs.
+- **`getDevices()` is the app's foreground refresh.** The app lists devices at startup and on a user gesture,
+  never on a timer, and every list reads params over P2P from each root device. `login()` runs one unless
+  `autoRealtime: false`. A host that needs the list on a timer keeps its own: one `getDevices()`, kept current
+  from `deviceAdded` / `deviceRemoved` (the poll, which reaches no device), and `getDevice(sn)` for a lookup.
+  The client's own lookups never read params.
 - **Reads don't wake the camera.** `dev.getProperty(...)` is served from cache / the cloud, never a
   P2P pull — so a host polling a device every ~15 s does not drain the battery.
 - **Stored snapshots don't wake the camera.** `snapshotStored()` only reads a push thumbnail already
