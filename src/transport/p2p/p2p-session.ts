@@ -78,6 +78,8 @@ import {
   DB_DAY_PAGE_ROWS,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
+  recordDateQuery,
+  recordDayRange,
   fullTableQuery,
   STORAGE_INFO_QUERY,
 } from "./database-wire.js";
@@ -1655,18 +1657,7 @@ export class P2PSession extends EventEmitter {
     return this.readDatabase("history_record_info", {
       accountId: opts.accountId,
       innerCmd: DB_QUERY.QUERY_LOCAL,
-      query: {
-        count: opts.count ?? 20,
-        start_date: opts.startDate,
-        end_date: opts.endDate,
-        start_time: opts.startTime ?? "0",
-        event_type: 0,
-        ai_type: 0,
-        storage_cloud: -1,
-        trigger_type: 0,
-        detection_type: 0,
-        flag: 0,
-      },
+      query: recordDateQuery(opts.count ?? 20, opts.startDate, opts.endDate, opts.startTime),
     });
   }
 
@@ -1688,8 +1679,7 @@ export class P2PSession extends EventEmitter {
     signal?: AbortSignal;
   }): Promise<unknown[]> {
     const { accountId, day, timeoutMs, signal } = opts;
-    const dayStart = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
-    const next = new Date(Date.parse(dayStart) + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
+    const { dayStart, next } = recordDayRange(day);
     const rows: unknown[] = [];
     const seen = new Set<number>();
     let startId = 0;

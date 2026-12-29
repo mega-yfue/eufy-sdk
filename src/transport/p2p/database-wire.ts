@@ -46,3 +46,27 @@ export function fullTableQuery(count = 2000): Record<string, unknown> {
     alarm_id: "",
   };
 }
+
+/** Date bounds for the station's local calendar. Date-only ISO strings count days independently of host time zones. */
+export function recordDayRange(day: string) {
+  const dayStart = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+  const start = Date.parse(dayStart);
+  const next = new Date(start + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
+  return { dayStart, start, next };
+}
+
+/** The common fields of a date-ranged recording page. */
+export function recordDateQuery(count: number, startDate: string, endDate: string, startTime?: string) {
+  return {
+    count,
+    start_date: startDate,
+    end_date: endDate,
+    start_time: startTime ?? "0",
+    event_type: 0,
+    ai_type: 0,
+    storage_cloud: -1,
+    trigger_type: 0,
+    detection_type: 0,
+    flag: 0,
+  };
+}

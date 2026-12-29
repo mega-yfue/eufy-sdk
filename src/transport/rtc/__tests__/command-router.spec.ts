@@ -319,6 +319,77 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("bounds RTC history by id or station day and ignores unrelated replies", async () => {
+    const { router, data } = layers();
+    const table = "history_record_info";
+    const route = { ...ROUTE, stationSn: "T8N00P0000000000", attached: false };
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction, cmd } = JSON.parse(body as string).payload;
+      const reply = { transaction, cmd, table, mIntRet: 0, count: 1, data: [{ record_id: 7 }] };
+      const notify = (value: object) => data.emit("notify", 1306, Buffer.from(JSON.stringify(value)), head(1306, 255));
+      queueMicrotask(() => {
+        notify({ ...reply, transaction: "another", data: [] });
+        notify({ ...reply, cmd: 10011, data: [] });
+        notify({ ...reply, table: "another", data: [] });
+        notify({ ...reply, mIntRet: undefined, data: [] });
+        notify(reply);
+      });
+      return u32(0);
+    });
+    for (const day of ["20260229", "20260431", "99991231"])
+      expect(() => router.readTable(route, table, {}, { limit: 50, day })).toThrow(RangeError);
+    for (const page of [{ limit: 50 }, { limit: 200, beforeId: 8 }, { limit: 600, day: "20240229" }]) {
+      await expect(router.readTable(route, table, { timeoutMs: 200 }, page)).resolves.toEqual([{ record_id: 7 }]);
+    }
+    const requests = data.command.mock.calls.map(([cmd, body, channel]) => {
+      expect([cmd, channel]).toEqual([1350, 255]);
+      const request = JSON.parse(body as string);
+      expect(request).toMatchObject({ cmd: 1306, mChannel: 255, account_id: ROUTE.adminUserId, payload: { table } });
+      return request.payload;
+    });
+    expect(new Set(requests.map((r) => r.transaction)).size).toBe(3);
+    expect(requests[0]).toMatchObject({ cmd: 10000, payload: { count: 50, start_id: 0 } });
+    expect(requests[1]).toMatchObject({ cmd: 10000, payload: { count: 200, start_id: 8 } });
+    expect(requests[2].cmd).toBe(10006);
+    expect(requests[2].payload).toEqual({
+      count: 600,
+      start_date: "20240229",
+      end_date: "20240301",
+      start_time: "0",
+      device_info: [],
+      detection_type: 0,
+      event_type: 0,
+      trigger_type: 0,
+      flag: 0,
+      res_unzip: 1,
+      storage_cloud: -1,
+      ai_type: 0,
+    });
+    router.close();
+  });
+
+  it("rejects an oversized or refused page", async () => {
+    const { router, data } = layers();
+    const table = "history_record_info";
+    const route = { ...ROUTE, stationSn: "T8N00P0000000000", attached: false };
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction, cmd } = JSON.parse(body as string).payload;
+      const reply = {
+        transaction,
+        cmd,
+        table,
+        mIntRet: data.command.mock.calls.length === 1 ? 0 : -2,
+        count: 3,
+        data: [1, 2, 3],
+      };
+      queueMicrotask(() => data.emit("notify", 1306, Buffer.from(JSON.stringify(reply)), head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readTable(route, table, { timeoutMs: 200 }, { limit: 2 })).rejects.toThrow(/limit/);
+    await expect(router.readTable(route, table, { timeoutMs: 200 }, { limit: 2 })).rejects.toThrow(/refused/);
+    router.close();
+  });
+
   it("names a read unanswered when the data channel connects only after its timeout", async () => {
     const { router, signal, data } = layers();
     signal.loggedIn = false;
