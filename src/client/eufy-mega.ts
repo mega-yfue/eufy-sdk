@@ -1286,16 +1286,15 @@ export class EufyMega extends EventEmitter {
    * standalone battery cameras.
    */
   async getDevices(): Promise<EufyDevice[]> {
-    return this.registerTuya(await this.registry.getDevices());
+    return this.lookupDevices(true);
   }
 
-  /** The device list for the client's own lookups: {@link getDevices} without the params read. */
-  private async lookupDevices(): Promise<EufyDevice[]> {
-    return this.registerTuya(await this.registry.getDevices(false));
-  }
-
-  /** Register each Tuya vacuum in `devices` with the Tuya dispatcher, under its Tuya id; `devices` as given. */
-  private registerTuya(devices: EufyDevice[]): EufyDevice[] {
+  /**
+   * The device list with each Tuya vacuum registered under its Tuya id; `readParams` reads params from every root
+   * device as {@link getDevices} does. The client's own lookups leave it off.
+   */
+  private async lookupDevices(readParams = false): Promise<EufyDevice[]> {
+    const devices = await this.registry.getDevices(readParams);
     for (const dev of devices) {
       if (!isTuyaVacuum(dev)) continue;
       const raw = (dev.raw ?? {}) as Record<string, unknown>;
