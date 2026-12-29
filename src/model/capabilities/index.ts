@@ -91,7 +91,7 @@ import type { RgbColor, SmartLightActions } from "./smart-light.js";
 import type { CameraActions } from "./camera.js";
 import type { AudioActions } from "./audio.js";
 import type { BatteryActions } from "./battery.js";
-import type { LockActions } from "./lock.js";
+import type { LockActions, LockAlarm } from "./lock.js";
 import type { SirenActions } from "./siren.js";
 import type { ArmingActions } from "./arming.js";
 import type { DoorbellActions } from "./doorbell.js";
@@ -742,8 +742,13 @@ export interface DeviceEventMap {
    * the push's alarm source or stop reason, absent when the push carried none.
    */
   alarm: PushSemanticEvent & { phase?: "triggered" | "delayed" | "stopped"; type?: CusPushAlarmType };
-  /** Lock (un)locked or a lock alarm fired. */
+  /** Lock (un)locked, or another lock push of the `LockPushEvent` range 257..771 that is not a lock alarm. */
   lockState: PushSemanticEvent;
+  /**
+   * A lock alarm push (`LockPushEvent` 513..522). `alarm` is the `LockPushEvent` name of the id, e.g.
+   * `"LOCK_MECHANICAL_ANOMALY"` for 519; `eventType` carries the id itself.
+   */
+  lockAlarm: PushSemanticEvent & { alarm?: LockAlarm };
   /**
    * Entry sensor opened/closed. Arrives via push (seconds) or cloud poll (minutes), which carry the
    * state under different raw keys — read `open`, which both normalise to. Absent when the signal
@@ -1078,6 +1083,7 @@ export type {
   RgbColor,
   CameraActions,
   LockActions,
+  LockAlarm,
   SirenActions,
   ArmingActions,
   BatteryActions,

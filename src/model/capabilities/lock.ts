@@ -852,10 +852,33 @@ export const LOCK_MEMBERS = {
 } as const satisfies Members;
 
 /**
+ * The lock alarm pushes: the `LockPushEvent` block 513..522, from low power to a door state error. Each is
+ * announced as a `lockAlarm` event rather than a `lockState` one, because none of them is a lock
+ * transition. Only an id `LockPushEvent` names is listed, so an unnamed id stays on `lockState`.
+ */
+const LOCK_ALARMS = [
+  LockPushEvent.LOW_POWER,
+  LockPushEvent.VERY_LOW_POWER,
+  LockPushEvent.MULTIPLE_ERRORS,
+  LockPushEvent.LOCK_OFFLINE,
+  LockPushEvent.MECHANICAL_ANOMALY,
+  LockPushEvent.VIOLENT_DESTRUCTION,
+  LockPushEvent.LOCK_MECHANICAL_ANOMALY,
+  LockPushEvent.DOOR_OPEN_LEFT,
+  LockPushEvent.DOOR_TAMPER,
+  LockPushEvent.DOOR_STATE_ERROR,
+] as const;
+
+/** The `LockPushEvent` name a `lockAlarm` event carries as its `alarm`, e.g. `"LOCK_MECHANICAL_ANOMALY"`. */
+export type LockAlarm = {
+  [K in keyof typeof LockPushEvent]: (typeof LockPushEvent)[K] extends (typeof LOCK_ALARMS)[number] ? K : never;
+}[keyof typeof LockPushEvent];
+
+/**
  * The `locked` boolean a `lockState` push carries, derived from which `LockPushEvent` fired: the seven
  * `*_LOCK` actions (262..268) → `true`, the six `*_UNLOCK` actions (257..261 + 269) → `false`. The rest
- * of the 257..771 range — alarms, low-power, offline/online, OTA/status — is not a lock transition and
- * contributes no `locked` field, so a consumer reads state only from an event that actually carries one.
+ * of the 257..771 range — offline/online, OTA/status — is not a lock transition and contributes no
+ * `locked` field, so state is read only from an event that actually carries one.
  */
 function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
   if (signal.source !== "push" || signal.eventType === undefined) return {};
@@ -910,7 +933,19 @@ export const LOCK: CapabilityModule = {
         ? "smart_lock_onoff_status" in record.things.properties
         : codec === "lock" || Object.hasOwn(record.params ?? {}, 6000),
   },
-  // Inbound FCM lock events (LockPushEvent 257..771: (un)lock actions + alarms) → one "lockState", whose
-  // payload carries a decoded `locked` boolean for the (un)lock actions (see decodeLockTransition).
-  events: [{ source: "push", match: [257, 771], emit: "lockState", derive: decodeLockTransition }],
+  /**
+   * Inbound FCM lock events. The `LockPushEvent` range 257..771 is one `lockState`, whose payload carries
+   * a decoded `locked` boolean for the (un)lock actions (see decodeLockTransition). Each id in
+   * {@link LOCK_ALARMS} is an exact row instead, which takes precedence over the range: a `lockAlarm`
+   * whose static `alarm` is the id's `LockPushEvent` name.
+   */
+  events: [
+    { source: "push", match: [257, 771], emit: "lockState", derive: decodeLockTransition },
+    ...LOCK_ALARMS.map((id) => ({
+      source: "push" as const,
+      match: id,
+      emit: "lockAlarm",
+      payload: { alarm: LockPushEvent[id] },
+    })),
+  ],
 };
