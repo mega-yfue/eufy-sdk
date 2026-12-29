@@ -1243,10 +1243,15 @@ export interface AutoLockSnapshot {
   scheduleEndTime: [number, number];
 }
 
-/** A decrypted `ff09` reply: the device's status byte (`0` accepts) and its TLV fields by tag, numbered from `0xa1`. */
+/**
+ * A decrypted `ff09` reply: the device's status byte (`0` accepts a write) and its TLV fields by tag, numbered from
+ * `0xa1`. A reply that lists records repeats their tags: `run` is every field in wire order, `fields` the last of
+ * each tag.
+ */
 export interface Ff09Reply {
   status: number;
   fields: ReadonlyMap<number, Buffer>;
+  run: DpInboundFrame["fields"];
 }
 
 /**
