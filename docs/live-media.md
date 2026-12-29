@@ -102,6 +102,8 @@ detaches (after the linger window).
 ### Source timing and delivery timing
 
 P2P video and audio events preserve the source header's unsigned 32-bit `sourceTimestamp`.
+The WebRTC private-media route stamps video and audio alike with the Unix ms timestamp each
+unit's trailer carries, so a consumer can pace the two against one device clock.
 The field is optional because other transports may omit it.
 Object-mode `openReadable({ objectMode: true })` preserves video frame metadata;
 byte-mode `openReadable()` returns only video bytes.

@@ -743,7 +743,7 @@ export type LiveAudioFrame =
       /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`. */
       data: Buffer;
       config?: undefined;
-      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P, WebRTC private-media). */
       sourceTimestamp?: number;
     }
   | {
@@ -753,7 +753,7 @@ export type LiveAudioFrame =
       data: Buffer;
       /** AudioSpecificConfig (ISO/IEC 14496-3) that decodes `data`. */
       config: Buffer;
-      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P, WebRTC private-media). */
       sourceTimestamp?: number;
     };
 

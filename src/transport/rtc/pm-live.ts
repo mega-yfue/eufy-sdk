@@ -207,9 +207,10 @@ export interface RtcPmLiveOptions {
  * access unit's last byte must be the start's header channel (`sendRTCChannelNotify`), else it is dropped; the 8
  * bytes before it, a u64 LE ms timestamp no further than 100 years ahead of the clock, go with it. A key frame of 17
  * bytes or more with its IDR NAL header past offset 0 is then opened from that header + 2, and dropped when it does
- * not open. After a drop, units wait for the next key frame. Audio (payload type 111) carries the same trailer and,
- * with `gcm`, is opened whole; a payload whose tag fails goes on deciphered all the same, as the app inserts it. An
- * audio packet whose RTP seq is not past the last one emitted is a repeat, and dropped.
+ * not open. After a drop, units wait for the next key frame. Audio (payload type 111) carries the same trailer, its
+ * timestamp going with the frame as the video's does, so both stamp one device clock; with `gcm`, audio is opened
+ * whole, and a payload whose tag fails goes on deciphered all the same, as the app inserts it. An audio packet whose
+ * RTP seq is not past the last one emitted is a repeat, and dropped.
  */
 export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private anke!: Anke;
@@ -410,15 +411,17 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
 
   private onAudio(packet: Buffer): void {
     const payload = rtpPayload(packet);
-    const data = payload && this.untrail(payload)?.data;
+    const trailed = payload && this.untrail(payload);
+    const data = trailed?.data;
     const plain = data && (this.opts.gcm ? mediaOpen(this.call.key, this.call.iv, data, 0, true) : data);
     if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
     const seq = packet.readUInt16BE(2);
     const ahead = this.audioSeq === undefined ? 1 : (seq - this.audioSeq) & 0xffff;
     if (!plain || !ahead || ahead >= 0x8000) return;
     this.audioSeq = seq;
-    if (isAdts(plain)) this.emit("audio", { codec: "aac-lc", data: plain });
-    else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG });
+    const sourceTimestamp = trailed?.ms;
+    if (isAdts(plain)) this.emit("audio", { codec: "aac-lc", data: plain, sourceTimestamp });
+    else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG, sourceTimestamp });
   }
 
   /**
