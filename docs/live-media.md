@@ -21,6 +21,12 @@ to all of them. `cam.live()` twice, a `snapshotLive()` while a `recordFragments(
 `openReadable()` alongside a `live()` — all attach to the **same** shared source. There is exactly one
 start on the wire regardless of how many consumers attach.
 
+On a multi-lens camera over RTC, `view: 0` selects lens zero and omitting `view` can select the combined
+page. While a view has readers, requesting a different view of that camera returns a busy error.
+Release the last reader before switching lenses. The new view can start immediately, even during
+the previous view's linger period. Talkback without a selector can join the active view.
+A live snapshot of another view reports `source-failed` while the first one is in use.
+
 Consequences a host should rely on:
 
 - **Cheap re-use.** The motion-thumbnail → tap-to-watch flow attaches a snapshot then a live view
