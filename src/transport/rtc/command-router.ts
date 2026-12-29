@@ -1,7 +1,8 @@
 /**
  * RTC command router: drives a station the vendor app connects natively over the app's own RTC client.
  *
- * One {@link RtcSignalClient} per station, logged in on first use and kept, as the app keeps one client per hub.
+ * One {@link RtcSignalClient} per station, logged in on first use and kept, as the app keeps one client per hub, and on
+ * a T8N00 one more per camera being watched ({@link RtcCommandRouterDeps.sessionPerCamera}).
  * Commands ride the PRIV1 call's KCP data channel ({@link priv1}), placed on the first command; a live view places a
  * PM call of its own ({@link pmIce}, {@link RtcPmLiveStream}). Both seal under the station's one
  * {@link RtcCommandCounter}.
@@ -19,8 +20,10 @@
  * (`transaction`, `file`) since the notify stream carries other reports between them.
  *
  * One live view per station, as the app plays one: a second camera is refused while the first one's view has consumers.
- * With {@link RtcCommandRouterDeps.sessionPerCamera} each camera's view runs on a client of its own instead, with its
- * own login, app id and data channel, so several cameras on one station stream at once.
+ * With {@link RtcCommandRouterDeps.sessionPerCamera} each camera's view places a PM call of its own on the station's
+ * client instead, so several cameras on one station stream at once. A T8N00 ends a client's running view when that
+ * client starts another, so there each view runs on a client of its own, with its own login, app id and data channel,
+ * closed when the view ends.
  */
 import { createECDH, createHash, randomInt } from "node:crypto";
 import { once } from "node:events";
@@ -110,8 +113,11 @@ export interface RtcCommandRouterDeps {
   userId: () => string | undefined;
   /** This install's stable id, the app's `app_id`. */
   appId: string;
-  /** Each station's signalling cache (the app's `sp_webrtc` and `sp_webrtc_servers`), read at start and written on a change. */
-  tokens?: { get(sn: string): RtcToken | undefined; set(sn: string, token: RtcToken): void };
+  /**
+   * Each client's signalling cache (the app's `sp_webrtc` and `sp_webrtc_servers`), read at start and written on a
+   * change: under the station's serial, a camera's own client under its {@link RtcLiveRoute.lane}.
+   */
+  tokens?: { get(key: string): RtcToken | undefined; set(key: string, token: RtcToken): void };
   logger?: Logger;
   onError?: (e: Error) => void;
   /** ffmpeg for the live still (`ffmpeg` on PATH by default). */
@@ -120,7 +126,7 @@ export interface RtcCommandRouterDeps {
   onFrame?: (stationSn: string, frame: P2PFrame) => void;
   /** The native layers, replaceable in a spec. */
   layers?: { signal?: (o: RtcSignalOptions) => RtcSignalClient; priv1?: typeof priv1; pmIce?: typeof pmIce };
-  /** Camera wall: one live view per camera rather than per station, each on its own PM call. */
+  /** Camera wall: one live view per camera rather than per station, each on a PM call, on a T8N00 a client, of its own. */
   sessionPerCamera?: boolean;
 }
 
@@ -142,6 +148,10 @@ interface Station {
   logins: number;
   /** The last data channel that closed before it connected, its call placed under a login since lost. */
   refused?: RtcDataChannel;
+  /** The key of a camera's own client ({@link RtcLiveRoute.lane}); such a client closes with its last use. */
+  lane?: string;
+  /** How many opens, views and live frames in flight are using the client. */
+  holds: number;
 }
 
 class StationStreamBusyError extends Error {
@@ -377,8 +387,9 @@ export class RtcCommandRouter {
 
   /** Live view, a readable feed and a live still of a camera over a PM call. Recording has no wire here. */
   mediaProviderFor(camera: RtcLiveRoute): MediaProvider {
-    // A station ends a client's running view when that client starts another, so a wall gives each camera its own.
-    const lane = this.deps.sessionPerCamera && camera.attached ? `${camera.stationSn}/${camera.cameraSn}` : undefined;
+    // A T8N00 ends a client's running view when that client starts another, so a wall gives each camera its own.
+    const own = this.deps.sessionPerCamera && camera.attached && camera.stationSn.startsWith("T8N00");
+    const lane = own ? `${camera.stationSn}/${camera.cameraSn}` : undefined;
     const route = { ...camera, lane };
     return {
       live: (opts) => this.withLiveSource(route, opts ?? {}, (source) => attachUnlessAborted(source, opts?.signal)),
@@ -537,6 +548,8 @@ export class RtcCommandRouter {
       fails: 0,
       sleepUntil: 0,
       logins: 0,
+      lane: route.lane,
+      holds: 0,
     };
     this.stations.set(key, st);
     return st;
@@ -595,9 +608,10 @@ export class RtcCommandRouter {
               counter: st.counter,
               answered: () => (st.fails = 0),
             }));
-        placed.on("notify", (_cmd, body, head) =>
-          this.deps.onFrame?.(sn, decodeFrame(sn, parseDataFrameHeader(head), body, body, P2PDataType.DATA)),
-        );
+        placed.on("notify", (_cmd, body, head) => {
+          if (this.reporter(sn) === placed)
+            this.deps.onFrame?.(sn, decodeFrame(sn, parseDataFrameHeader(head), body, body, P2PDataType.DATA));
+        });
         placed.once("close", () => {
           const refused = !placed.connected && this.lost(st, login);
           if (refused) st.refused = placed;
@@ -732,36 +746,42 @@ export class RtcCommandRouter {
     const key = this.liveKey(route);
     this.refuseIfWatched(route);
     const st = this.station(route);
-    await this.loggedIn(
-      sn,
-      st,
-      AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(opts.signal ? [opts.signal] : [])]),
-      opts.signal,
-    );
-    this.refuseIfWatched(route);
-    const current = this.lives.get(key);
-    if (current && current.cameraSn !== route.cameraSn) {
-      this.lives.delete(key);
-      current.source.dispose();
+    const release = this.hold(st);
+    try {
+      await this.loggedIn(
+        sn,
+        st,
+        AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(opts.signal ? [opts.signal] : [])]),
+        opts.signal,
+      );
+      this.refuseIfWatched(route);
+      const current = this.lives.get(key);
+      if (current && current.cameraSn !== route.cameraSn) {
+        this.lives.delete(key);
+        current.source.dispose();
+      }
+      let entry = this.lives.get(key);
+      if (!entry) {
+        const source: SharedLiveSource = new SharedLiveSource({
+          makeStream: () =>
+            (entry!.stream = this.pmStream(route, this.station(route), live, opts.entryType ?? 0, opts.view)),
+          label: `${sn}#${route.channel}`,
+          logger: this.deps.logger,
+          powered: opts.powered,
+          batteryBudgetMs: opts.batteryBudgetMs,
+          budgetGraceMs: opts.budgetGraceMs,
+          preBufferSeconds: opts.preBufferSeconds,
+          onStopped: () => {
+            if (this.lives.get(key)?.source === source) this.lives.delete(key);
+          },
+        });
+        entry = { cameraSn: route.cameraSn, source };
+        this.lives.set(key, entry);
+      }
+      return await use(entry.source);
+    } finally {
+      release();
     }
-    let entry = this.lives.get(key);
-    if (!entry) {
-      const source: SharedLiveSource = new SharedLiveSource({
-        makeStream: () => (entry!.stream = this.pmStream(route, st, live, opts.entryType ?? 0, opts.view)),
-        label: `${sn}#${route.channel}`,
-        logger: this.deps.logger,
-        powered: opts.powered,
-        batteryBudgetMs: opts.batteryBudgetMs,
-        budgetGraceMs: opts.budgetGraceMs,
-        preBufferSeconds: opts.preBufferSeconds,
-        onStopped: () => {
-          if (this.lives.get(key)?.source === source) this.lives.delete(key);
-        },
-      });
-      entry = { cameraSn: route.cameraSn, source };
-      this.lives.set(key, entry);
-    }
-    return await use(entry.source);
   }
 
   /** A live view's slot: its station, or its camera with {@link RtcCommandRouterDeps.sessionPerCamera}. */
@@ -824,11 +844,13 @@ export class RtcCommandRouter {
           : undefined,
       logger: this.deps.logger,
     });
-    const release = this.holdDataChannel(route, st);
+    const closeData = this.holdDataChannel(route, st);
+    const release = this.hold(st);
     const end = () => {
       ended.abort();
       placed.agent.close();
       st.signal.hangup(placed.call.uuid);
+      closeData();
       release();
     };
     return stream.once("stop", end).once("error", end);
@@ -888,6 +910,7 @@ export class RtcCommandRouter {
           : cmd === 1004 && (type || solo);
     const send = async () => {
       st.kept = true;
+      const release = this.hold(st);
       try {
         const window = frame.timeoutMs ? AbortSignal.timeout(frame.timeoutMs) : undefined;
         const d = st.data?.connected ? st.data : await this.dataChannel(route, window);
@@ -895,9 +918,28 @@ export class RtcCommandRouter {
       } catch (e) {
         this.deps.logger?.warn(`[rtc] ${sn} live ${cmd} over the data channel: ${String(e)}`);
         return false;
+      } finally {
+        release();
       }
     };
     return { cmd, body, channel: header, flag, ...(!rtcp && { send }) };
+  }
+
+  /** The one channel whose notifies are handed on: the station's shared one when connected, else a lane's. */
+  private reporter(sn: string): RtcDataChannel | undefined {
+    const lanes = [...this.stations].filter(([key]) => key.startsWith(`${sn}/`)).map(([, st]) => st);
+    return [this.stations.get(sn), ...lanes].find((st) => st?.data?.connected)?.data;
+  }
+
+  /** Keep a client in use until the returned function is called; a lane's client closes with its last use. */
+  private hold(st: Station): () => void {
+    st.holds++;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      if (!--st.holds && st.lane && this.stations.get(st.lane) === st) this.drop(st.lane);
+    };
   }
 
   private drop(key: string): void {
