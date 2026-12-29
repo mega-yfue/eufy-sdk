@@ -26,7 +26,9 @@ export const LIGHT_CMD = {
   /**
    * Auto-spotlight = "motion-activated light" — light up when motion fires. The command
    * is **cmd 1422**, carried in a `1350` SET_PAYLOAD envelope on the DEVICE channel (mChannel = device
-   * channel, mValue3 0), with a COMPOSITE payload — NOT a bare bool:
+   * channel, mValue3 0), with a COMPOSITE payload — NOT a bare bool. The fields are the ones the product's
+   * settings bundle sends for `motion_activated_light_setting` (`{enable, time, mode, sunset2rise}` or
+   * `{enable}`); where the bundle has no frame it is
    *   `{brightness:0..100, enable:0|1, latitude:"", longtitude:"" (sic), mode:1, schedule:[], sunset2rise:0, time}`
    * `enable` is the on/off; `time` = auto-off seconds; `mode`/`schedule`/`sunset2rise` are the scheduling
    * knobs. See {@link AutoSpotlightOptions}.
@@ -43,7 +45,10 @@ export const LIGHT_CMD = {
  * values can't be read back, so any field left unset is written as its default rather than preserved.
  */
 export type AutoSpotlightOptions = {
-  /** Spotlight brightness 1..100 when it triggers (default 50). */
+  /**
+   * Spotlight brightness 1..100 when it triggers (default 50). Sent only where the product's bundle frame for the
+   * setting carries `brightness`, or where the product has no such frame.
+   */
   brightness?: number;
   /** Auto-off timer in seconds after the light triggers (default 30). */
   time?: number;
@@ -72,6 +77,10 @@ export type LightActions = Surface<typeof LIGHT_MEMBERS> & {
    * DEFAULT brightness/auto-off/mode ({@link AutoSpotlightOptions}), overwriting whatever the user set.
    * To preserve their config, pass the current values in `opts`. That is why this is a method and not a
    * member — the caller must own the composite.
+   *
+   * The fields sent follow the frame the product's settings bundle sends for `motion_activated_light_setting`:
+   * only that frame's payload keys, with values from `on` and `opts`. `brightness` is sent only where that frame
+   * carries it. A product with no such frame gets the full composite.
    */
   setAutoSpotlight(on: boolean, opts?: AutoSpotlightOptions): Promise<void>;
 };
@@ -89,23 +98,31 @@ const BRIGHTNESS_MAX = 100;
  * config every time (see {@link AutoSpotlightOptions}); `enable` is the on/off. The frame sends
  * mChannel = device channel + mValue3 0 with no channel inside the payload — so `setPayload(..., 0)` leaves
  * `channel` at ctx.channel. Vendor's key `longtitude` is misspelled on the wire; we match it exactly.
+ *
+ * Where the product's bundle sends a 1422 frame for `motion_activated_light_setting`, the payload is that frame's
+ * keys with the values below, and its `transaction` as the send time; the frame's own values are the app's sample values, not
+ * the setting. A product with no such frame gets every field.
  */
 function autoSpotlightCommand(on: boolean, ctx: CommandContext, opts: AutoSpotlightOptions = {}): Command {
-  return setPayload(
-    LIGHT_CMD.MOTION_ACTIVATE_LIGHT,
-    {
-      brightness: clamp(Number(opts.brightness ?? 50), BRIGHTNESS_MIN, BRIGHTNESS_MAX),
-      enable: on ? 1 : 0,
-      latitude: "",
-      longtitude: "",
-      mode: opts.mode ?? 1,
-      schedule: [],
-      sunset2rise: 0,
-      time: opts.time ?? 30,
-    },
-    ctx,
-    0,
-  );
+  const fields: Record<string, unknown> = {
+    brightness: clamp(Number(opts.brightness ?? 50), BRIGHTNESS_MIN, BRIGHTNESS_MAX),
+    enable: on ? 1 : 0,
+    latitude: "",
+    longtitude: "",
+    mode: opts.mode ?? 1,
+    schedule: [],
+    sunset2rise: 0,
+    time: opts.time ?? 30,
+  };
+  const frame = Object.values(bundleEntry("motion_activated_light_setting", ctx)?.write ?? {}).find(
+    (f) => f.subCmd === LIGHT_CMD.MOTION_ACTIVATE_LIGHT,
+  )?.payload;
+  const keys = frame && typeof frame === "object" ? Object.keys(frame).filter((k) => Object.hasOwn(fields, k)) : [];
+  const stamp = frame && typeof frame === "object" && Object.hasOwn(frame, "transaction");
+  const payload = keys.length
+    ? { ...Object.fromEntries(keys.map((k) => [k, fields[k]])), ...(stamp ? { transaction: String(Date.now()) } : {}) }
+    : fields;
+  return setPayload(LIGHT_CMD.MOTION_ACTIVATE_LIGHT, payload, ctx, 0);
 }
 
 /**
@@ -140,8 +157,8 @@ function directBinary(param: number, value: number, ctx: CommandContext): Comman
  * Every `light` feature, declared once. The property schema, the typed getters, the derived setters,
  * the intent routes and the descriptions all come out of this table.
  *
- * Auto-spotlight (1422) is deliberately absent: it is a COMPOSITE write — brightness, auto-off, mode
- * and enable sent together — and WRITE-ONLY, so a plain toggle would re-send hardcoded defaults and
+ * Auto-spotlight (1422) is deliberately absent: it is a COMPOSITE write — auto-off, mode, enable and, by
+ * product, brightness sent together — and WRITE-ONLY, so a plain toggle would re-send hardcoded defaults and
  * clobber whatever the user set. It stays the explicit `setAutoSpotlight(on, opts)` method, where the
  * composite is visible at the call site.
  *

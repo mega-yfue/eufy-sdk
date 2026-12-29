@@ -1,4 +1,4 @@
-import { LIGHT, LIGHT_CMD, LIGHT_MEMBERS, type LightActions } from "../light.js";
+import { LIGHT, LIGHT_CMD, LIGHT_MEMBERS, type AutoSpotlightOptions, type LightActions } from "../light.js";
 import { actionSpecOf } from "../access.js";
 import { unobservableMembers, propertiesOf } from "../members.js";
 import { buildCommand, detectCapabilities } from "../index.js";
@@ -309,27 +309,70 @@ describe("light capability module", () => {
       expect(sent.map(commandReflection)).toEqual([on, off, on, off]);
     });
 
-    it("setAutoSpotlight(on) sends the 1422 composite; opts override the carried brightness/time/mode", async () => {
+    const autoSpotlight = async (context: CommandContext, calls: [boolean, AutoSpotlightOptions?][]) => {
       const sent: Command[] = [];
       const acts = LIGHT.actions!({
-        ctx: jsonCtx(3),
+        ctx: context,
         sink: { dispatch: async (c) => void sent.push(c) },
         read: () => undefined,
       });
-      await acts.setAutoSpotlight!(true); // no opts → captured defaults
+      for (const [on, opts] of calls) await acts.setAutoSpotlight!(on, opts);
+      return sent as Extract<Command, { kind: "set-payload" }>[];
+    };
+
+    it("setAutoSpotlight(on) sends the full 1422 composite where the product has no bundle frame", async () => {
+      const sent = await autoSpotlight(unknownCtx(3), [[true], [false, { brightness: 80, time: 120 }]]);
       expect(sent[0]).toMatchObject({
         kind: "set-payload",
         cmd: LIGHT_CMD.MOTION_ACTIVATE_LIGHT, // 1422
         channel: 3,
         mValue3: 0,
-        payload: { enable: 1, brightness: 50, time: 30, mode: 1 },
       });
-      await acts.setAutoSpotlight!(false, { brightness: 80, time: 120 }); // caller preserves config
-      expect((sent[1] as Extract<Command, { kind: "set-payload" }>).payload).toMatchObject({
+      expect(sent[0]!.payload).toEqual({
+        brightness: 50,
+        enable: 1,
+        latitude: "",
+        longtitude: "",
+        mode: 1,
+        schedule: [],
+        sunset2rise: 0,
+        time: 30,
+      });
+      expect(sent[1]!.payload).toMatchObject({ enable: 0, brightness: 80, time: 120 });
+    });
+
+    it("setAutoSpotlight sends only the fields of the product's motion_activated_light_setting frame", async () => {
+      const t8425: CommandContext = { channel: 2, codec: "camera", model: "T8425", paramIds: new Set<number>() };
+      const sent = await autoSpotlight(t8425, [[true], [false, { brightness: 80, time: 120, mode: 2 }]]);
+      expect(sent[0]).toMatchObject({
+        kind: "set-payload",
+        cmd: LIGHT_CMD.MOTION_ACTIVATE_LIGHT,
+        channel: 2,
+        mValue3: 0,
+      });
+      expect(sent[0]!.payload).toEqual({
+        enable: 1,
+        time: 30,
+        mode: 1,
+        sunset2rise: 0,
+        transaction: expect.any(String),
+      });
+      expect(sent[1]!.payload).toEqual({
         enable: 0,
-        brightness: 80,
         time: 120,
+        mode: 2,
+        sunset2rise: 0,
+        transaction: expect.any(String),
       });
+      expect(Number((sent[0]!.payload as { transaction: string }).transaction)).toBeGreaterThan(0);
+    });
+
+    it("setAutoSpotlight sends only `enable` where the product's frame carries only `enable`", async () => {
+      const sent = await autoSpotlight(jsonCtx(3), [[true], [false, { brightness: 80, time: 120 }]]);
+      expect(sent.map((c) => c.payload)).toEqual([
+        { enable: 1, transaction: expect.any(String) },
+        { enable: 0, transaction: expect.any(String) },
+      ]);
     });
   });
 });
