@@ -416,7 +416,7 @@ export class Device {
       // always consulted (even when a capability spec exists) because `encoding` lives there.
       const hit = this.specByParam.get(pt);
       const spec = hit?.spec;
-      if (spec?.skip?.(rawVal)) continue;
+      if (spec?.skip?.(rawVal, pt)) continue;
       const def = this.withheld.has(pt) ? undefined : paramDef(this.namespace, pt);
       const name = spec ? spec.name : def ? def.name : `${UNKNOWN_PARAM_PREFIX}${pt}`;
       const value: ParamValue =
