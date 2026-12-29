@@ -7,6 +7,7 @@
  *
  * @module model/event-records
  */
+import { jsonObject } from "../core/util.js";
 
 /** One enrolled face an event record names. */
 export interface EventRecordFace {
@@ -22,7 +23,7 @@ export interface EventRecord {
   readonly eventId: string;
   /** When the recording started, in unix milliseconds. */
   readonly startTime: number;
-  /** The enrolled faces the device recognised in it. Empty when it recognised nobody. */
+  /** The enrolled faces the device recognised in it, without those whose name is blank. Empty when none is left. */
   readonly faces: readonly EventRecordFace[];
 }
 
@@ -33,18 +34,11 @@ function record(value: unknown): Record<string, unknown> {
 
 /** A record's `extra`: a JSON object, plain or base64-encoded. Empty when it is neither. */
 function parseExtra(extra: unknown): Record<string, unknown> {
-  if (typeof extra !== "string" || !extra) return {};
-  for (const text of [extra, Buffer.from(extra, "base64").toString("utf-8")]) {
-    try {
-      return record(JSON.parse(text));
-    } catch {
-      continue;
-    }
-  }
-  return {};
+  if (typeof extra !== "string") return {};
+  return jsonObject(extra) ?? jsonObject(Buffer.from(extra, "base64").toString()) ?? {};
 }
 
-/** The named entries of an `extra`'s `familiars` list, `{face_id, nick_name, img_path}` each. */
+/** An `extra`'s `familiars` list, `{face_id, nick_name, img_path}` each. An entry with a blank name is dropped. */
 function facesOf(familiars: unknown): EventRecordFace[] {
   if (!Array.isArray(familiars)) return [];
   return familiars.map(record).flatMap(({ face_id, nick_name }) => {

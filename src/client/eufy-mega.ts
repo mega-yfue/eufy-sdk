@@ -1344,8 +1344,8 @@ export class EufyMega extends EventEmitter {
    * One device's recorded events between `from` and `to` (unix milliseconds), as the app's event list reads
    * them: `app/events/list` on the cloud's Event module. At most 20, in the order the cloud returns them.
    *
-   * A device that recognises faces on its own names them here; its person push carries no identity. A
-   * record is not there, or names nobody yet, until the device has sent it.
+   * A record names the enrolled faces the device recognised in it. It is not there, or names nobody yet,
+   * until the device has sent it.
    *
    * Rejects on a serial not in the device list and on a call the cloud refuses.
    */
@@ -1359,7 +1359,7 @@ export class EufyMega extends EventEmitter {
         device_sns: [deviceSn],
         end_time: Math.ceil(to / 1000),
         exclude_guest: false,
-        house_id: device.houseId ?? "",
+        house_id: device.houseId,
         id: 0,
         id_type: 1,
         is_favorite: false,

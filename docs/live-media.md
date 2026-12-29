@@ -77,7 +77,7 @@ stream.on("video", (frame) => {
   // frame.width, frame.height  what the station's frame header reported (see below — these change
   //                            within a session; `video-config` is the authority)
   // frame.keyframe  true on an IDR (a valid resync/segment boundary)
-  // frame.sourceTimestamp  optional source-reported u32 timestamp; unit/clock origin unspecified
+  // frame.sourceTimestamp  optional: the device's clock in Unix ms, as it stamped the frame
 });
 stream.on("audio", (frame) => {
   // frame.codec   "aac-lc" | "aac-eld" | "g711a"
@@ -101,15 +101,15 @@ detaches (after the linger window).
 
 ### Source timing and delivery timing
 
-P2P video and audio events preserve the source header's unsigned 32-bit `sourceTimestamp`.
+P2P and WebRTC private-media video and audio carry the device's Unix ms clock as `sourceTimestamp`.
 The field is optional because other transports may omit it.
 Object-mode `openReadable({ objectMode: true })` preserves video frame metadata;
 byte-mode `openReadable()` returns only video bytes.
 
-The field carries the source value unchanged. Its unit, clock origin and relation to
-capture/presentation time are unspecified; it is not an absolute timestamp or a
-cross-camera synchronization clock. The unsigned 32-bit value can wrap, and its
-clock can reset when the source session changes.
+The field carries the device's value unchanged, so it is not a cross-camera synchronization
+clock. It is not guaranteed to be continuous: a stream's audio can start several seconds behind
+its video and jump forward once, and a value can step back. A consumer pacing on it re-anchors
+at a jump instead of assuming continuity.
 
 ### The source reconfigures mid-session
 
