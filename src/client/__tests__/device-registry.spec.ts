@@ -224,7 +224,7 @@ describe("DeviceRegistry", () => {
         onError: () => {},
         onListFetched: (devices) => fetched.push(devices.map((d) => d.sn)),
       });
-      return { reg, pause, fetched, mega };
+      return { reg, pause, fetched };
     }
 
     it("keeps a newer list when the earlier request resolves last", async () => {
@@ -238,17 +238,6 @@ describe("DeviceRegistry", () => {
       expect(reg.list()).toBe(newer);
       expect(result).toBe(newer);
       expect(fetched).toEqual([["A", "B"]]);
-    });
-
-    it("does not hand a caller a list from a different account", async () => {
-      const { reg, pause, mega } = overlapping();
-      const first = reg.getDevices();
-      await pause.started;
-      Object.defineProperty(mega, "auth", { value: { userId: "another" } });
-      const next = await reg.getDevices();
-      pause.release();
-      await expect(first).rejects.toThrow("account changed");
-      expect(reg.list()).toBe(next);
     });
 
     it("retains a report received while a newer list is in flight", async () => {

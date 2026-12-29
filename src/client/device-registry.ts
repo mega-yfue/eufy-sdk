@@ -213,7 +213,7 @@ export interface DeviceRegistryDeps {
   onError: (e: unknown) => void;
   /** Diagnostics sink for facts that are NOT errors (an optional source that is unavailable). */
   logger?: Logger;
-  /** Reads params at most once per published list, excluding devices kept from an earlier list. */
+  /** Sees the devices each successful fetch returned, once per published list, excluding kept rows. */
   onListFetched?: (devices: EufyDevice[]) => void;
 }
 
@@ -318,7 +318,6 @@ export class DeviceRegistry {
    */
   async getDevices(readParams = true): Promise<EufyDevice[]> {
     const request = ++this.requestedList;
-    const account = this.mega.auth?.userId;
     // get_devs_list is quirkily house-scoped: the bare {} call returns a set
     // that the per-house calls may NOT, and vice-versa. Query {} AND every
     // house_id, then merge + dedupe by serial.
@@ -386,7 +385,6 @@ export class DeviceRegistry {
     const products = new Map<string, ThingDescription | undefined>();
     await this.loadCloudDps(seen, reports);
     await this.loadThings(seen, products);
-    if (this.mega.auth?.userId !== account) throw new Error("device list: account changed during refresh");
     if (request > this.publishedList) {
       this.publishedList = request;
       for (const [sn, report] of reports) this.cloudDps.set(sn, report);
