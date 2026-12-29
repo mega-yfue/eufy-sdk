@@ -1283,7 +1283,9 @@ test("the live quality selector can fall back to the app tier and use the table'
     expect(tier({ app_video_quality: 6 })).toBe("14");
     expect(tier({ app_video_quality: 3 })).toBe("8");
     expect(tier({ app_video_quality: 4, cur_mode: 1, mode_0: { quality: 0 } })).toBe("0");
-    expect(qualityOf({ app_video_quality: "4" }, "cur_mode_or_app")).toBeUndefined();
+    expect(tier({ app_video_quality: "4" })).toBe("10");
+    expect(tier({ app_video_quality: "3" })).toBe("8");
+    expect(qualityOf({ app_video_quality: "4x" }, "cur_mode_or_app")).toBeUndefined();
     expect(qualityOf({ web_video_quality_0: 2 }, "cur_mode_or_app")).toBeUndefined();
     const nvr = { ...c, stationSerial: "T8N00P0000000000" };
     expect(bundleEntry(id, nvr)?.read?.quality?.select).toBe("cur_mode");
