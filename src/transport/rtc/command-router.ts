@@ -341,9 +341,31 @@ export class RtcCommandRouter {
     subCmd: number,
     opts: { timeoutMs?: number; payload?: Record<string, unknown> } = {},
   ): Promise<Record<string, unknown>> {
-    const { payload = {}, timeoutMs = 15_000 } = opts;
-    const send = () =>
-      this.dispatchCommand(route, { kind: "set-payload", cmd: subCmd, payload, channel, stationAccount: true });
+    const { payload = {}, timeoutMs } = opts;
+    const cmd: Command = { kind: "set-payload", cmd: subCmd, payload, channel, stationAccount: true };
+    return this.ask(route, channel, subCmd, cmd, timeoutMs);
+  }
+
+  /** {@link query} for a request the app sends as a `1700` `{commandType: param, data}`, answered by the same notify. */
+  controlQuery(
+    route: RtcRoute,
+    channel: number,
+    param: number,
+    data: Record<string, unknown>,
+    opts: { timeoutMs?: number } = {},
+  ): Promise<Record<string, unknown>> {
+    return this.ask(route, channel, param, { kind: "set-json", param, data, channel }, opts.timeoutMs);
+  }
+
+  /** Send `cmd` and answer the `payload` of the `1351` notify whose JSON `cmd` is `subCmd` ({@link query}). */
+  private ask(
+    route: RtcRoute,
+    channel: number,
+    subCmd: number,
+    cmd: Command,
+    timeoutMs = 15_000,
+  ): Promise<Record<string, unknown>> {
+    const send = () => this.dispatchCommand(route, cmd);
     return this.read(route, [CommandType.CMD_NOTIFY_PAYLOAD], send, { timeoutMs }, (body, head) => {
       const frame = decodeFrame(route.stationSn, parseDataFrameHeader(head), body, body, P2PDataType.DATA);
       if (route.attached && frame.channel !== channel) return undefined;

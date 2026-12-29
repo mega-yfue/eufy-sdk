@@ -208,6 +208,23 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("answers a control query, sent as a 1700, with the payload of the 1351 notify echoing its id", async () => {
+    const { router, data } = layers();
+    const reply = (points: unknown[]) => Buffer.from(JSON.stringify({ cmd: 6034, payload: { points } }) + "\0");
+    data.command.mockImplementation(async () => {
+      queueMicrotask(() => {
+        data.emit("notify", 1351, reply([]), head(1351, 4));
+        data.emit("notify", 1351, reply([{ index: 0, enable: 1 }]), head(1351, 3));
+      });
+      return u32(0);
+    });
+    const answer = router.controlQuery({ ...ROUTE, attached: true }, 3, 6034, { value: 0 }, { timeoutMs: 100 });
+    await expect(answer).resolves.toEqual({ points: [{ index: 0, enable: 1 }] });
+    const body = JSON.stringify({ commandType: 6034, data: { value: 0 } });
+    expect(data.command).toHaveBeenCalledExactlyOnceWith(1700, body, 3);
+    router.close();
+  });
+
   it("names a read unanswered when the data channel connects only after its timeout", async () => {
     const { router, signal, data } = layers();
     signal.loggedIn = false;
