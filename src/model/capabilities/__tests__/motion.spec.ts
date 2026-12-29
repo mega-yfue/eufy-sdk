@@ -257,18 +257,34 @@ describe("motion capability module", () => {
       expect(encodeAiDetectType({})).toBe(AiDetectType.enabledBase);
     });
 
+    it("all other motions is 0x8000: the app's All motions over Humans only takes 0x3000f to 0x3800f", () => {
+      expect(
+        encodeAiDetectType({
+          humanRecognition: true,
+          humanDetection: true,
+          vehicle: true,
+          pet: true,
+          otherMotions: true,
+        }),
+      ).toBe(0x3800f);
+      expect(decodeAiDetectType(0x3800f).otherMotions).toBe(true);
+      expect(decodeAiDetectType(0x3000f).otherMotions).toBe(false);
+    });
+
     it("decode is the inverse (ignores the base + any unmodelled high bits like one hub's 0x180)", () => {
       expect(decodeAiDetectType(0x3000f)).toEqual({
         humanRecognition: true,
         humanDetection: true,
         vehicle: true,
         pet: true,
+        otherMotions: false,
       });
       expect(decodeAiDetectType(0x3000b)).toEqual({
         humanRecognition: true,
         humanDetection: true,
         vehicle: false,
         pet: true,
+        otherMotions: false,
       });
       // A hub reporting 0x3018f: the extra 0x180 bits aren't in our model → still decodes the 4 known types.
       expect(decodeAiDetectType(0x3018f)).toMatchObject({ vehicle: true, pet: true });
