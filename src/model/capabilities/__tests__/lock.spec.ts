@@ -702,6 +702,35 @@ describe("lock capability — keypad passcodes", () => {
     expect(order).toEqual(["exchange"]);
   });
 
+  it.each([
+    [
+      "a time span",
+      ["ea070c1c", "ea070c1d", "ff", "0e32", "0e33"],
+      { starts: "2026-12-28T14:50", ends: "2026-12-29T14:51" },
+    ],
+    [
+      "a repeated entry on some weekdays",
+      ["ea070c1c", "eb07011b", "be", "0000", "ffff"],
+      { starts: "2026-12-28", ends: "2027-01-27", days: ["monday", "tuesday", "wednesday", "thursday", "friday"] },
+    ],
+    [
+      "a repeated entry on all seven days",
+      ["ea070c1c", "eb07011b", "ff", "0000", "ffff"],
+      {
+        starts: "2026-12-28",
+        ends: "2027-01-27",
+        days: ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"],
+      },
+    ],
+  ])("lists %s a C30 reports without a validity", async (_, window, when) => {
+    const { acts } = keypad(page(5, own, listed("04", ["000a", "0004"], window, "Guest")));
+
+    await expect(acts.listPasscodes!()).resolves.toEqual([
+      { shortUserId: "0000", passwordId: "0000", name: "Owner" },
+      { shortUserId: "0004", passwordId: "000A", name: "Guest", when },
+    ]);
+  });
+
   it("asks for the next page by the entries received so far, and lists the codes among them", async () => {
     const { acts, ff09Settings } = pages(page(0, own, fingerprint), page(5, cleaner));
 
@@ -732,7 +761,6 @@ describe("lock capability — keypad passcodes", () => {
   it.each([
     ["an unknown validity", ["ea070c01", "ea070c04", "ff", "0f00", "0b1e"], "03"],
     ["a start date and no end, without a validity", ["ea070c01", "ffffffff", "7f", "0000", "ffff"], undefined],
-    ["an end date without a validity", ["ea070c01", "ea070c04", "ff", "0000", "ffff"], undefined],
     ["a time span on some weekdays only", ["ea070c01", "ea070c04", "aa", "0f00", "0b1e"], "02"],
     ["a repeated entry with hours", ["ea070c01", "ea070c04", "aa", "0f00", "0b1e"], "01"],
   ])("rejects a list holding %s rather than misstate the code's window", async (_, window, validity) => {

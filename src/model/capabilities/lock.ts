@@ -492,8 +492,10 @@ function listedField(code: ReadonlyMap<number, Buffer>, tag: number, length?: nu
 /**
  * When a listed code admits its holder, `undefined` for a permanent one: user type `a2` `5` is a One-Time code,
  * validity `ad` `2` a Time Span on every weekday, `1` a Repeated Entry on all day, and no `ad` with dates `00000000`
- * to `ffffffff`, every weekday and all day a permanent code, the account's own included. The dates `a4`–`a5`, weekday
- * byte `a6` and times `a7`–`a8` are spelled as {@link KeypadWindow} sends them. Throws on any other window.
+ * to `ffffffff`, every weekday and all day a permanent code, the account's own included. A C30 may leave `ad` out of
+ * a scheduled code: with an end date, all day is a Repeated Entry and hours on every weekday a Time Span. The dates
+ * `a4`–`a5`, weekday byte `a6` and times `a7`–`a8` are spelled as {@link KeypadWindow} sends them. Throws on any
+ * other window.
  */
 function listedValidity(code: ReadonlyMap<number, Buffer>): KeypadValidity | undefined {
   const two = (n: number | undefined) => String(n).padStart(2, "0");
@@ -510,9 +512,10 @@ function listedValidity(code: ReadonlyMap<number, Buffer>): KeypadValidity | und
   const unbounded =
     listedField(code, 0xa4, 4).readUInt32BE(0) === 0 && listedField(code, 0xa5, 4).readUInt32BE(0) === 0xffffffff;
   if (validity === undefined && unbounded && allDay && (week & 0x7f) === 0x7f) return undefined;
-  if (validity === 1 && allDay)
+  const unstated = validity === undefined && listedField(code, 0xa5, 4).readUInt32BE(0) !== 0xffffffff;
+  if (allDay && (validity === 1 || unstated))
     return { starts: day(0xa4), ends: day(0xa5), days: WEEKDAYS.filter((_, bit) => week & (1 << bit)) };
-  if (validity === 2 && week === 0xff)
+  if (week === 0xff && (validity === 2 || unstated))
     return { starts: `${day(0xa4)}T${time(0xa7)}`, ends: `${day(0xa5)}T${time(0xa8)}` };
   const window = [0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xad].map((tag) => code.get(tag)?.toString("hex") ?? "-").join(" ");
   throw new Error(`lock.listPasscodes: code ${shortHex(listedField(code, 0xa3, 2))} has an unknown window ${window}`);
