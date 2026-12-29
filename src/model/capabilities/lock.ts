@@ -854,8 +854,8 @@ export const LOCK_MEMBERS = {
 /**
  * The `locked` boolean a `lockState` push carries, derived from which `LockPushEvent` fired: the seven
  * `*_LOCK` actions (262..268) → `true`, the six `*_UNLOCK` actions (257..261 + 269) → `false`. The rest
- * of the 257..771 range — alarms, low-power, offline/online, OTA/status — is not a lock transition and
- * contributes no `locked` field, so a consumer reads state only from an event that actually carries one.
+ * of the 257..771 range — offline/online, OTA/status — is not a lock transition and contributes no
+ * `locked` field, so state is read only from an event that actually carries one.
  */
 function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
   if (signal.source !== "push" || signal.eventType === undefined) return {};
@@ -910,7 +910,22 @@ export const LOCK: CapabilityModule = {
         ? "smart_lock_onoff_status" in record.things.properties
         : codec === "lock" || Object.hasOwn(record.params ?? {}, 6000),
   },
-  // Inbound FCM lock events (LockPushEvent 257..771: (un)lock actions + alarms) → one "lockState", whose
-  // payload carries a decoded `locked` boolean for the (un)lock actions (see decodeLockTransition).
-  events: [{ source: "push", match: [257, 771], emit: "lockState", derive: decodeLockTransition }],
+  /**
+   * Inbound FCM lock events. The `LockPushEvent` range 257..771 is a `lockState`, whose payload carries a
+   * decoded `locked` boolean for the (un)lock actions (see decodeLockTransition), except 513..522, the lock
+   * alarms from low power to a door state error: those are a `lockAlarm` whose `alarm` is the id's
+   * `LockPushEvent` name, since none of them is a lock transition.
+   */
+  events: [
+    { source: "push", match: [257, 512], emit: "lockState", derive: decodeLockTransition },
+    {
+      source: "push",
+      match: [513, 522],
+      emit: "lockAlarm",
+      derive: (s) => ({
+        alarm: s.source === "push" && s.eventType !== undefined ? LockPushEvent[s.eventType] : undefined,
+      }),
+    },
+    { source: "push", match: [523, 771], emit: "lockState", derive: decodeLockTransition },
+  ],
 };

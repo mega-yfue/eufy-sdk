@@ -11,6 +11,7 @@ eufy.on("motion", (e) => console.log(e.deviceSn, e.thumbnailUrl));
 eufy.on("doorbellPress", (e) => …);
 eufy.on("personDetected", (e) => …);
 eufy.on("lockState", (e) => …);
+eufy.on("lockAlarm", (e) => e.alarm); // a lock alarm push, e.g. "LOCK_MECHANICAL_ANOMALY" (e.eventType 519)
 eufy.on("contactState", (e) => e.open); // entry sensor: true = open (station notify, push or poll)
 eufy.on("propertyChanged", (e) => e.property); // ANY readable property moved — `e.value` is the new one
 eufy.on("strangerDetected", (e) => …); // a person the device does NOT recognise
@@ -74,7 +75,9 @@ a name, and the SDK never decides on your behalf that you did not want a reading
 
 **When a property change is not enough, the event has its own name.** A named event carries something a
 bare property change cannot — an inbound source the property path does not reach, a threshold crossing,
-or a dedupe across transports. `batteryAlert` is a threshold push with no level in it. `contactState`
+or a dedupe across transports. `batteryAlert` is a threshold push with no level in it. `lockAlarm` is a
+lock's alarm push (`LockPushEvent` 513..522: low power, a mechanical anomaly, a door left open, tamper, …),
+named in `alarm` by its `LockPushEvent` name; it is a pulse, and a lock or unlock is `lockState` instead. `contactState`
 arrives on three transports and is deduped across them, and its FCM push carries no param at all. On the
 cloud poll an entry sensor's movement is therefore announced twice, idempotently: use `contactState` for
 the door, `propertyChanged` for everything else.

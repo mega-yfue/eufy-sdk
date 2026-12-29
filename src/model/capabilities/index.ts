@@ -110,7 +110,7 @@ import type { MowerActions } from "./mower.js";
 import type { LocateActions } from "./locate.js";
 import type { TreatActions } from "./treat.js";
 import type { DeviceInfo } from "./info.js";
-import type { CusPushAlarmType } from "../push-events.js";
+import type { CusPushAlarmType, LockPushEvent } from "../push-events.js";
 
 /** Every capability module, in a stable order (governs `mergeProperties`/`buildCommand` precedence). */
 const MODULES: CapabilityModule[] = [
@@ -742,8 +742,13 @@ export interface DeviceEventMap {
    * the push's alarm source or stop reason, absent when the push carried none.
    */
   alarm: PushSemanticEvent & { phase?: "triggered" | "delayed" | "stopped"; type?: CusPushAlarmType };
-  /** Lock (un)locked or a lock alarm fired. */
+  /** Lock (un)locked, or another lock push of the `LockPushEvent` range 257..771 outside 513..522. */
   lockState: PushSemanticEvent;
+  /**
+   * A lock alarm push (`LockPushEvent` 513..522). `alarm` is the `LockPushEvent` name of the id, e.g.
+   * `"LOCK_MECHANICAL_ANOMALY"` for 519; `eventType` carries the id itself.
+   */
+  lockAlarm: PushSemanticEvent & { alarm?: keyof typeof LockPushEvent };
   /**
    * Entry sensor opened/closed. Arrives via push (seconds) or cloud poll (minutes), which carry the
    * state under different raw keys — read `open`, which both normalise to. Absent when the signal

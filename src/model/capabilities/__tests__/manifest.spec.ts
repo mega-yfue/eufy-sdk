@@ -294,6 +294,15 @@ describe("describeCapabilities — enumeration of the live bound objects", () =>
     const described = describeAll(allParams());
     expect(described.find((d) => d.capability === "ptz")!.events).toEqual(["ptzNotify"]);
     expect(described.find((d) => d.capability === "battery")!.events).toEqual(["batteryAlert"]);
+    expect(described.find((d) => d.capability === "lock")!.events).toEqual(["lockState", "lockAlarm"]);
+  });
+
+  it("announces lockAlarm on the lock capability only", () => {
+    const camera = describeCapabilities(
+      buildActions(["motion", "camera"], { ctx: ctxWith(allParams()), sink, read: () => undefined }),
+      { codec: "camera", capabilities: new Set<Capability>(["motion", "camera"]) },
+    );
+    expect(camera.flatMap((d) => d.events)).not.toContain("lockAlarm");
   });
 
   /**
