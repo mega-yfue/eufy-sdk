@@ -171,10 +171,14 @@ type Messages = Readonly<Record<string, readonly (readonly [number, string, stri
 type QualityTake = "mode_0" | "mode_1" | { ui: string };
 /**
  * A config's mode: `cur_mode` is `mode_0` when the config's `cur_mode` is 0 or 1, else `mode_1`; a table
- * takes it by the config's `cur_mode`, else `otherwise`.
+ * takes it by the config's `cur_mode`, else `otherwise`. `nvr_app` also accepts the app tier when no mode is reported.
  */
 type QualityMode =
-  "cur_mode" | "mode_0" | "mode_1" | { cur_mode: Readonly<Record<string, QualityTake>>; otherwise: QualityTake };
+  | "cur_mode"
+  | "nvr_app"
+  | "mode_0"
+  | "mode_1"
+  | { cur_mode: Readonly<Record<string, QualityTake>>; otherwise: QualityTake };
 /** A mode, or picked by what `param` reports: `absent` unreported, else `modes[int]`, else `otherwise`. */
 type QualitySelect =
   | QualityMode
@@ -290,7 +294,17 @@ export function bundleEntry(identifier: string, ctx: AvailabilityContext): Bundl
     Object.fromEntries(Object.entries(w).flatMap(([k, f]) => (frame(f) ? [[k, frame(f)!]] : [])));
   const hex = Object.values(entry?.write ?? {}).some((w) => Object.values(frames(w)).some((f) => f.encoding === "hex"));
   const reads = Object.fromEntries(Object.entries(entry?.read ?? {}).map(([k, r]) => [k, hex ? base64Keys(r) : r]));
-  const read = memberOf(reads, topology);
+  let read = memberOf(reads, topology);
+  if (
+    topology === "nvr" &&
+    identifier === "live_streaming_resolution" &&
+    read?.quality?.param === 2730 &&
+    read.quality.select === "cur_mode" &&
+    read.quality.map[0] === "0" &&
+    read.quality.map[2] === "8" &&
+    read.quality.map[4] === "10"
+  )
+    read = { ...read, quality: { ...read.quality, select: "nvr_app" } };
   const write = memberOf(entry?.write, topology);
   const esl =
     ESL_SETTINGS.test(model) || (model.startsWith("T8530") && identifier === "device_loitering_detection_response");
@@ -832,8 +846,11 @@ export function qualityOf(
         : (select.modes[intOf(by)] ?? select.otherwise)
       : select;
   let take: QualityTake;
-  if (mode === "cur_mode") {
-    if (!("cur_mode" in cfg)) return undefined;
+  if (mode === "cur_mode" || mode === "nvr_app") {
+    if (!("cur_mode" in cfg)) {
+      const tier = cfg.app_video_quality;
+      return mode === "nvr_app" && (tier === 0 || tier === 2 || tier === 4) ? tier : undefined;
+    }
     take = [0, 1].includes(Number(cfg.cur_mode)) ? "mode_0" : "mode_1";
   } else take = typeof mode === "object" ? (mode.cur_mode[intOf(cfg.cur_mode)] ?? mode.otherwise) : mode;
   return typeof take === "object" ? take : Number(objectOf(cfg[take])?.quality ?? 0);
