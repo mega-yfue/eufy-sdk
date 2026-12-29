@@ -411,15 +411,13 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
 
   private onAudio(packet: Buffer): void {
     const payload = rtpPayload(packet);
-    const trailed = payload && this.untrail(payload);
-    const data = trailed?.data;
+    const { data, ms: sourceTimestamp } = (payload && this.untrail(payload)) || {};
     const plain = data && (this.opts.gcm ? mediaOpen(this.call.key, this.call.iv, data, 0, true) : data);
     if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
     const seq = packet.readUInt16BE(2);
     const ahead = this.audioSeq === undefined ? 1 : (seq - this.audioSeq) & 0xffff;
     if (!plain || !ahead || ahead >= 0x8000) return;
     this.audioSeq = seq;
-    const sourceTimestamp = trailed?.ms;
     if (isAdts(plain)) this.emit("audio", { codec: "aac-lc", data: plain, sourceTimestamp });
     else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG, sourceTimestamp });
   }
