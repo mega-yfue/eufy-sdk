@@ -828,14 +828,12 @@ describe("one payload, many reads — DP 176 settings and DP 168 consumables", (
     const report = frame(
       sub(1, [
         ...sub(2, int(1, 97)),
-        ...sub(40, [
-          ...sub(1, int(1, 11)),
-          ...sub(2, int(1, 12)),
-          ...sub(3, [...int(1, 13), ...int(2, 30)]),
-          ...sub(4, int(1, 14)),
-          ...sub(8, []),
-          ...sub(14, int(1, 15)),
-        ]),
+        ...sub(
+          40,
+          Array.from({ length: 14 }, (_, i) => i + 1).flatMap((field) =>
+            sub(field, field === 8 ? [] : [...int(1, 10 + field), ...(field === 3 ? int(2, 30) : [])]),
+          ),
+        ),
       ]),
     );
     const listing = (...parts: string[]) => {
@@ -846,23 +844,24 @@ describe("one payload, many reads — DP 176 settings and DP 168 consumables", (
         read: (name) => (name === "sideBrushHours" ? { value: report } : undefined),
       }).acts;
     };
-    const members = {
-      filter_mesh: "filterMaintenanceHours",
-      side_brush: "sideBrushMaintenanceHours",
-      rolling_brush: "rollingBrushMaintenanceHours",
-      sensor: "sensorMaintenanceHours",
-      sta_filter_tray: "staFilterTrayMaintenanceHours",
-      rob_dirty_water_basin: "robDirtyWaterBasinMaintenanceHours",
+    const members: Record<string, [name: string, hours: number]> = {
+      filter_mesh: ["filterMaintenanceHours", 11],
+      side_brush: ["sideBrushMaintenanceHours", 12],
+      rolling_brush: ["rollingBrushMaintenanceHours", 13.5],
+      sensor: ["sensorMaintenanceHours", 14],
+      roller_mop_cloth: ["rollerMopClothMaintenanceHours", 15],
+      dustbag: ["dustBagMaintenanceHours", 16],
+      swivel_wheel: ["swivelWheelMaintenanceHours", 17],
+      sta_filter_tray: ["staFilterTrayMaintenanceHours", 0],
+      sta_clean_tray: ["staCleanTrayMaintenanceHours", 19],
+      mid_drum_mop_wiper: ["midDrumMopWiperMaintenanceHours", 20],
+      dirty_water_reservoir_filter: ["dirtyWaterReservoirFilterMaintenanceHours", 21],
+      mop: ["mopMaintenanceHours", 22],
+      dirty_water_reservoir: ["dirtyWaterReservoirMaintenanceHours", 23],
+      rob_dirty_water_basin: ["robDirtyWaterBasinMaintenanceHours", 24],
     };
-    const installed = (acts: object) => Object.keys(acts).filter((name) => name.endsWith("MaintenanceHours"));
-    const acts = listing(...Object.keys(members));
-    expect(acts.rollingBrushHours).toBe(97);
-    expect(acts.filterMaintenanceHours).toBe(11);
-    expect(acts.sideBrushMaintenanceHours).toBe(12);
-    expect(acts.rollingBrushMaintenanceHours).toBe(13.5);
-    expect(acts.sensorMaintenanceHours).toBe(14);
-    expect(acts.staFilterTrayMaintenanceHours).toBe(0);
-    expect(acts.robDirtyWaterBasinMaintenanceHours).toBe(15);
+    const installed = (acts: object) => Object.entries(acts).filter(([name]) => name.endsWith("MaintenanceHours"));
+    expect(listing(...Object.keys(members)).rollingBrushHours).toBe(97);
     for (const [part, member] of Object.entries(members)) expect(installed(listing(part))).toEqual([member]);
     expect(installed(bound().acts)).toEqual([]);
   });

@@ -1480,15 +1480,30 @@ const MAINTENANCE_FIELD = {
   SIDE_BRUSH: 2,
   ROLLING_BRUSH: 3,
   SENSOR: 4,
+  ROLLER_MOP_CLOTH: 5,
+  DUSTBAG: 6,
+  SWIVEL_WHEEL: 7,
   STA_FILTER_TRAY: 8,
+  STA_CLEAN_TRAY: 9,
+  MID_DRUM_MOP_WIPER: 10,
+  DIRTY_WATER_RESERVOIR_FILTER: 11,
+  MOP: 12,
+  DIRTY_WATER_RESERVOIR: 13,
   ROB_DIRTY_WATER_BASIN: 14,
 } as const;
 
-/** Whether the product's thing description lists a maintenance counter for `part`. */
-const listsMaintenance =
-  (part: string) =>
-  (ctx: AvailabilityContext): boolean =>
-    !!ctx.things?.properties[`ecl_consumable_maintenance_${part}`];
+/** One part's hours since maintenance, on a product whose thing description lists that counter. */
+const maintenanceHours = (field: number, part: string, label: string) => ({
+  readsFrom: "sideBrushHours" as const,
+  type: "number" as const,
+  unit: "h" as const,
+  kind: "hours" as const,
+  decode: (raw: unknown, codec: RawDpCodec | undefined) =>
+    decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.MAINTENANCE, field),
+  decodedKind: "hours" as const,
+  description: `${label} hours since maintenance, ConsumableRuntime.maintenance.${part} (DP 168, Raw protobuf).`,
+  available: (ctx: AvailabilityContext) => !!ctx.things?.properties[`ecl_consumable_maintenance_${part}`],
+});
 
 /**
  * `ConsumableRequest.Type` — which part a reset clears, in the vendor's REQUEST numbering.
@@ -2462,124 +2477,62 @@ export const VACUUM_CLEAN_MEMBERS = {
     decodedKind: "hours",
     description: "Station filter-tray hours — ConsumableRuntime.sta_filter_tray (DP 168, Raw protobuf).",
   },
-  /**
-   * Hours run since the last maintenance of the side brush.
-   */
-  sideBrushMaintenanceHours: {
-    readsFrom: "sideBrushHours",
-    type: "number",
-    unit: "h",
-    kind: "hours",
-    decode: (raw, codec) =>
-      decodeConsumableHours(
-        raw as ParamValue | undefined,
-        codec,
-        CONSUMABLE_FIELD.MAINTENANCE,
-        MAINTENANCE_FIELD.SIDE_BRUSH,
-      ),
-    decodedKind: "hours",
-    description:
-      "Side-brush hours since maintenance — ConsumableRuntime.maintenance.side_brush (DP 168, Raw protobuf).",
-    available: listsMaintenance("side_brush"),
-  },
-  /**
-   * Hours run since the last maintenance of the rolling brush.
-   */
-  rollingBrushMaintenanceHours: {
-    readsFrom: "sideBrushHours",
-    type: "number",
-    unit: "h",
-    kind: "hours",
-    decode: (raw, codec) =>
-      decodeConsumableHours(
-        raw as ParamValue | undefined,
-        codec,
-        CONSUMABLE_FIELD.MAINTENANCE,
-        MAINTENANCE_FIELD.ROLLING_BRUSH,
-      ),
-    decodedKind: "hours",
-    description:
-      "Rolling-brush hours since maintenance — ConsumableRuntime.maintenance.rolling_brush (DP 168, Raw protobuf).",
-    available: listsMaintenance("rolling_brush"),
-  },
-  /**
-   * Hours run since the last maintenance of the filter mesh.
-   */
-  filterMaintenanceHours: {
-    readsFrom: "sideBrushHours",
-    type: "number",
-    unit: "h",
-    kind: "hours",
-    decode: (raw, codec) =>
-      decodeConsumableHours(
-        raw as ParamValue | undefined,
-        codec,
-        CONSUMABLE_FIELD.MAINTENANCE,
-        MAINTENANCE_FIELD.FILTER_MESH,
-      ),
-    decodedKind: "hours",
-    description: "Filter hours since maintenance — ConsumableRuntime.maintenance.filter_mesh (DP 168, Raw protobuf).",
-    available: listsMaintenance("filter_mesh"),
-  },
-  /**
-   * Hours run since the last maintenance of the sensors.
-   */
-  sensorMaintenanceHours: {
-    readsFrom: "sideBrushHours",
-    type: "number",
-    unit: "h",
-    kind: "hours",
-    decode: (raw, codec) =>
-      decodeConsumableHours(
-        raw as ParamValue | undefined,
-        codec,
-        CONSUMABLE_FIELD.MAINTENANCE,
-        MAINTENANCE_FIELD.SENSOR,
-      ),
-    decodedKind: "hours",
-    description: "Sensor hours since maintenance — ConsumableRuntime.maintenance.sensor (DP 168, Raw protobuf).",
-    available: listsMaintenance("sensor"),
-  },
-  /**
-   * Hours run since the last maintenance of the robot's own dirty-water basin.
-   */
-  robDirtyWaterBasinMaintenanceHours: {
-    readsFrom: "sideBrushHours",
-    type: "number",
-    unit: "h",
-    kind: "hours",
-    decode: (raw, codec) =>
-      decodeConsumableHours(
-        raw as ParamValue | undefined,
-        codec,
-        CONSUMABLE_FIELD.MAINTENANCE,
-        MAINTENANCE_FIELD.ROB_DIRTY_WATER_BASIN,
-      ),
-    decodedKind: "hours",
-    description:
-      "Robot dirty-water-basin hours since maintenance — ConsumableRuntime.maintenance.rob_dirty_water_basin (DP 168, Raw protobuf).",
-    available: listsMaintenance("rob_dirty_water_basin"),
-  },
-  /**
-   * Hours run since the last maintenance of the station's filter tray.
-   */
-  staFilterTrayMaintenanceHours: {
-    readsFrom: "sideBrushHours",
-    type: "number",
-    unit: "h",
-    kind: "hours",
-    decode: (raw, codec) =>
-      decodeConsumableHours(
-        raw as ParamValue | undefined,
-        codec,
-        CONSUMABLE_FIELD.MAINTENANCE,
-        MAINTENANCE_FIELD.STA_FILTER_TRAY,
-      ),
-    decodedKind: "hours",
-    description:
-      "Station filter-tray hours since maintenance — ConsumableRuntime.maintenance.sta_filter_tray (DP 168, Raw protobuf).",
-    available: listsMaintenance("sta_filter_tray"),
-  },
+  /** Hours run since the last maintenance of the side brush. */
+  sideBrushMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.SIDE_BRUSH, "side_brush", "Side-brush"),
+  /** Hours run since the last maintenance of the rolling brush. */
+  rollingBrushMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.ROLLING_BRUSH, "rolling_brush", "Rolling-brush"),
+  /** Hours run since the last maintenance of the filter mesh. */
+  filterMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.FILTER_MESH, "filter_mesh", "Filter"),
+  /** Hours run since the last maintenance of the sensors. */
+  sensorMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.SENSOR, "sensor", "Sensor"),
+  /** Hours run since the last maintenance of the roller mop cloth. */
+  rollerMopClothMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.ROLLER_MOP_CLOTH,
+    "roller_mop_cloth",
+    "Roller-mop-cloth",
+  ),
+  /** Hours run since the last maintenance of the dust bag. */
+  dustBagMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.DUSTBAG, "dustbag", "Dust-bag"),
+  /** Hours run since the last maintenance of the swivel wheel. */
+  swivelWheelMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.SWIVEL_WHEEL, "swivel_wheel", "Swivel-wheel"),
+  /** Hours run since the last maintenance of the station's filter tray. */
+  staFilterTrayMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.STA_FILTER_TRAY,
+    "sta_filter_tray",
+    "Station filter-tray",
+  ),
+  /** Hours run since the last maintenance of the station's clean tray. */
+  staCleanTrayMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.STA_CLEAN_TRAY,
+    "sta_clean_tray",
+    "Station clean-tray",
+  ),
+  /** Hours run since the last maintenance of the mid-drum mop wiper. */
+  midDrumMopWiperMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.MID_DRUM_MOP_WIPER,
+    "mid_drum_mop_wiper",
+    "Mid-drum-mop-wiper",
+  ),
+  /** Hours run since the last maintenance of the dirty-water reservoir filter. */
+  dirtyWaterReservoirFilterMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.DIRTY_WATER_RESERVOIR_FILTER,
+    "dirty_water_reservoir_filter",
+    "Dirty-water-reservoir-filter",
+  ),
+  /** Hours run since the last maintenance of the mop. */
+  mopMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.MOP, "mop", "Mop"),
+  /** Hours run since the last maintenance of the dirty-water reservoir. */
+  dirtyWaterReservoirMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.DIRTY_WATER_RESERVOIR,
+    "dirty_water_reservoir",
+    "Dirty-water-reservoir",
+  ),
+  /** Hours run since the last maintenance of the robot's own dirty-water basin. */
+  robDirtyWaterBasinMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.ROB_DIRTY_WATER_BASIN,
+    "rob_dirty_water_basin",
+    "Robot dirty-water-basin",
+  ),
   /**
    * Do-not-disturb — when on, the robot suppresses its voice announcements.
    *
