@@ -2159,7 +2159,8 @@ export class EufyMega extends EventEmitter {
   }
 
   /**
-   * A station's storage report, read over P2P for a HomeBase 3 or RTC for a T8N00.
+   * A station's storage report, read over P2P for a HomeBase 3 or RTC for a T8N00. An attached
+   * camera's serial resolves to its station.
    *
    * Rejects on an unknown or unsupported station, a missing account or route, a station that cannot
    * be reached, a refused report or a reply that does not arrive in time.
@@ -2170,8 +2171,7 @@ export class EufyMega extends EventEmitter {
     if (!model || !STORAGE_REPORT_MODELS.has(model))
       throw new Error(`readStationStorage: ${station} is not a T8030 or T8N00`);
     if (model === "T8N00") {
-      if (station !== stationSn || route?.stationSn !== station)
-        throw new Error(`readStationStorage: no RTC route for ${stationSn}`);
+      if (route?.stationSn !== station) throw new Error(`readStationStorage: no RTC route for ${station}`);
       return parseStationStorage(await this.rtc.readStorageInfo(route, opts));
     }
     await this.p2p.ensureStation(station, opts.signal);

@@ -15,6 +15,7 @@ const T9000 = "T9000P0000000001";
 const CAMERA = "T8000P0000000002";
 const HB3 = "T8030P0000000003";
 const NVR = "T8N00P0000000000";
+const NVR_CAMERA = "T8E00-test";
 const HDD = {
   disk_size_1024: 953869,
   video_size: 899752,
@@ -63,6 +64,7 @@ function harness(
     { sn: T9000, model: "T9000", raw: { device_type: DeviceType.STATION_9000, ...member, ...RTC_INPUTS } },
     { sn: CAMERA, model: "T8425", stationSn: T9000, raw: { parent_sn: T9000, device_channel: 2 } },
     { sn: NVR, model: "T8N00", raw: { device_type: DeviceType.NVR_S4_MAX, ...member, ...RTC_INPUTS } },
+    { sn: NVR_CAMERA, model: "T8E00", stationSn: NVR, raw: { parent_sn: NVR, device_channel: 0 } },
     { sn: HB3, model: "T8030", raw: { device_type: DeviceType.HB3, ...member } },
   ]);
   vi.spyOn(internals.registry, "thingsOf").mockImplementation((sn) =>
@@ -80,7 +82,7 @@ function harness(
   const rtcImage = vi.spyOn(internals.rtc as { readImage: () => Promise<Buffer> }, "readImage").mockResolvedValue(JPEG);
   const rtcStorage = vi.spyOn(internals.rtc, "readStorageInfo").mockResolvedValue(STORAGE);
   internals.p2p = {
-    stationKeyOf: (sn: string) => (sn === CAMERA ? T9000 : sn),
+    stationKeyOf: (sn: string) => (sn === CAMERA ? T9000 : sn === NVR_CAMERA ? NVR : sn),
     ensureStation: async () => undefined,
     getSessions: () => new Map(session ? [HUB, HB3].map((sn) => [sn, session]) : []),
   };
@@ -197,10 +199,10 @@ describe("readStationStorage", () => {
     expect(readStorageInfo).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", timeoutMs: 500 });
   });
 
-  it("reads a T8N00 on its RTC route and passes the cancellation signal and deadline through", async () => {
+  it.each([NVR, NVR_CAMERA])("reads the T8N00 storage for %s on the recorder route", async (sn) => {
     const { eufy, rtcStorage, readStorageInfo } = harness();
     const opts = { timeoutMs: 500, signal: new AbortController().signal };
-    expect(await eufy.readStationStorage(NVR, opts)).toMatchObject({
+    expect(await eufy.readStationStorage(sn, opts)).toMatchObject({
       drive: { sizeMiB: HDD.disk_size_1024, videoUsedMiB: HDD.video_used },
       driveStatus: 1,
     });
@@ -214,6 +216,7 @@ describe("readStationStorage", () => {
   it("refuses a T8N00 with no RTC route and other RTC station models", async () => {
     const { eufy, rtcStorage, readStorageInfo } = harness({ noRtc: true });
     await expect(eufy.readStationStorage(NVR)).rejects.toThrow("no RTC route");
+    await expect(eufy.readStationStorage(NVR_CAMERA)).rejects.toThrow(`no RTC route for ${NVR}`);
     await expect(eufy.readStationStorage(T9000)).rejects.toThrow("is not a T8030 or T8N00");
     expect(rtcStorage).not.toHaveBeenCalled();
     expect(readStorageInfo).not.toHaveBeenCalled();
