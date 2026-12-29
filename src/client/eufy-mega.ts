@@ -1225,8 +1225,8 @@ export class EufyMega extends EventEmitter {
    * The RTC media of a device on an RTC route: the station's own on channel 0 unless its record states one, an
    * attached camera's when its `device_channel` resolves back to it on the station; `undefined` otherwise. Its view
    * starts and stops with the bundle's RTC player frames for its product under the station ({@link rtcLiveFrames}), its
-   * lenses those its param 9240 lists ({@link lensIds}). A query goes where the device's `1350` does, which is P2P for
-   * a T8223 or T8224 behind a station that lists sub-devices.
+   * lenses those its param 9240 lists ({@link lensIds}). A query goes where the device's `1350` or `1700` does, which
+   * is P2P for a T8223 or T8224 behind a station that lists sub-devices.
    */
   private rtcMediaFor(sn: string): MediaProvider | undefined {
     const route = this.rtcRouteFor(sn, "live");
@@ -1249,6 +1249,12 @@ export class EufyMega extends EventEmitter {
       p2pQuery: (subCmd, opts) => {
         const query = this.rtcRouteFor(sn, { cmd: 1350, sub: subCmd, channel });
         return query ? this.rtc.query(query, channel, subCmd, opts) : this.p2p.p2pQuery(sn, subCmd, opts);
+      },
+      p2pControlQuery: (param, data, opts) => {
+        const query = this.rtcRouteFor(sn, { cmd: 1700, sub: param, channel });
+        return query
+          ? this.rtc.controlQuery(query, channel, param, data, opts)
+          : this.p2p.p2pControlQuery(sn, param, data, opts);
       },
     };
   }
