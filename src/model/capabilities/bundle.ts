@@ -171,10 +171,14 @@ type Messages = Readonly<Record<string, readonly (readonly [number, string, stri
 type QualityTake = "mode_0" | "mode_1" | { ui: string };
 /**
  * A config's mode: `cur_mode` is `mode_0` when the config's `cur_mode` is 0 or 1, else `mode_1`; a table
- * takes it by the config's `cur_mode`, else `otherwise`.
+ * takes it by the config's `cur_mode`, else `otherwise`. `cur_mode_or_app` takes `app_video_quality` if the mode is absent.
  */
 type QualityMode =
-  "cur_mode" | "mode_0" | "mode_1" | { cur_mode: Readonly<Record<string, QualityTake>>; otherwise: QualityTake };
+  | "cur_mode"
+  | "cur_mode_or_app"
+  | "mode_0"
+  | "mode_1"
+  | { cur_mode: Readonly<Record<string, QualityTake>>; otherwise: QualityTake };
 /** A mode, or picked by what `param` reports: `absent` unreported, else `modes[int]`, else `otherwise`. */
 type QualitySelect =
   | QualityMode
@@ -832,8 +836,11 @@ export function qualityOf(
         : (select.modes[intOf(by)] ?? select.otherwise)
       : select;
   let take: QualityTake;
-  if (mode === "cur_mode") {
-    if (!("cur_mode" in cfg)) return undefined;
+  if (mode === "cur_mode" || mode === "cur_mode_or_app") {
+    if (!("cur_mode" in cfg)) {
+      const tier = cfg.app_video_quality;
+      return mode === "cur_mode_or_app" && typeof tier === "number" ? tier : undefined;
+    }
     take = [0, 1].includes(Number(cfg.cur_mode)) ? "mode_0" : "mode_1";
   } else take = typeof mode === "object" ? (mode.cur_mode[intOf(cfg.cur_mode)] ?? mode.otherwise) : mode;
   return typeof take === "object" ? take : Number(objectOf(cfg[take])?.quality ?? 0);
