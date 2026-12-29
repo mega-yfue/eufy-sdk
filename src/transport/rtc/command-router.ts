@@ -31,7 +31,6 @@ import {
   CommandResultError,
   LiveSnapshotUnavailableError,
   type Command,
-  type StationHistoryQuery,
   type TalkbackHandle,
   type AacEncoder,
   type MediaProvider,
@@ -60,10 +59,9 @@ import {
   CMD_DATABASE_IMAGE,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
-  recordDateQuery,
-  recordDayRange,
   fullTableQuery,
   STORAGE_INFO_QUERY,
+  readRecordDay,
 } from "../p2p/database-wire.js";
 import { openReadableFromConsumer } from "../p2p/readable-egress.js";
 import { SharedLiveSource, attachUnlessAborted, type Consumer } from "../p2p/shared-live-source.js";
@@ -312,36 +310,37 @@ export class RtcCommandRouter {
    * Query one on-station table and answer its rows: inner `{cmd: 1306, payload: {cmd: 10000, table, payload,
    * transaction}}`, answered by the notify echoing `transaction`. Rejects with the station's `msg` on a non-zero
    * `mIntRet`, when `signal` aborts, and when `timeoutMs` (default {@link DB_TABLE_TIMEOUT_MS}) passes.
-   *
-   * A bounded history page also matches the command and table. A day uses 10006 with the next day as
-   * its upper bound. A cursor uses 10000 with the last page's oldest id as its inclusive boundary.
    */
   readTable(
     route: RtcRoute,
     table: string,
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
-    page?: StationHistoryQuery,
+  ): Promise<unknown[]> {
+    return this.readDatabase(route, table, DB_QUERY.FULL_TABLE, fullTableQuery(), opts);
+  }
+
+  /** One station-local day of recording rows over the data channel, one timeout per page. */
+  readRecordDay(
+    route: RtcRoute,
+    day: string,
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<unknown[]> {
+    return readRecordDay(day, (table, cmd, query) => this.readDatabase(route, table, cmd, query, opts));
+  }
+
+  /** A table or one page, matched by the station's echoed transaction. */
+  private readDatabase(
+    route: RtcRoute,
+    table: string,
+    cmd: number,
+    query: Record<string, unknown>,
+    opts: { timeoutMs?: number; signal?: AbortSignal },
   ): Promise<unknown[]> {
     this.lastTransaction = Math.max(Date.now(), this.lastTransaction + 1);
     const transaction = String(this.lastTransaction);
-    if (page && table !== "history_record_info") throw new Error("rtc: only recording history supports pages");
-    let query = fullTableQuery(page?.limit);
-    if (page?.beforeId !== undefined) query.start_id = page.beforeId;
-    if (page?.day !== undefined) {
-      const { dayStart, start, next } = recordDayRange(page.day);
-      if (new Date(start).toISOString().slice(0, 10) !== dayStart || next.length !== 8)
-        throw new RangeError("rtc: invalid recording day");
-      query = { ...recordDateQuery(page.limit, page.day, next), device_info: [], res_unzip: 1 };
-    }
-    const cmd = page?.day === undefined ? DB_QUERY.FULL_TABLE : CommandType.CMD_DATABASE_QUERY_BY_DATE;
     const payload = { cmd, table, payload: query, transaction };
     return this.readJson(route, CMD_DATABASE, payload, opts, (body) => {
-      if (String(body?.transaction) !== transaction) return undefined;
-      if (page) {
-        if (body.cmd !== payload.cmd || body.table !== table || typeof body.mIntRet !== "number") return undefined;
-        if (body.mIntRet === 0 && Array.isArray(body.data) && body.data.length > page.limit)
-          throw new Error("rtc: history page exceeds the requested limit");
-      }
+      if (String(body.transaction) !== transaction) return undefined;
       if (typeof body.mIntRet === "number" && body.mIntRet !== 0)
         throw new Error(`rtc: ${route.stationSn} refused ${table}: ${body.msg ?? body.mIntRet} (${body.mIntRet})`);
       if (body.data === "") return [];

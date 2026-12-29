@@ -27,8 +27,6 @@ import { VacuumMapStore } from "../model/index.js";
 import { type P2PSession, type P2PFrame } from "../transport/p2p/p2p-session.js";
 import { P2PCommandRouter } from "../transport/p2p/command-router.js";
 import { RtcCommandRouter, type RtcRoute } from "../transport/rtc/command-router.js";
-import { abortable } from "../transport/abortable.js";
-import { DB_TABLE_TIMEOUT_MS } from "../transport/p2p/database-wire.js";
 import { jpegGeometry } from "../transport/p2p/media.js";
 import type { PowerTier } from "../transport/p2p/session-manager.js";
 import { MqttCommandRouter, parseFf09Notify } from "../transport/mqtt/command-router.js";
@@ -56,7 +54,6 @@ import type { CommandContext } from "../model/capabilities/types.js";
 import { CapabilityNotSupportedError } from "../model/capabilities/types.js";
 import { type DpCatalog, EMPTY_DP_CATALOG, parseDpCatalog } from "../model/capabilities/dp-catalog.js";
 import { type CleanRecordPage, EMPTY_CLEAN_RECORD_PAGE, parseCleanRecords } from "../model/clean-records.js";
-import { parseStationHistoryPage, type StationHistoryPage } from "../model/station-history.js";
 import { parseStationStorage, type StationStorage } from "../model/station-storage.js";
 import {
   commandCompletion,
@@ -66,7 +63,6 @@ import {
   LiveSnapshotUnavailableError,
   StationUnreachableError,
   type Command,
-  type StationHistoryQuery,
   type CommandSink,
   type DeviceUserDirectory,
   type Ff09SettingsReader,
@@ -2204,67 +2200,38 @@ export class EufyMega extends EventEmitter {
 
   /**
    * The rows a station's `history_record_info` table holds for one `day` (`yyyyMMdd`, station-local), read
-   * over its P2P session page by page. {@link readStationTable} answers that table's current day only.
+   * page by page over the station's transport. On RTC only rows for currently attached cameras are returned.
    *
    * Read on a station whose product description names inner cmd 10011 in `query_event_list_cmd`, as the app
    * picks this read. A row at either end can belong to the neighbouring day. `opts.timeoutMs` bounds each
-   * page's reply; `opts.signal` ends the whole read. Rejects as {@link readStationTable} does, on a station on
-   * an RTC route, on a station whose description does not name 10011, and on a page that does not move back.
+   * page's reply and `opts.signal` ends the whole read. Rejects as {@link readStationTable} does, on a station
+   * whose description does not name 10011, and on a page that does not move back.
    */
   async readStationHistory(stationSn: string, day: string, opts: StationReadOptions = {}): Promise<unknown[]> {
     const { station, accountId, route } = await this.stationReadTarget("readStationHistory", stationSn);
-    if (route) throw new Error(`readStationHistory: ${station} is an RTC station; its history is not read by day here`);
     if (this.registry.thingDefault(station, "query_event_list_cmd") !== "10011")
       throw new Error(`readStationHistory: ${station} does not read its history with cmd 10011`);
+    if (route) {
+      const rows = await this.rtc.readRecordDay(route, day, opts);
+      const cameras = new Set(
+        this.registry
+          .list()
+          .filter((d) => d.stationSn === station && d.sn !== station)
+          .map((d) => d.sn),
+      );
+      return rows.filter((row) => {
+        const record = row as { station_sn?: unknown; device_sn?: unknown } | null;
+        return (
+          typeof record?.device_sn === "string" &&
+          cameras.has(record.device_sn) &&
+          (record.station_sn === undefined || record.station_sn === station)
+        );
+      });
+    }
     await this.p2p.ensureStation(station, opts.signal);
     const session = this.p2p.getSessions().get(station);
     if (!session) throw new Error(`readStationHistory: no P2P session for ${station}`);
     return session.readRecordDay({ accountId, day, ...opts });
-  }
-
-  /**
-   * One page of a T8N00 recorder's history. The limit is 1–800 rows, including any repeated
-   * boundary. Either request records older than `beforeId` or select one station-local `day`
-   * (`yyyyMMdd`). A dated page is a single sample with no continuation. Without either selector
-   * the page starts at the newest record. The timeout covers discovery, connection and reply.
-   */
-  async readStationHistoryPage(
-    stationSn: string,
-    opts: StationReadOptions & StationHistoryQuery,
-  ): Promise<StationHistoryPage> {
-    const { limit, beforeId, day, timeoutMs = DB_TABLE_TIMEOUT_MS } = opts;
-    if (!Number.isInteger(limit) || limit < 1 || limit > 800)
-      throw new RangeError("readStationHistoryPage: expected a limit from 1 to 800");
-    if (beforeId !== undefined && (!Number.isSafeInteger(beforeId) || beforeId <= 0 || day !== undefined))
-      throw new RangeError("readStationHistoryPage: expected a positive cursor without a day");
-    if (day !== undefined && (typeof day !== "string" || !/^\d{8}$/.test(day)))
-      throw new RangeError("readStationHistoryPage: invalid day");
-    if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
-      throw new RangeError("readStationHistoryPage: invalid timeout");
-    const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
-    signal.throwIfAborted();
-    const epoch = this.realtimeEpoch;
-    const user = this.mega.auth?.userId;
-    if (!user) throw new Error("readStationHistoryPage: login() first");
-    const checkRead = () => {
-      signal.throwIfAborted();
-      if (this.realtimeEpoch !== epoch || this.mega.auth?.userId !== user)
-        throw new Error("readStationHistoryPage: login changed");
-    };
-    const { station, route } = await abortable(this.stationReadTarget("readStationHistoryPage", stationSn), signal);
-    checkRead();
-    if (station !== stationSn || route?.stationSn !== station || this.stationOf(station).station?.model !== "T8N00")
-      throw new Error("readStationHistoryPage: expected a T8N00 on an RTC route");
-    const page = { limit, beforeId, day };
-    const rows = await this.rtc.readTable(route, "history_record_info", { signal, timeoutMs }, page);
-    checkRead();
-    const cameras = new Set(
-      this.registry
-        .list()
-        .filter((d) => d.stationSn === station && d.sn !== station)
-        .map((d) => d.sn),
-    );
-    return parseStationHistoryPage(rows, station, cameras, page);
   }
 
   /**

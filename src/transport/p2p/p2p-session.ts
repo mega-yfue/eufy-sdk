@@ -75,11 +75,9 @@ import { noopLogger, type Logger } from "../../core/logger.js";
 import {
   CMD_DATABASE,
   CMD_DATABASE_IMAGE,
-  DB_DAY_PAGE_ROWS,
+  readRecordDay,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
-  recordDateQuery,
-  recordDayRange,
   fullTableQuery,
   STORAGE_INFO_QUERY,
 } from "./database-wire.js";
@@ -1657,7 +1655,18 @@ export class P2PSession extends EventEmitter {
     return this.readDatabase("history_record_info", {
       accountId: opts.accountId,
       innerCmd: DB_QUERY.QUERY_LOCAL,
-      query: recordDateQuery(opts.count ?? 20, opts.startDate, opts.endDate, opts.startTime),
+      query: {
+        count: opts.count ?? 20,
+        start_date: opts.startDate,
+        end_date: opts.endDate,
+        start_time: opts.startTime ?? "0",
+        event_type: 0,
+        ai_type: 0,
+        storage_cloud: -1,
+        trigger_type: 0,
+        detection_type: 0,
+        flag: 0,
+      },
     });
   }
 
@@ -1679,36 +1688,9 @@ export class P2PSession extends EventEmitter {
     signal?: AbortSignal;
   }): Promise<unknown[]> {
     const { accountId, day, timeoutMs, signal } = opts;
-    const { dayStart, next } = recordDayRange(day);
-    const rows: unknown[] = [];
-    const seen = new Set<number>();
-    let startId = 0;
-    for (;;) {
-      const groups = (await this.readDatabase("history_record_info", {
-        accountId,
-        innerCmd: DB_QUERY.COMBINATION_WITH_AI,
-        query: { ...fullTableQuery(DB_DAY_PAGE_ROWS), start_date: day, end_date: next, start_id: startId },
-        timeoutMs,
-        signal,
-      })) as { table_name?: string; payload?: { record_id?: unknown; start_time?: unknown }[] }[];
-      const got = groups.flatMap((group) =>
-        group?.table_name === "history_record_info" && Array.isArray(group.payload) ? group.payload : [],
-      );
-      let oldestId = Infinity;
-      let reachedDayBefore = false;
-      for (const row of got) {
-        const id = Number(row.record_id);
-        if (id > 0) oldestId = Math.min(oldestId, id);
-        if (typeof row.start_time === "string" && row.start_time && row.start_time < dayStart) reachedDayBefore = true;
-        if (id > 0 && seen.has(id)) continue;
-        seen.add(id);
-        rows.push(row);
-      }
-      if (got.length < DB_DAY_PAGE_ROWS || reachedDayBefore) return rows;
-      if (oldestId === Infinity || (startId && oldestId >= startId))
-        throw new Error(`readRecordDay: history_record_info page from record ${startId} did not move back`);
-      startId = oldestId;
-    }
+    return readRecordDay(day, (table, innerCmd, query) =>
+      this.readDatabase(table, { accountId, innerCmd, query, timeoutMs, signal }),
+    );
   }
 
   /**

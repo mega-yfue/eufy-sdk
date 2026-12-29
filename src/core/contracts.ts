@@ -186,16 +186,6 @@ export class CommandResultError extends Error {
   }
 }
 
-/** One page of a station's recording history. The two selectors are mutually exclusive. */
-export interface StationHistoryQuery {
-  /** Maximum number of rows requested, including any repeated boundary. */
-  readonly limit: number;
-  /** Only records older than this id. */
-  readonly beforeId?: number;
-  /** A single station-local calendar day (`yyyyMMdd`). */
-  readonly day?: string;
-}
-
 /**
  * Why {@link MediaProvider.downloadRecording} returned no recording.
  *

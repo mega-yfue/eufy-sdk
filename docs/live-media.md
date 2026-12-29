@@ -494,27 +494,13 @@ try {
 }
 ```
 
-### T8N00 recording history
+### A station's recording history
 
-A T8N00 answers one page at a time. Use the recorder's serial. Each page includes known attached
-cameras, so check `device_sn` on each row when looking for one camera. The limit applies before
-filtering. A full page can miss a quieter camera entirely.
-
-```ts
-const recorder = "T8N00P0000000000";
-const signal = AbortSignal.timeout(8000);
-const recent = await eufy.readStationHistoryPage(recorder, { limit: 50, signal });
-if (recent.nextBeforeId !== undefined) {
-  const older = await eufy.readStationHistoryPage(recorder, { limit: 200, beforeId: recent.nextBeforeId, signal });
-  console.log(older.rows.length);
-}
-```
-
-A cursor excludes the repeated boundary record. A short page or a page that cannot advance has
-no next cursor. To sample one recorder-local day, pass `day: "20260410"` in place of `beforeId`.
-A day has no cursor. If `limitReached` is true, a larger sample (up to 800) replaces the smaller
-one. Missing rows in a sample cannot establish that a camera made no recordings. This read
-retrieves metadata only.
+Use `eufy.readStationHistory(stationSn, "20260410", { signal })` on a station whose description
+selects the day query. The date is local to the station. It reads pages of 50 records over P2P or RTC,
+including a repeated boundary once. A neighbouring day can contribute a row. On RTC, recordings
+from a removed camera still advance the page but are omitted from the result. Each page has its
+own timeout. Pass an abort signal to bound the entire read.
 
 ## Talkback — audio the other way
 

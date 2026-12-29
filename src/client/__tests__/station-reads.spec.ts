@@ -47,7 +47,12 @@ function harness(
       thingsOf: (sn: string) => unknown;
       thingDefault: (sn: string, identifier: string) => string | undefined;
     };
-    rtc: { readTable: unknown; readImage: unknown; readStorageInfo: () => Promise<unknown> };
+    rtc: {
+      readTable: unknown;
+      readImage: unknown;
+      readStorageInfo: () => Promise<unknown>;
+      readRecordDay: () => Promise<unknown[]>;
+    };
     p2p: {
       stationKeyOf: (sn: string) => string;
       ensureStation: (sn: string, signal?: AbortSignal) => Promise<void>;
@@ -60,7 +65,6 @@ function harness(
       ? {}
       : { member: opts.member ?? { admin_user_id: "ADMIN-0000", member_user_id: "MEMBER-0000", member_type: 1 } };
   vi.spyOn(internals.registry, "list").mockReturnValue([
-    { sn: "camera", model: "T8E00", stationSn: NVR, raw: { parent_sn: NVR, device_channel: 1 } },
     { sn: HUB, model: "T8010", raw: { device_type: DeviceType.STATION, ...member } },
     { sn: T9000, model: "T9000", raw: { device_type: DeviceType.STATION_9000, ...member, ...RTC_INPUTS } },
     { sn: CAMERA, model: "T8425", stationSn: T9000, raw: { parent_sn: T9000, device_channel: 2 } },
@@ -80,6 +84,7 @@ function harness(
   const rtcTable = vi
     .spyOn(internals.rtc as { readTable: () => Promise<unknown[]> }, "readTable")
     .mockResolvedValue(ROWS);
+  const rtcDay = vi.spyOn(internals.rtc, "readRecordDay").mockResolvedValue(ROWS);
   const rtcImage = vi.spyOn(internals.rtc as { readImage: () => Promise<Buffer> }, "readImage").mockResolvedValue(JPEG);
   const rtcStorage = vi.spyOn(internals.rtc, "readStorageInfo").mockResolvedValue(STORAGE);
   internals.p2p = {
@@ -87,7 +92,7 @@ function harness(
     ensureStation: async () => undefined,
     getSessions: () => new Map(session ? [HUB, HB3].map((sn) => [sn, session]) : []),
   };
-  return { eufy, readDatabase, readStorageInfo, readRecordDay, rtcTable, rtcImage, rtcStorage };
+  return { eufy, readDatabase, readStorageInfo, readRecordDay, rtcTable, rtcImage, rtcStorage, rtcDay };
 }
 
 describe("readStationTable", () => {
@@ -150,123 +155,25 @@ describe("readStationHistory", () => {
     expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", signal });
   });
 
-  it("refuses an RTC station, a station whose description does not name cmd 10011, and one with no session", async () => {
-    const { eufy, readRecordDay, rtcTable } = harness();
-    await expect(eufy.readStationHistory(T9000, "20260410")).rejects.toThrow(/is an RTC station/);
+  it("reads the same day over RTC when the description names cmd 10011", async () => {
+    const { eufy, rtcDay, readRecordDay } = harness();
+    rtcDay.mockResolvedValueOnce([...ROWS, { device_sn: "removed" }, { device_sn: CAMERA, station_sn: HUB }]);
+    const signal = new AbortController().signal;
+    expect(await eufy.readStationHistory(T9000, "20260410", { signal, timeoutMs: 500 })).toEqual(ROWS);
+    expect(rtcDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stationSn: T9000 }), "20260410", {
+      signal,
+      timeoutMs: 500,
+    });
+    expect(readRecordDay).not.toHaveBeenCalled();
+  });
+
+  it("refuses a station whose description does not name cmd 10011 and one with no session", async () => {
+    const { eufy, readRecordDay, rtcDay } = harness();
     await expect(eufy.readStationHistory(HUB, "20260410")).rejects.toThrow(/does not read its history with cmd 10011/);
     const { eufy: sessionless } = harness({ session: null });
     await expect(sessionless.readStationHistory(HB3, "20260410")).rejects.toThrow(/no P2P session/);
     expect(readRecordDay).not.toHaveBeenCalled();
-    expect(rtcTable).not.toHaveBeenCalled();
-  });
-});
-
-describe("readStationHistoryPage", () => {
-  const row = { station_sn: NVR, device_sn: "camera", record_id: 9, start_time: "2026-04-10 12:00:00" };
-
-  it("advances a full page only past valid, strictly older records of attached cameras", async () => {
-    const { eufy, rtcTable } = harness();
-    const older = { ...row, record_id: "7" };
-    const rows = [
-      { ...row, record_id: 10 },
-      { payload: older },
-      row,
-      { ...row, station_sn: T9000, record_id: 2 },
-      { ...row, device_sn: CAMERA, record_id: 3 },
-      { ...row, record_id: "4.0" },
-      { ...row, record_id: true },
-      null,
-    ];
-    rtcTable.mockResolvedValueOnce(rows);
-    expect(await eufy.readStationHistoryPage(NVR, { limit: rows.length, beforeId: 10 })).toEqual({
-      rows: [older, row],
-      limitReached: true,
-      nextBeforeId: 7,
-    });
-    expect(rtcTable).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ stationSn: NVR, adminUserId: "ADMIN-0000", attached: false }),
-      "history_record_info",
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-      { limit: rows.length, beforeId: 10 },
-    );
-  });
-
-  it("keeps day samples separate and never offers a cursor for a short, dated or stalled page", async () => {
-    const { eufy, rtcTable } = harness();
-    rtcTable
-      .mockResolvedValueOnce([
-        row,
-        { ...row, start_time: "2026-04-11 00:00:00" },
-        { ...row, start_time: "2026-04-10 25:00:00" },
-      ])
-      .mockResolvedValueOnce([row])
-      .mockResolvedValueOnce([row, { ...row, record_id: 10 }])
-      .mockResolvedValueOnce([row, { ...row, record_id: 1 }]);
-    expect(await eufy.readStationHistoryPage(NVR, { day: "20260410", limit: 3 })).toEqual({
-      rows: [row],
-      limitReached: true,
-    });
-    expect(await eufy.readStationHistoryPage(NVR, { limit: 2 })).toEqual({ rows: [row], limitReached: false });
-    expect(await eufy.readStationHistoryPage(NVR, { limit: 2, beforeId: 9 })).toEqual({ rows: [], limitReached: true });
-    expect((await eufy.readStationHistoryPage(NVR, { limit: 2 })).nextBeforeId).toBeUndefined();
-    expect(rtcTable).toHaveBeenCalledTimes(4);
-  });
-
-  it("refuses unsupported or missing RTC routes without a whole-table or P2P read", async () => {
-    const { eufy, rtcTable, readDatabase, readRecordDay } = harness({ noRtc: true });
-    for (const sn of [NVR, T9000, HB3, CAMERA])
-      await expect(eufy.readStationHistoryPage(sn, { limit: 50 })).rejects.toThrow(/T8N00/);
-    const { eufy: signedOut } = harness({ signedOut: true });
-    await expect(signedOut.readStationHistoryPage(NVR, { limit: 50 })).rejects.toThrow(/login/);
-    expect(rtcTable).not.toHaveBeenCalled();
-    expect(readDatabase).not.toHaveBeenCalled();
-    expect(readRecordDay).not.toHaveBeenCalled();
-  });
-
-  it("rejects invalid limits, clocks and cursors without a read", async () => {
-    const { eufy, rtcTable } = harness();
-    for (const opts of [
-      { limit: 0 },
-      { limit: 801 },
-      { limit: 1.5 },
-      { limit: 50, timeoutMs: 0 },
-      { limit: 50, beforeId: 1.5 },
-      { limit: 50, beforeId: 0 },
-      { limit: 50, beforeId: 1, day: "20261231" },
-      { limit: 50, day: "2026-10-01" },
-    ])
-      await expect(eufy.readStationHistoryPage(NVR, opts)).rejects.toThrow(RangeError);
-    expect(rtcTable).not.toHaveBeenCalled();
-  });
-
-  it("drops a result after cancellation or a new login", async () => {
-    const { eufy, rtcTable } = harness();
-    const control = new AbortController();
-    rtcTable.mockImplementationOnce(async () => {
-      control.abort(new Error("cancelled"));
-      return [row];
-    });
-    await expect(eufy.readStationHistoryPage(NVR, { limit: 50, signal: control.signal })).rejects.toThrow("cancelled");
-    rtcTable.mockImplementationOnce(async () => {
-      (eufy as unknown as { realtimeEpoch: number }).realtimeEpoch++;
-      return [row];
-    });
-    await expect(eufy.readStationHistoryPage(NVR, { limit: 50 })).rejects.toThrow("login changed");
-  });
-
-  it("bounds discovery and abandons the read before any send", async () => {
-    const { eufy, rtcTable } = harness();
-    const control = new AbortController();
-    const lookup = vi
-      .spyOn(eufy as unknown as { stationReadTarget: () => Promise<never> }, "stationReadTarget")
-      .mockReturnValue(new Promise<never>(() => {}));
-    control.abort(new Error("cancelled"));
-    await expect(eufy.readStationHistoryPage(NVR, { limit: 50, signal: control.signal })).rejects.toThrow("cancelled");
-    expect(lookup).not.toHaveBeenCalled();
-    await expect(eufy.readStationHistoryPage(NVR, { limit: 50, timeoutMs: 15 })).rejects.toMatchObject({
-      name: "TimeoutError",
-    });
-    expect(rtcTable).not.toHaveBeenCalled();
+    expect(rtcDay).not.toHaveBeenCalled();
   });
 });
 
