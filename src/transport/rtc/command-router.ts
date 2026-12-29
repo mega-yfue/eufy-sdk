@@ -282,7 +282,8 @@ export class RtcCommandRouter {
 
   /**
    * Query one on-station table and answer its rows: inner `{cmd: 1306, payload: {cmd: 10000, table, payload,
-   * transaction}}`, answered by the notify echoing `transaction`. Rejects with the station's `msg` on a non-zero
+   * transaction}}`, answered by the notify echoing `transaction`. A successful zero-row reply echoing the command
+   * and table can carry an empty string instead of an array. Rejects with the station's `msg` on a non-zero
    * `mIntRet`, when `signal` aborts, and when `timeoutMs` (default {@link DB_TABLE_TIMEOUT_MS}) passes.
    */
   readTable(
@@ -297,6 +298,14 @@ export class RtcCommandRouter {
       if (String(body.transaction) !== transaction) return undefined;
       if (typeof body.mIntRet === "number" && body.mIntRet !== 0)
         throw new Error(`rtc: ${route.stationSn} refused ${table}: ${body.msg ?? body.mIntRet} (${body.mIntRet})`);
+      if (
+        body.data === "" &&
+        body.count === 0 &&
+        body.mIntRet === 0 &&
+        body.cmd === payload.cmd &&
+        body.table === table
+      )
+        return [];
       return Array.isArray(body.data) ? body.data : undefined;
     });
   }
