@@ -200,6 +200,80 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  describe("readStorageInfo", () => {
+    const route = { ...ROUTE, stationSn: "T8N00P0000000000", attached: false };
+    const report = { cmd: 11001, mIntRet: 0, body: { hdd_info: { parted_status: 1 } } };
+    const reply = (cmd: number, payload: unknown) => Buffer.from(JSON.stringify({ cmd, payload }) + "\0");
+
+    it("waits for a 1351 carrying both the storage command and the storage query", async () => {
+      const { router, data } = layers();
+      data.command.mockImplementation(async () => {
+        data.emit("notify", 1307, reply(1307, report), head(1307, 255));
+        data.emit("notify", 1351, Buffer.from("not json"), head(1351, 255));
+        data.emit("notify", 1351, reply(1306, { ...report, mIntRet: -1 }), head(1351, 255));
+        data.emit("notify", 1351, reply(1307, { cmd: 11002, mIntRet: -1 }), head(1351, 255));
+        data.emit("notify", 1351, reply(1307, report), head(1351, 255));
+        return u32(0);
+      });
+      await expect(router.readStorageInfo(route, { timeoutMs: 100 })).resolves.toEqual(report);
+      const payload = { cmd: 11001, version: 0, mChannel: 255 };
+      const body = { account_id: "synthetic-admin", cmd: 1307, mChannel: 255, mValue3: 0, payload };
+      expect(data.command).toHaveBeenCalledExactlyOnceWith(1350, JSON.stringify(body), 255);
+      router.close();
+    });
+
+    it.each([-1, "0", undefined])("rejects a storage result of %s", async (mIntRet) => {
+      const { router, data } = layers();
+      data.command.mockImplementation(async () => {
+        data.emit("notify", 1351, reply(1307, { ...report, mIntRet }), head(1351, 255));
+        return u32(0);
+      });
+      await expect(router.readStorageInfo(route, { timeoutMs: 100 })).rejects.toThrow("refused");
+      router.close();
+    });
+
+    it("rejects a command refusal and releases the listener when the channel closes", async () => {
+      const { router, data } = layers();
+      data.command.mockResolvedValueOnce(u32(-1));
+      await expect(router.readStorageInfo(route, { timeoutMs: 100 })).rejects.toMatchObject({ code: -1 });
+      data.command.mockImplementationOnce(async () => {
+        data.emit("close");
+        data.emit("notify", 1351, reply(1307, report), head(1351, 255));
+        return u32(0);
+      });
+      await expect(router.readStorageInfo(route, { timeoutMs: 100 })).rejects.toThrow("data channel closed");
+      expect(data.listenerCount("notify")).toBe(1);
+      router.close();
+    });
+
+    it("drops an outstanding storage reply when the station logs in again", async () => {
+      const { router, data, signal } = layers();
+      data.command.mockImplementation(async () => {
+        signal.emit("login", "contact");
+        data.emit("notify", 1351, reply(1307, report), head(1351, 255));
+        return u32(0);
+      });
+      await expect(router.readStorageInfo(route, { timeoutMs: 100 })).rejects.toThrow("login");
+      router.close();
+    });
+
+    it("cleans up the wait on cancellation and timeout and never sends an already cancelled read", async () => {
+      const { router, data } = layers();
+      const control = new AbortController();
+      const opts = { timeoutMs: 100, signal: control.signal };
+      data.command.mockImplementationOnce(async () => {
+        control.abort(new Error("cancelled"));
+        return u32(0);
+      });
+      await expect(router.readStorageInfo(route, opts)).rejects.toThrow("cancelled");
+      await expect(router.readStorageInfo(route, opts)).rejects.toThrow("cancelled");
+      expect(data.command).toHaveBeenCalledOnce();
+      await expect(router.readStorageInfo(route, { timeoutMs: 20 })).rejects.toThrow("within 20 ms");
+      expect(data.listenerCount("notify")).toBe(1);
+      router.close();
+    });
+  });
+
   it("answers a query with the payload of the 1351 notify echoing its id on the device's channel", async () => {
     const { router, data } = layers();
     const reply = (cmd: number, payload: unknown) => Buffer.from(JSON.stringify({ cmd, payload }) + "\0");
