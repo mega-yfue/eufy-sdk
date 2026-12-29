@@ -751,20 +751,47 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
-  it("refuses a second camera on a watched station, and with sessionPerCamera gives it a PM call of its own", async () => {
+  it("refuses a second camera on a watched station", async () => {
     const other: RtcLiveRoute = { ...ROUTE, cameraSn: "T8425P0000000002", channel: 4 };
-    const single = layers();
-    await single.router.mediaProviderFor(ROUTE).live();
-    await expect(single.router.mediaProviderFor(other).live()).rejects.toThrow("is serving T8425P0000000001");
-    const wall = layers(undefined, true);
-    const a = await wall.router.mediaProviderFor(ROUTE).live();
-    const b = await wall.router.mediaProviderFor(other).live();
-    expect(wall.signal.call).toHaveBeenCalledTimes(2);
-    expect(wall.signal.start).toHaveBeenCalledOnce();
+    const { router } = layers();
+    await router.mediaProviderFor(ROUTE).live();
+    await expect(router.mediaProviderFor(other).live()).rejects.toThrow("is serving T8425P0000000001");
+    router.close();
+  });
+
+  it("with sessionPerCamera runs each camera's view on a login, app id and data channel of its own", async () => {
+    const opened: { appId?: string; signal: ReturnType<typeof layers>["signal"] }[] = [];
+    const channelsOn: unknown[] = [];
+    const { data, pmIce } = layers();
+    const router = new RtcCommandRouter({
+      userId: () => "synthetic-user",
+      appId: "0123456789abcdef",
+      sessionPerCamera: true,
+      layers: {
+        signal: ({ appId }) => {
+          const { signal } = layers();
+          opened.push({ appId, signal });
+          return signal as unknown as RtcSignalClient;
+        },
+        priv1: (s) => {
+          channelsOn.push(s);
+          return data as unknown as RtcDataChannel;
+        },
+        pmIce,
+      },
+    });
+    router.keepWarm(ROUTE);
+    const a = await router.mediaProviderFor(ROUTE).live();
+    const b = await router.mediaProviderFor({ ...ROUTE, cameraSn: "T8425P0000000002", channel: 4 }).live();
+    await vi.waitFor(() => expect(channelsOn).toHaveLength(3));
+    expect(opened.map((o) => o.signal.call.mock.calls.length)).toEqual([0, 1, 1]);
+    expect(new Set(channelsOn)).toEqual(new Set(opened.map((o) => o.signal)));
+    expect(new Set(opened.map((o) => o.appId)).size).toBe(3);
+    expect(opened[0]!.appId).toBe("0123456789abcdef");
     a.stop();
     b.stop();
-    single.router.close();
-    wall.router.close();
+    router.close();
+    expect(opened.every((o) => o.signal.close.mock.calls.length === 1)).toBe(true);
   });
 
   it("refuses a live view without the start JSON", async () => {

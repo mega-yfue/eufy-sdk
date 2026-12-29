@@ -19,10 +19,10 @@
  * (`transaction`, `file`) since the notify stream carries other reports between them.
  *
  * One live view per station, as the app plays one: a second camera is refused while the first one's view has consumers.
- * With {@link RtcCommandRouterDeps.sessionPerCamera} each camera's view places a PM call of its own on the station's
- * client instead, so several cameras on one station stream at once.
+ * With {@link RtcCommandRouterDeps.sessionPerCamera} each camera's view runs on a client of its own instead, with its
+ * own login, app id and data channel, so several cameras on one station stream at once.
  */
-import { createECDH, randomInt } from "node:crypto";
+import { createECDH, createHash, randomInt } from "node:crypto";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -101,6 +101,8 @@ export interface RtcLiveRoute extends RtcRoute {
   live?: Record<"start" | "stop", RtcLiveFrame> & Partial<Record<"startTB" | "talkStart" | "talkStop", RtcLiveFrame>>;
   /** The camera's lens ids (its param 9240 sensor list, in order) when it has any: its view is the lens page. */
   sensors?: readonly number[];
+  /** Set by the router: the key of the camera's own client on the station, absent on the station's shared one. */
+  lane?: string;
 }
 
 export interface RtcCommandRouterDeps {
@@ -374,7 +376,10 @@ export class RtcCommandRouter {
   }
 
   /** Live view, a readable feed and a live still of a camera over a PM call. Recording has no wire here. */
-  mediaProviderFor(route: RtcLiveRoute): MediaProvider {
+  mediaProviderFor(camera: RtcLiveRoute): MediaProvider {
+    // A station ends a client's running view when that client starts another, so a wall gives each camera its own.
+    const lane = this.deps.sessionPerCamera && camera.attached ? `${camera.stationSn}/${camera.cameraSn}` : undefined;
+    const route = { ...camera, lane };
     return {
       live: (opts) => this.withLiveSource(route, opts ?? {}, (source) => attachUnlessAborted(source, opts?.signal)),
       openReadable: (opts) =>
@@ -417,7 +422,7 @@ export class RtcCommandRouter {
     const talk: Talkback = new Talkback(
       {
         sendFrame: (frame) => {
-          const st = this.stations.get(sn);
+          const st = this.stations.get(route.lane ?? sn);
           const sent = st && pm()?.command(this.liveCommand(route, st, frame, 0));
           if (frame !== talkStart) return;
           void (sent ?? Promise.resolve(false)).then((ok) => {
@@ -474,7 +479,7 @@ export class RtcCommandRouter {
   close(): void {
     for (const live of this.lives.values()) live.source.dispose();
     this.lives.clear();
-    for (const sn of [...this.stations.keys()]) this.drop(sn);
+    for (const key of [...this.stations.keys()]) this.drop(key);
   }
 
   private accountId(route: RtcRoute, station?: true): string {
@@ -483,10 +488,14 @@ export class RtcCommandRouter {
     return id;
   }
 
-  /** The station's client, created and started on first use; a route missing its did, license or host throws. */
-  private station(route: RtcRoute): Station {
+  /**
+   * The station's client, or the one of the route's lane, created and started on first use; a route missing its did,
+   * license or host throws. A lane logs in on its own and calls under an app id of its own.
+   */
+  private station(route: RtcRoute & { lane?: string }): Station {
     const sn = route.stationSn;
-    const known = this.stations.get(sn);
+    const key = route.lane ?? sn;
+    const known = this.stations.get(key);
     if (known) return known;
     const userId = this.deps.userId();
     if (!userId) throw new Error(`rtc: not logged in, cannot reach ${sn}`);
@@ -500,18 +509,20 @@ export class RtcCommandRouter {
       host,
       domain: route.domain,
       userId,
-      appId: this.deps.appId,
-      token: this.deps.tokens?.get(sn),
+      appId: route.lane
+        ? createHash("md5").update(`${this.deps.appId}:${key}`).digest("hex").slice(0, 16)
+        : this.deps.appId,
+      token: this.deps.tokens?.get(key),
       logger: this.deps.logger,
     });
-    signal.on("token", (t) => this.deps.tokens?.set(sn, t));
+    signal.on("token", (t) => this.deps.tokens?.set(key, t));
     const ready = new Promise<void>((resolve, reject) => {
       signal.on("login", () => {
         st.logins++;
         resolve();
       });
       signal.start().catch((e: unknown) => {
-        if (this.stations.get(sn) === st) this.stations.delete(sn);
+        if (this.stations.get(key) === st) this.stations.delete(key);
         reject(e instanceof Error ? e : new Error(String(e)));
       });
     });
@@ -527,7 +538,7 @@ export class RtcCommandRouter {
       sleepUntil: 0,
       logins: 0,
     };
-    this.stations.set(sn, st);
+    this.stations.set(key, st);
     return st;
   }
 
@@ -889,9 +900,9 @@ export class RtcCommandRouter {
     return { cmd, body, channel: header, flag, ...(!rtcp && { send }) };
   }
 
-  private drop(sn: string): void {
-    const st = this.stations.get(sn);
-    this.stations.delete(sn);
+  private drop(key: string): void {
+    const st = this.stations.get(key);
+    this.stations.delete(key);
     st?.data?.close();
     st?.signal.close();
   }
