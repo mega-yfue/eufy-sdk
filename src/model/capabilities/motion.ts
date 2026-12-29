@@ -154,6 +154,11 @@ export const AiDetectType = {
   humanDetection: 0x2,
   vehicle: 0x4,
   pet: 0x8,
+  /**
+   * Motion the camera does not classify: the app's "All motions" detection type sets it, "Humans only" clears it.
+   * The product bundles' `detection_type_set` reads it as its own option, beside human, vehicle and pet.
+   */
+  otherMotions: 0x8000,
 } as const;
 
 /**
@@ -334,6 +339,7 @@ export interface AiDetectFlags {
   humanDetection?: boolean;
   vehicle?: boolean;
   pet?: boolean;
+  otherMotions?: boolean;
 }
 
 /** Encode named detection types → the `ai_detect_type` bitmask (always includes the enabled base). */
@@ -343,6 +349,7 @@ export function encodeAiDetectType(flags: AiDetectFlags): number {
   if (flags.humanDetection) v |= AiDetectType.humanDetection;
   if (flags.vehicle) v |= AiDetectType.vehicle;
   if (flags.pet) v |= AiDetectType.pet;
+  if (flags.otherMotions) v |= AiDetectType.otherMotions;
   return v;
 }
 
@@ -353,6 +360,7 @@ export function decodeAiDetectType(value: number): AiDetectFlags {
     humanDetection: !!(value & AiDetectType.humanDetection),
     vehicle: !!(value & AiDetectType.vehicle),
     pet: !!(value & AiDetectType.pet),
+    otherMotions: !!(value & AiDetectType.otherMotions),
   };
 }
 
@@ -563,7 +571,7 @@ export const MOTION_MEMBERS = {
     description:
       "AI detection type bitmask — which classes trigger detection: " +
       "0x30000 = enabled base, bit0 = human recognition, bit1 = human detection, bit2 = " +
-      "vehicle, bit3 = pet (see AiDetectType / encodeAiDetectType). Write: " +
+      "vehicle, bit3 = pet, 0x8000 = all other motions (see AiDetectType / encodeAiDetectType). Write: " +
       "1350 SET_PAYLOAD, {ai_detect_type, channel}.",
     write: (v, ctx) => {
       requireFamily("aiDetectType", ctx, "camera");
