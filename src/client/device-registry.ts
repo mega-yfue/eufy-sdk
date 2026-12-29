@@ -213,7 +213,7 @@ export interface DeviceRegistryDeps {
   onError: (e: unknown) => void;
   /** Diagnostics sink for facts that are NOT errors (an optional source that is unavailable). */
   logger?: Logger;
-  /** Sees the devices each successful {@link DeviceRegistry.getDevices} fetched, before any kept from an earlier list. */
+  /** Reads params at most once per published list, excluding devices kept from an earlier list. */
   onListFetched?: (devices: EufyDevice[]) => void;
 }
 
@@ -238,6 +238,11 @@ export class DeviceRegistry {
   private channelMapFor?: EufyDevice[];
   /** One in-flight device-list fetch shared by every caller that wants a fresher list. See {@link refreshedList}. */
   private listInFlight?: Promise<EufyDevice[]>;
+  /** Refreshes are ordered by start. Only a newer published list can displace an in-flight result. */
+  private requestedList = 0;
+  private publishedList = 0;
+  /** Fresh rows of the current list until a host fetch reads their params. Cached rows never qualify. */
+  private pendingParams?: EufyDevice[];
   /** When {@link getDevices} last resolved, so a burst of {@link refreshedList} callers shares one list. */
   private listFetchedAtMs = 0;
   /** Per-serial capability cache for {@link capabilitiesForDevice}; `null` = negative hit. */
@@ -301,6 +306,10 @@ export class DeviceRegistry {
    * command sink and event fan-out depend on, and would then present the whole account as newly
    * discovered once the next refresh succeeded. {@link lastRefreshPartial} records that this happened.
    *
+   * An older request completing after a newer one answers with the newer published list,
+   * leaving its rows, data points, product descriptions and completeness together. Only a host fetch
+   * asks for params, once per published list and only from devices returned by that refresh.
+   *
    * A **rejected session** is the one failure not tolerated that way, because it is not a subset of
    * anything: every query fails identically, so what is left to return is nothing on a fresh client — an
    * empty account that reads exactly like an account with no devices. The transport has already tried to
@@ -308,6 +317,8 @@ export class DeviceRegistry {
    * who has to know. It rejects; the devices it already knew stay known.
    */
   async getDevices(readParams = true): Promise<EufyDevice[]> {
+    const request = ++this.requestedList;
+    const account = this.mega.auth?.userId;
     // get_devs_list is quirkily house-scoped: the bare {} call returns a set
     // that the per-house calls may NOT, and vice-versa. Query {} AND every
     // house_id, then merge + dedupe by serial.
@@ -326,7 +337,6 @@ export class DeviceRegistry {
     }
 
     const seen = new Map<string, EufyDevice>();
-    const prior = new Map(this.devices.map((d) => [d.sn, d.lastSeenMs]));
     for (const body of bodies) {
       let res: { devices?: any[] };
       try {
@@ -365,25 +375,39 @@ export class DeviceRegistry {
           ...houseOf(raw),
           params,
           paramUpdatedAt,
-          lastSeenMs: newest(lastSeenMsOf(paramUpdatedAt), prior.get(raw.device_sn)),
+          lastSeenMs: lastSeenMsOf(paramUpdatedAt),
           raw,
           deviceClass,
           ...c,
         });
       }
     }
-    await this.loadCloudDps(seen);
-    await this.loadThings(seen);
-    this.lastRefreshPartial = partial;
-    this.listFetchedAtMs = Date.now();
-    const fetched = [...seen.values()];
-    if (partial) for (const prev of this.devices) if (!seen.has(prev.sn)) seen.set(prev.sn, prev);
-    this.devices = [...seen.values()];
-    // Device list changed → drop stale (station,channel)→caps and serial→caps entries. Params feed
-    // capability resolution, so a refresh can legitimately change a device's capability set.
-    this.frameCapsCache.clear();
-    this.deviceCapsCache.clear();
-    if (readParams) this.onListFetched?.(fetched);
+    const reports = new Map<string, Record<number, string>>();
+    const products = new Map<string, ThingDescription | undefined>();
+    await this.loadCloudDps(seen, reports);
+    await this.loadThings(seen, products);
+    if (this.mega.auth?.userId !== account) throw new Error("device list: account changed during refresh");
+    if (request > this.publishedList) {
+      this.publishedList = request;
+      for (const [sn, report] of reports) this.cloudDps.set(sn, report);
+      for (const [code, product] of products) this.things.set(code, product);
+      this.lastRefreshPartial = partial;
+      this.listFetchedAtMs = Date.now();
+      this.pendingParams = [...seen.values()];
+      for (const prev of this.devices) {
+        const current = seen.get(prev.sn);
+        if (current) current.lastSeenMs = newest(current.lastSeenMs, prev.lastSeenMs);
+        else if (partial) seen.set(prev.sn, prev);
+      }
+      this.devices = [...seen.values()];
+      this.frameCapsCache.clear();
+      this.deviceCapsCache.clear();
+    }
+    if (readParams && this.pendingParams) {
+      const fetched = this.pendingParams;
+      this.pendingParams = undefined;
+      this.onListFetched?.(fetched);
+    }
     return this.devices;
   }
 
@@ -410,15 +434,19 @@ export class DeviceRegistry {
    * The very first pass reports no additions at all — the whole account is the baseline, not a
    * pairing burst. {@link getDevices} enumerates what exists.
    *
+   * The list and completeness come from the same publication. A concurrent refresh can publish after
+   * the fetch resolves and before the poll resumes.
+   *
    * The poll reads no params: the app reads them on cold start and resume, never on a timer, and a timed read
    * wakes every standalone battery camera.
    */
   async pollChanges(): Promise<PollDiff> {
+    await this.getDevices(false);
     const base = this.pollSnapshot;
     const params: ParamChange[] = [];
     const added: EufyDevice[] = [];
     const reported: EufyDevice[] = [];
-    const devices = await this.getDevices(false);
+    const devices = this.devices;
     for (const dev of devices) {
       const prev = base?.devices.get(dev.sn);
       if (!prev) {
@@ -486,7 +514,10 @@ export class DeviceRegistry {
    * and a diff retires the realtime report for that id, so a cloud value lagging the robot's last report
    * would replace it. {@link record} joins this beneath both halves. A failure keeps what was held.
    */
-  private async loadCloudDps(seen: Map<string, EufyDevice>): Promise<void> {
+  private async loadCloudDps(
+    seen: Map<string, EufyDevice>,
+    reports: Map<string, Record<number, string>>,
+  ): Promise<void> {
     let res: { devices?: Array<{ device?: { device_sn?: string; dps?: unknown } }> };
     try {
       res = await this.mega.getDeviceRelationList();
@@ -498,7 +529,7 @@ export class DeviceRegistry {
     for (const entry of res.devices ?? []) {
       const sn = entry?.device?.device_sn;
       const dps = parseAiotDpReport({ payload: entry?.device?.dps });
-      if (sn && seen.has(sn) && dps) this.cloudDps.set(sn, dps);
+      if (sn && seen.has(sn) && dps) reports.set(sn, dps);
     }
   }
 
@@ -538,7 +569,10 @@ export class DeviceRegistry {
    * Fetch, once per start, the thing description of each product code the account has, in one
    * `get_things_list` call. A failed call is logged and asked again on the next refresh.
    */
-  private async loadThings(seen: Map<string, EufyDevice>): Promise<void> {
+  private async loadThings(
+    seen: Map<string, EufyDevice>,
+    products: Map<string, ThingDescription | undefined>,
+  ): Promise<void> {
     const codes = [...new Set([...seen.values()].map(thingCode))].filter((c) => c && !this.things.has(c));
     if (!codes.length) return;
     let parsed: Readonly<Record<string, ThingDescription>>;
@@ -549,7 +583,7 @@ export class DeviceRegistry {
       this.logger.debug(`[registry] thing descriptions unavailable: ${(e as Error)?.message ?? e}`);
       return;
     }
-    for (const code of codes) this.things.set(code, parsed[code]);
+    for (const code of codes) products.set(code, parsed[code]);
   }
 
   /**

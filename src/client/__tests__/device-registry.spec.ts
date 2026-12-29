@@ -35,6 +35,20 @@ function rawDevice(sn: string, extra: Record<string, unknown> = {}) {
   };
 }
 
+/** Hold one response until the competing request has completed. */
+function pauseResponse() {
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  return {
+    started: entered.promise,
+    release: resume.resolve,
+    wait: () => {
+      entered.resolve();
+      return resume.promise;
+    },
+  };
+}
+
 describe("DeviceRegistry", () => {
   describe("getDevices — house-scoped merge/dedupe", () => {
     it("queries {} + every house_id, unions and dedupes by serial (last write wins)", async () => {
@@ -190,6 +204,133 @@ describe("DeviceRegistry", () => {
     });
   });
 
+  describe("overlapping list refreshes", () => {
+    function overlapping(held = 1) {
+      const pause = pauseResponse();
+      let calls = 0;
+      const fetched: string[][] = [];
+      const mega = fakeMega({
+        post: async (_service, path) => {
+          if (path.endsWith("get_house_list")) return { house_infos: [] };
+          if (++calls === held) {
+            await pause.wait();
+            return { devices: [rawDevice("A", { device_channel: 1 })] };
+          }
+          return { devices: [rawDevice("A", { device_channel: 2 }), rawDevice("B")] };
+        },
+      });
+      const reg = new DeviceRegistry({
+        mega,
+        onError: () => {},
+        onListFetched: (devices) => fetched.push(devices.map((d) => d.sn)),
+      });
+      return { reg, pause, fetched, mega };
+    }
+
+    it("keeps a newer list when the earlier request resolves last", async () => {
+      const { reg, pause, fetched } = overlapping();
+      const earlier = reg.getDevices();
+      await pause.started;
+      const newer = await reg.getDevices();
+      expect(newer[0]?.channel).toBe(2);
+      pause.release();
+      const result = await earlier;
+      expect(reg.list()).toBe(newer);
+      expect(result).toBe(newer);
+      expect(fetched).toEqual([["A", "B"]]);
+    });
+
+    it("does not hand a caller a list from a different account", async () => {
+      const { reg, pause, mega } = overlapping();
+      const first = reg.getDevices();
+      await pause.started;
+      Object.defineProperty(mega, "auth", { value: { userId: "another" } });
+      const next = await reg.getDevices();
+      pause.release();
+      await expect(first).rejects.toThrow("account changed");
+      expect(reg.list()).toBe(next);
+    });
+
+    it("retains a report received while a newer list is in flight", async () => {
+      const { reg, pause } = overlapping(2);
+      await reg.getDevices();
+      const pending = reg.getDevices();
+      await pause.started;
+      reg.markSeen("A", 1700000000000);
+      pause.release();
+      expect((await pending)[0]?.lastSeenMs).toBe(1700000000000);
+    });
+
+    it("does not read params for cached rows kept by a newer partial list", async () => {
+      const pause = pauseResponse();
+      let n = 0;
+      const fetched: string[][] = [];
+      const reg = new DeviceRegistry({
+        mega: fakeMega({
+          post: async (_service, path, body) => {
+            if (path.endsWith("get_house_list")) return { house_infos: [{ house_id: "one" }] };
+            if ((body as { house_id?: string }).house_id) {
+              if (n === 2) {
+                await pause.wait();
+              } else if (n === 3) throw new Error("partial list");
+              return { devices: [rawDevice("B")] };
+            }
+            n++;
+            return { devices: [rawDevice("A")] };
+          },
+        }),
+        onError: () => {},
+        onListFetched: (items) => fetched.push(items.map((d) => d.sn)),
+      });
+      await reg.pollChanges();
+      const older = reg.getDevices();
+      await pause.started;
+      await reg.pollChanges();
+      pause.release();
+      await older;
+      expect(reg.list().map((d) => d.sn)).toEqual(["A", "B"]);
+      expect(fetched).toEqual([["A"]]);
+    });
+
+    it("lets a host read params once from a newer poll and keeps the poll baseline", async () => {
+      const { reg, pause, fetched } = overlapping();
+      const earlier = reg.getDevices();
+      await pause.started;
+      await reg.pollChanges();
+      expect(fetched).toEqual([]);
+      pause.release();
+      expect((await earlier).map((d) => d.sn)).toEqual(["A", "B"]);
+      expect(fetched).toEqual([["A", "B"]]);
+      expect((await reg.pollChanges()).added).toEqual([]);
+    });
+
+    it("pairs the poll snapshot with the list published before its continuation", async () => {
+      let n = 0;
+      const reg = new DeviceRegistry({
+        mega: fakeMega({
+          post: async (_service, path) => {
+            if (path.endsWith("get_house_list")) return { house_infos: [] };
+            return { devices: ++n === 1 ? [rawDevice("A")] : [rawDevice("A"), rawDevice("B")] };
+          },
+        }),
+        onError: () => {},
+      });
+      await Promise.all([reg.pollChanges(), reg.getDevices()]);
+      expect((await reg.pollChanges()).added).toEqual([]);
+    });
+
+    it("diffs a late poll against the newer list, with no false addition on the next pass", async () => {
+      const { reg, pause, fetched } = overlapping();
+      const earlier = reg.pollChanges();
+      await pause.started;
+      await reg.getDevices();
+      pause.release();
+      await earlier;
+      expect((await reg.pollChanges()).added).toEqual([]);
+      expect(fetched).toEqual([["A", "B"]]);
+    });
+  });
+
   describe("record — thing descriptions", () => {
     const thingsReply = (code: string) => ({
       things_list: [
@@ -203,6 +344,30 @@ describe("DeviceRegistry", () => {
       (...devices: unknown[]) =>
       async (_s: string, path: string) =>
         path.endsWith("get_house_list") ? { house_infos: [] } : { devices };
+
+    it("publishes product descriptions only with the list that fetched them", async () => {
+      const pause = pauseResponse();
+      let n = 0;
+      const reg = new DeviceRegistry({
+        mega: fakeMega({
+          post: listOf(rawDevice("A")),
+          getThingsList: async () => {
+            if (n++ === 0) {
+              await pause.wait();
+              return { things_list: [] };
+            }
+            return thingsReply("T8410");
+          },
+        }),
+        onError: () => {},
+      });
+      const early = reg.getDevices();
+      await pause.started;
+      await reg.getDevices();
+      pause.release();
+      await early;
+      expect((await reg.record("A")).things?.properties.nightvision_type?.type).toBe("bool");
+    });
 
     it("fetches each product code once and attaches its description to the record", async () => {
       const asked: (readonly string[])[] = [];
@@ -837,6 +1002,28 @@ describe("DeviceRegistry — a robot's cloud data points", () => {
         ? { house_infos: houseIds.map((house_id) => ({ house_id })) }
         : { devices: [robot("R1", model)] };
   const relation = (dps: Record<string, unknown>) => ({ devices: [{ device: { device_sn: "R1", dps } }] });
+
+  it("ignores cloud data from a superseded list", async () => {
+    const pause = pauseResponse();
+    let n = 0;
+    const mega = fakeMega({
+      post: houses([]),
+      getDeviceRelationList: async () => {
+        if (n++ === 0) {
+          await pause.wait();
+          return relation({ "163": 10 });
+        }
+        return relation({ "163": 20 });
+      },
+    });
+    const reg = new DeviceRegistry({ mega, onError: () => {} });
+    const older = reg.getDevices();
+    await pause.started;
+    await reg.getDevices();
+    pause.release();
+    await older;
+    expect((await reg.record("R1")).params[163]).toBe("20");
+  });
 
   it("joins the data points the device list lacks beneath its params, keeping the ones it has", async () => {
     const mega = fakeMega({

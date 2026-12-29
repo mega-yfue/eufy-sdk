@@ -733,7 +733,8 @@ describe("poll baseline isolation", () => {
     const { DeviceRegistry } = await import("../device-registry.js");
     const device: any = { sn: "T8000P0000000000", params: { 2001: "false" }, lastSeenMs: 1 };
     const registry = new DeviceRegistry({ mega: {} as never, onError: () => {} });
-    vi.spyOn(registry, "getDevices").mockImplementation(async () => [device]);
+    registry.list().push(device);
+    vi.spyOn(registry, "getDevices").mockResolvedValue(registry.list());
     return { registry, device };
   }
 
