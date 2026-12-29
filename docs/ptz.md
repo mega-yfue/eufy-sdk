@@ -68,6 +68,14 @@ error surfaces. If the id might not exist, check its slot in `list?()` first (se
 `setDefault(id)` additionally sets the default to the preset the camera is **currently parked on** — so
 `goto(id)`, let the pan finish, then `setDefault(id)`. Sent with the camera elsewhere it has no effect.
 
+### A default slot brings the camera back
+
+A slot that `list?()` reads back with `isdefault: 1` is the camera's home position, and on some cameras
+`save` alone marks it so. While such a slot is stored, the camera returns to it **by itself** about 60 s
+after the last pan or tilt command, whether or not a session is open. A camera with no slot stored since
+its last move stays where it is. A camera that drifts back a minute after being moved is doing this, not
+replaying a command.
+
 ### Reading presets (live-only)
 
 `list()` and `image()` are request/reply reads, so they are present **only when the device is bound
