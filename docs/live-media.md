@@ -121,8 +121,8 @@ model.
 
 Two things this does NOT establish. Whether the number of consumers influences it: a single-consumer
 session produced more changes than a two-consumer one, but on a different camera, so nothing here is a
-controlled comparison. And whether it can be pinned: see [NVR output resolution](#nvr-output-resolution)
-for the per-pull 1080p request available on supported NVR routes.
+controlled comparison. And whether it can be pinned: the app's live start asks for no resolution, and
+the only resolution control it offers is the camera's saved `streamingQuality`.
 
 An encoder cannot change input geometry mid-stream, so a caller adapting this source to a fixed output
 has to tear down and rebuild on every change. `video-config` is how it learns:
