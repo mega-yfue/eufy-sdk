@@ -625,6 +625,38 @@ describe("RtcCommandRouter on the native layers", () => {
     await expect(layers().router.mediaProviderFor(route).live({ view: 2 })).rejects.toThrow("lists no lens 2");
   });
 
+  it.each([false, true])(
+    "shares only the selected view until its final reader leaves (sessionPerCamera %s)",
+    async (perCamera) => {
+      for (const [view, other] of [
+        [0, 1],
+        [1, undefined],
+        [undefined, 0],
+      ]) {
+        const { router, signal, agent } = layers(undefined, perCamera);
+        const media = router.mediaProviderFor({ ...ROUTE, sensors: [0, 1] });
+        const first = media.live({ view });
+        const competing = media.live({ view: other });
+        await expect(competing).rejects.toThrow("another view");
+        const second = await media.live({ view });
+        (await first).stop();
+        await expect(media.openReadable!({ view: other })).rejects.toThrow("another view");
+        await expect(media.snapshotLive({ view: other })).rejects.toMatchObject({ reason: "source-failed" });
+        expect(signal.call).toHaveBeenCalledOnce();
+        second.stop();
+        const next = await media.live({ view: other });
+        expect(signal.call).toHaveBeenCalledTimes(2);
+        expect(signal.hangup).toHaveBeenCalledOnce();
+        const start = JSON.parse(sent(agent, agent.write.mock.calls.length - 1).body.toString());
+        expect(start.payload.chn_list.map((x: { sensor: number }) => x.sensor)).toEqual(
+          other === undefined ? [0, 1] : [other],
+        );
+        next.stop();
+        router.close();
+      }
+    },
+  );
+
   it("starts a standalone T8170 with its 1700 inner 1000, the event-stream flag in byte 14, and stops with 1004", async () => {
     const { router, agent } = layers();
     const sn = "T8170P0000000000";
@@ -714,6 +746,25 @@ describe("RtcCommandRouter on the native layers", () => {
     consumer.stop();
     router.close();
   });
+
+  it.each([false, true])(
+    "keeps the selected lens for talkback without a view (sessionPerCamera %s)",
+    async (perCamera) => {
+      const { router, signal, agent } = layers(undefined, perCamera);
+      const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const talkStop = { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const media = router.mediaProviderFor({ ...ROUTE, sensors: [0, 1], live: { ...NVR_LIVE!, talkStart, talkStop } });
+      const first = media.live({ view: 1 });
+      const opening = media.talkback!();
+      setImmediate(() => showView(agent));
+      const talk = await opening;
+      (await first).stop();
+      await expect(media.live({ view: 0 })).rejects.toThrow("another view");
+      expect(signal.call).toHaveBeenCalledOnce();
+      await talk.stop();
+      router.close();
+    },
+  );
 
   it("talks inside a T9000 camera's view: 1005/1006 over the data channel, its audio's AAC as plain RTP on the PM call", async () => {
     const { router, agent, data } = layers();
