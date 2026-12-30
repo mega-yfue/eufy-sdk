@@ -204,13 +204,6 @@ const withUser = (x: unknown, accountId: string) => JSON.stringify(x, (_, v) => 
 /** A reply's code as the app's `ack_processor_process_response` reads it: its first int32, 0 for an empty body. */
 const replyCode = (reply: Buffer) => (reply.length >= 4 ? reply.readInt32LE(0) : 0);
 
-/** A command succeeds on a zero reply code. */
-function commandResult(stationSn: string, id: number, reply: Buffer): boolean {
-  const code = replyCode(reply);
-  if (code !== 0) throw new CommandResultError(stationSn, id, code, 20_000);
-  return true;
-}
-
 const u32s = (...v: number[]) => Buffer.from(new Uint32Array(v.map((x) => x >>> 0)).buffer);
 
 /**
@@ -246,7 +239,9 @@ export class RtcCommandRouter {
     const { id, body, channel } = this.frame(route, cmd);
     this.station(route).kept = true;
     const data = await this.dataChannel(route);
-    return commandResult(route.stationSn, id, await data.command(id, body, channel));
+    const code = replyCode(await data.command(id, body, channel));
+    if (code !== 0) throw new CommandResultError(route.stationSn, id, code, 20_000);
+    return true;
   }
 
   private frame(route: RtcRoute, cmd: Command): { id: number; body: string | Buffer; channel: number } {
@@ -334,28 +329,25 @@ export class RtcCommandRouter {
 
   /**
    * A station's storage report. The 1351 notify echoes the storage command and inner query, with no
-   * transaction id. A reply from a different login cannot answer the read.
+   * transaction id.
    */
   async readStorageInfo(route: RtcRoute, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
     opts.signal?.throwIfAborted();
     const cmd = CommandType.CMD_STORAGE_INFO_HB3;
     const payload = { cmd: STORAGE_INFO_QUERY, version: 0, mChannel: STATION_CHANNEL };
-    const { id, body, channel } = this.frame(route, { kind: "set-payload", cmd, payload, channel: STATION_CHANNEL });
-    const st = this.station(route);
-    let login: number;
-    const send = async (data: RtcDataChannel) => {
-      login = st.logins;
-      return commandResult(route.stationSn, id, await data.command(id, body, channel));
-    };
-    return this.read(route, [CommandType.CMD_NOTIFY_PAYLOAD], send, opts, (raw, head) => {
-      const { json } = decodeFrame(route.stationSn, parseDataFrameHeader(head), raw, raw, P2PDataType.DATA);
-      const report = json?.payload as { cmd?: unknown; mIntRet?: unknown } | undefined;
-      if (json?.cmd !== cmd || report?.cmd !== STORAGE_INFO_QUERY) return undefined;
-      if (this.stations.get(route.stationSn) !== st || this.lost(st, login))
-        throw new Error("rtc: login changed during storage read");
-      if (report.mIntRet !== 0) throw new Error("rtc: station refused the storage report");
-      return report;
-    });
+    return this.read(
+      route,
+      [CommandType.CMD_NOTIFY_PAYLOAD],
+      () => this.dispatchCommand(route, { kind: "set-payload", cmd, payload, channel: STATION_CHANNEL }),
+      opts,
+      (raw, head) => {
+        const { json } = decodeFrame(route.stationSn, parseDataFrameHeader(head), raw, raw, P2PDataType.DATA);
+        const report = json?.payload as { cmd?: unknown; mIntRet?: unknown } | undefined;
+        if (json?.cmd !== cmd || report?.cmd !== STORAGE_INFO_QUERY) return undefined;
+        if (report.mIntRet !== 0) throw new Error("rtc: station refused the storage report");
+        return report;
+      },
+    );
   }
 
   /** Fetch one stored image by its on-station path: inner `{cmd: 1308, payload: [{file}]}`, answered `{file, content}`. */

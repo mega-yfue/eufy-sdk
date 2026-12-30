@@ -246,17 +246,6 @@ describe("RtcCommandRouter on the native layers", () => {
       router.close();
     });
 
-    it("drops an outstanding storage reply when the station logs in again", async () => {
-      const { router, data, signal } = layers();
-      data.command.mockImplementation(async () => {
-        signal.emit("login", "contact");
-        data.emit("notify", 1351, reply(1307, report), head(1351, 255));
-        return u32(0);
-      });
-      await expect(router.readStorageInfo(route, { timeoutMs: 100 })).rejects.toThrow("login");
-      router.close();
-    });
-
     it("cleans up the wait on cancellation and timeout and never sends an already cancelled read", async () => {
       const { router, data } = layers();
       const control = new AbortController();
