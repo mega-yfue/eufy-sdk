@@ -85,6 +85,10 @@ describe("decodeEvent — unified inbound dispatch", () => {
       expect(push(3)[0]).toMatchObject({ event: "contactState" });
     });
 
+    it("a CusPushEvent security push (1), a camera's detection without a 3xxx id, → motion", () => {
+      expect(push(1).map((e) => e.event)).toEqual(["motion"]);
+    });
+
     it("battery threshold pushes → batteryAlert with a discriminating state", () => {
       expect(push(6)[0]).toMatchObject({ event: "batteryAlert", payload: { state: "low" } });
       expect(push(7)[0]).toMatchObject({ event: "batteryAlert", payload: { state: "hot" } });
