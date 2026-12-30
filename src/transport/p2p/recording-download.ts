@@ -95,10 +95,10 @@ export interface RecordingStation {
   /**
    * The path the station stores the recording named `recording` of the camera on station channel `channel`
    * under. Answers `undefined` for a name the station could not hold. With `storagePath`, the path the station's
-   * own record names for the recording, it answers that path when it names the same camera folder, month and
-   * recording on a volume the station stores on, and `undefined` otherwise; a station whose record path is
-   * unconfirmed answers `undefined` for any `storagePath`. A request therefore never reaches outside the
-   * camera's own folder.
+   * own record names for the recording, it answers that path when it names a camera folder, not necessarily
+   * `channel`'s, and the month and name of `recording` on a volume the station stores on, and `undefined`
+   * otherwise; a station whose record path is unconfirmed answers `undefined` for any `storagePath`. A request
+   * therefore never reaches outside the station's camera folders.
    */
   readonly path: (channel: number, recording: string, storagePath?: string) => string | undefined;
   /**
@@ -159,7 +159,7 @@ export function homeBase2RecordingPath(channel: number, recording: string, stora
  * `emmcdata`, its internal storage, and `hdd_dataN`, an installed drive.
  */
 const HOMEBASE3_STORAGE_PATH =
-  /^\/zx\/(?:emmcdata|hdd_data\d{1,2})\/(Camera\d{2})\/(\d{6})\/(\d{14})\/(\d{14})\.zxvideo$/;
+  /^\/zx\/(?:emmcdata|hdd_data\d{1,2})\/Camera\d{2}\/(\d{6})\/(\d{14})\/(\d{14})\.zxvideo$/;
 
 /**
  * The path a HomeBase 3 stores a camera's recording under:
@@ -167,10 +167,11 @@ const HOMEBASE3_STORAGE_PATH =
  * `yyyyMMddHHmmss`, whatever the codec, and `<yyyyMM>` is its first six digits. Without `storagePath` the volume
  * is `emmcdata`, the station's internal storage. A station with a drive installed stores on `hdd_dataN` instead
  * and names that path in the row's `storage_path`; given as `storagePath`, it is answered when its volume is
- * `emmcdata` or `hdd_dataN` and its camera folder, month and both names are the ones built from `channel` and
- * `recording`. Answers `undefined` for any other name (a codec prefix, an extension or a path included), for a
- * channel {@link cameraFolder} refuses, and for a `storagePath` of any other shape. Both anchored tests let no
- * `..` or character outside that shape through.
+ * `emmcdata` or `hdd_dataN`, its camera folder is `Camera` and two digits, and its month and both names are the
+ * ones built from `recording`. The folder keeps the channel the camera had when it recorded, so it may differ
+ * from `channel` after the camera moved to another channel. Answers `undefined` for any other name (a codec
+ * prefix, an extension or a path included), for a channel {@link cameraFolder} refuses, and for a `storagePath`
+ * of any other shape. Both anchored tests let no `..` or character outside that shape through.
  */
 export function homeBase3RecordingPath(channel: number, recording: string, storagePath?: string): string | undefined {
   const folder = cameraFolder(channel);
@@ -179,7 +180,7 @@ export function homeBase3RecordingPath(channel: number, recording: string, stora
     return `/zx/emmcdata/${folder}/${recording.slice(0, 6)}/${recording}/${recording}.zxvideo`;
   }
   const m = HOMEBASE3_STORAGE_PATH.exec(storagePath);
-  if (!m || m[1] !== folder || m[2] !== recording.slice(0, 6) || m[3] !== recording || m[4] !== recording) {
+  if (!m || m[1] !== recording.slice(0, 6) || m[2] !== recording || m[3] !== recording) {
     return undefined;
   }
   return storagePath;

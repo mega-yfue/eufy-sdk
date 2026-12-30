@@ -1,5 +1,11 @@
 import { asBool } from "../../core/util.js";
-import { CusPushEvent, DoorbellPushEvent, HB3PairedDevicePushEvent, IndoorPushEvent } from "../push-events.js";
+import {
+  CusPushEvent,
+  DoorbellPushEvent,
+  HB3PairedDevicePushEvent,
+  IndoorPushEvent,
+  OutOfViewPushEvent,
+} from "../push-events.js";
 import { describeDevice, setJson, setJsonRaw, setPayload, setScalar } from "./access.js";
 import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import { DeviceType } from "../device-types.js";
@@ -154,6 +160,11 @@ export const AiDetectType = {
   humanDetection: 0x2,
   vehicle: 0x4,
   pet: 0x8,
+  /**
+   * Motion the camera does not classify: the app's "All motions" detection type sets it, "Humans only" clears it.
+   * The product bundles' `detection_type_set` reads it as its own option, beside human, vehicle and pet.
+   */
+  otherMotions: 0x8000,
 } as const;
 
 /**
@@ -334,6 +345,7 @@ export interface AiDetectFlags {
   humanDetection?: boolean;
   vehicle?: boolean;
   pet?: boolean;
+  otherMotions?: boolean;
 }
 
 /** Encode named detection types → the `ai_detect_type` bitmask (always includes the enabled base). */
@@ -343,6 +355,7 @@ export function encodeAiDetectType(flags: AiDetectFlags): number {
   if (flags.humanDetection) v |= AiDetectType.humanDetection;
   if (flags.vehicle) v |= AiDetectType.vehicle;
   if (flags.pet) v |= AiDetectType.pet;
+  if (flags.otherMotions) v |= AiDetectType.otherMotions;
   return v;
 }
 
@@ -353,6 +366,7 @@ export function decodeAiDetectType(value: number): AiDetectFlags {
     humanDetection: !!(value & AiDetectType.humanDetection),
     vehicle: !!(value & AiDetectType.vehicle),
     pet: !!(value & AiDetectType.pet),
+    otherMotions: !!(value & AiDetectType.otherMotions),
   };
 }
 
@@ -554,16 +568,19 @@ export const MOTION_MEMBERS = {
    *
    * The value arrives in two shapes, both read by the app's 1298 parser: a bare bitmask, or a JSON
    * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}).
+   *
+   * Offered once the device reports 1298.
    */
   aiDetectType: {
     param: MOTION_CMD.AI_DETECT_TYPE,
     type: "string",
+    available: (ctx: AvailabilityContext) => ctx.paramIds?.has(MOTION_CMD.AI_DETECT_TYPE) === true,
     decode: decodeAiDetectTypeParam,
     decodedKind: "bitfield",
     description:
       "AI detection type bitmask — which classes trigger detection: " +
       "0x30000 = enabled base, bit0 = human recognition, bit1 = human detection, bit2 = " +
-      "vehicle, bit3 = pet (see AiDetectType / encodeAiDetectType). Write: " +
+      "vehicle, bit3 = pet, 0x8000 = all other motions (see AiDetectType / encodeAiDetectType). Write: " +
       "1350 SET_PAYLOAD, {ai_detect_type, channel}.",
     write: (v, ctx) => {
       requireFamily("aiDetectType", ctx, "camera");
@@ -788,8 +805,19 @@ export const MOTION: CapabilityModule = {
   events: [
     { source: "push", match: DoorbellPushEvent.MOTION_DETECTION, emit: "motion" },
     { source: "push", match: CusPushEvent.MOTION_SENSOR_PIR, emit: "motion" },
+    {
+      source: "push",
+      match: [OutOfViewPushEvent.OUT_OF_VIEW_MOTION_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_MOTION_RIGHT],
+      emit: "motion",
+    },
     { source: "push", match: IndoorPushEvent.PET_DETECTION, emit: "petDetection", claim: CAMERA_AI_CLAIM },
     { source: "push", match: DoorbellPushEvent.VEHICLE_DETECTION, emit: "vehicleDetected", claim: VEHICLE_CLAIM },
+    {
+      source: "push",
+      match: [OutOfViewPushEvent.OUT_OF_VIEW_VEHICLE_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_VEHICLE_RIGHT],
+      emit: "vehicleDetected",
+      claim: VEHICLE_CLAIM,
+    },
     { source: "push", match: HB3PairedDevicePushEvent.DOG_DETECTION, emit: "dogDetected", claim: DOG_CLAIM },
     {
       source: "push",

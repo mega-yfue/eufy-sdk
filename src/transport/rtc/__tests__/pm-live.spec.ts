@@ -133,9 +133,9 @@ describe("RtcPmLiveStream", () => {
   const pps = Buffer.concat([Buffer.from([0x68, 0xce]), Buffer.alloc(20, 0x22)]);
   const idr = Buffer.concat([Buffer.from([0x65, 0x88]), Buffer.alloc(40, 0x33)]);
   const sc = Buffer.from([0, 0, 0, 1]);
-  const trailer = () => {
+  const trailer = (ms: bigint = BigInt(Date.now())) => {
     const t = Buffer.alloc(9);
-    t.writeBigUInt64LE(BigInt(Date.now()));
+    t.writeBigUInt64LE(ms);
     t[8] = CHANNEL;
     return t;
   };
@@ -272,11 +272,26 @@ describe("RtcPmLiveStream", () => {
     agent.emit("data", rtpPacket(2, Buffer.concat([seal(adts, 0), other]), true, 111));
     agent.emit("data", rtpPacket(3, Buffer.concat([badTag, trailer()]), true, 111));
     agent.emit("data", rtpPacket(4, Buffer.concat([seal(eld, 0), trailer()]), true, 111));
+    const sourceTimestamp = 1_700_000_000_000;
     expect(audio).toEqual([
-      { codec: "aac-lc", data: adts },
-      { codec: "aac-lc", data: adts },
-      { codec: "aac-eld", data: eld, config: Buffer.from("f8f03000", "hex") },
+      { codec: "aac-lc", data: adts, sourceTimestamp },
+      { codec: "aac-lc", data: adts, sourceTimestamp },
+      { codec: "aac-eld", data: eld, config: Buffer.from("f8f03000", "hex"), sourceTimestamp },
     ]);
+  });
+
+  it("stamps each audio frame with its trailer's Unix ms, the video's clock; none when the trailer is past 100 years ahead", () => {
+    const { agent, s, frames } = stream();
+    const audio: { sourceTimestamp?: number }[] = [];
+    s.on("audio", (f) => audio.push(f));
+    s.start();
+    for (const p of keyframe(100)) agent.emit("data", p);
+    const unit = () => seal(Buffer.from([0x78, 1, 2, 3]), 0);
+    agent.emit("data", rtpPacket(1, Buffer.concat([unit(), trailer(1_699_999_999_980n)]), true, 111));
+    agent.emit("data", rtpPacket(2, Buffer.concat([unit(), trailer(1_700_000_000_012n)]), true, 111));
+    agent.emit("data", rtpPacket(3, Buffer.concat([unit(), trailer(2n ** 63n)]), true, 111));
+    expect(frames[0]!.sourceTimestamp).toBe(1_700_000_000_000);
+    expect(audio.map((f) => f.sourceTimestamp)).toEqual([1_699_999_999_980, 1_700_000_000_012, undefined]);
   });
 
   it("emits a repeated audio packet once: a seq not past the last one emitted is dropped, across the 16-bit wrap", () => {

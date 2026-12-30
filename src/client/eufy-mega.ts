@@ -53,6 +53,7 @@ import type { DeviceEventMap } from "../model/capabilities/index.js";
 import type { CommandContext } from "../model/capabilities/types.js";
 import { CapabilityNotSupportedError } from "../model/capabilities/types.js";
 import { type DpCatalog, EMPTY_DP_CATALOG, parseDpCatalog } from "../model/capabilities/dp-catalog.js";
+import { type EventRecord, parseEventRecords } from "../model/event-records.js";
 import { type CleanRecordPage, EMPTY_CLEAN_RECORD_PAGE, parseCleanRecords } from "../model/clean-records.js";
 import { parseStationStorage, type StationStorage } from "../model/station-storage.js";
 import {
@@ -1224,8 +1225,8 @@ export class EufyMega extends EventEmitter {
    * The RTC media of a device on an RTC route: the station's own on channel 0 unless its record states one, an
    * attached camera's when its `device_channel` resolves back to it on the station; `undefined` otherwise. Its view
    * starts and stops with the bundle's RTC player frames for its product under the station ({@link rtcLiveFrames}), its
-   * lenses those its param 9240 lists ({@link lensIds}). A query goes where the device's `1350` does, which is P2P for
-   * a T8223 or T8224 behind a station that lists sub-devices.
+   * lenses those its param 9240 lists ({@link lensIds}). A query goes where the device's `1350` or `1700` does, which
+   * is P2P for a T8223 or T8224 behind a station that lists sub-devices.
    */
   private rtcMediaFor(sn: string): MediaProvider | undefined {
     const route = this.rtcRouteFor(sn, "live");
@@ -1248,6 +1249,12 @@ export class EufyMega extends EventEmitter {
       p2pQuery: (subCmd, opts) => {
         const query = this.rtcRouteFor(sn, { cmd: 1350, sub: subCmd, channel });
         return query ? this.rtc.query(query, channel, subCmd, opts) : this.p2p.p2pQuery(sn, subCmd, opts);
+      },
+      p2pControlQuery: (param, data, opts) => {
+        const query = this.rtcRouteFor(sn, { cmd: 1700, sub: param, channel });
+        return query
+          ? this.rtc.controlQuery(query, channel, param, data, opts)
+          : this.p2p.p2pControlQuery(sn, param, data, opts);
       },
     };
   }
@@ -1337,6 +1344,43 @@ export class EufyMega extends EventEmitter {
       this.opts.logger?.debug?.(`[clean] record list failed: ${(err as Error).message}`);
       return EMPTY_CLEAN_RECORD_PAGE;
     }
+  }
+
+  /**
+   * One device's recorded events between `from` and `to` (unix milliseconds), as the app's event list reads
+   * them: `app/events/list` on the cloud's Event module. At most 20, in the order the cloud returns them.
+   *
+   * A record names the enrolled faces the device recognised in it. It is not there, or names nobody yet,
+   * until the device has sent it.
+   *
+   * Rejects on a serial not in the device list and on a call the cloud refuses.
+   */
+  async getEventRecords(deviceSn: string, from: number, to: number): Promise<EventRecord[]> {
+    const device = this.registry.require(deviceSn);
+    const data = await this.mega.cloudRequest({
+      method: "POST",
+      domain: "event",
+      path: "app/events/list",
+      body: {
+        device_sns: [deviceSn],
+        end_time: Math.ceil(to / 1000),
+        exclude_guest: false,
+        house_id: device.houseId,
+        id: 0,
+        id_type: 1,
+        is_favorite: false,
+        num: 20,
+        pullup: true,
+        shared: true,
+        start_time: Math.floor(from / 1000),
+        station_sns: [device.stationSn ?? deviceSn],
+        storage: 0,
+        transaction: 0,
+        categories: [],
+        add_pns: [],
+      },
+    });
+    return parseEventRecords(data);
   }
 
   /**

@@ -82,8 +82,10 @@ also on the classic Wi-Fi lock over its own keyed envelope, both directions hard
 `setAutoLock` is absent — optional accessor, `?.()`; addPasscode on the Smart Lock C33, C30 and C220 and the
 FamiLock S3, permanent, within a time span or on repeated weekdays on its own clock, or once, and listPasscodes, changePasscode
 and deleteUser on the same models; `unlock()` alone opens a standalone SmartDrop lid), `siren` (volume, alarm duration, and
-test/stop triggers — see below), and `treat` (a dog camera's treat launcher: the `lastTossAt` time; device type 72 or a
-reported `lastTossAt` exposes it).
+test/stop triggers — see below), and `treat` (a dog camera's treat launcher:
+`toss("near" | "middle" | "far")` and the `lastTossAt` time. Device type 72 or a reported `lastTossAt` exposes
+`treat`; `toss` is offered on a device of type 72 that reports `lastTossAt` and is on its own station, and is sent
+once, never resent).
 
 > **Unverified writes are absent, they don't guess.** A write method present on a `dev.<cap>()` object
 > means its wire is verified — so you know at compile time what's settable. Where a write isn't yet
@@ -119,7 +121,7 @@ dev.arming?.()?.mode; // number | undefined — current guard mode
 
 Read getters live on every capability that has readable state (`battery`, `contact`, `lock`, `camera`,
 `light`, `motion`, `arming`, `siren`, the `leak`/`smoke`/`keypad` sensors, `storage`, `audio`,
-`doorbell`, `ptz`, `treat`, RoboVac `vacuumClean`/`suction`, `personDetection`).
+`doorbell`, `ptz`, `treat`, `nvrRecording`, RoboVac `vacuumClean`/`suction`, `personDetection`).
 
 A getter narrows the value's **type**; what the value **means** — a percentage, a temperature, an
 instant, one of a named set — is declared beside it and is what a host needs to render a reading. See
@@ -185,6 +187,14 @@ worked. A step outside the device's range is rejected rather than clamped.
 What you don't get is labels. Whether five steps read as "low/medium/high" is presentation, and the
 detection distances the vendor app shows are only known for the PIR sensor — so a host renders a
 position, not a name.
+
+An NVR camera reports two independent settings through `dev.nvrRecording?.()`. The
+`type` getter reads the recording mode (2 for event-based, 3 for continuous).
+`whenToRecord` reads the recorder’s time selection (0 for Always, 1 for Schedule, 3 for Never).
+Schedule uses the weekly recording plan. The recorder uses the same choices on cameras
+whose product descriptions give different names to these codes. Both getters are read-only
+and return `undefined` for missing or unrecognized values. The separate RTSP recording mode
+describes NAS recording.
 
 ## Device info (metadata)
 

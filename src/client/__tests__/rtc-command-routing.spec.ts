@@ -213,6 +213,23 @@ describe("native RTC routing off is_connect_webrtc", () => {
       expect(p2p).toHaveBeenCalledExactlyOnceWith(CAMERA, 6237, undefined);
     });
 
+    it("sends a listed child's control query over RTC and a T8223's over P2P", async () => {
+      const { internals } = fixture("T8030", sub('["T8425","T8223"]'));
+      const wires = internals as unknown as {
+        rtc: { controlQuery(route: RtcRoute, channel: number, param: number, data: object): Promise<object> };
+        p2p: { p2pControlQuery(sn: string, param: number, data: object): Promise<object> };
+        rtcMediaFor(sn: string): MediaProvider;
+      };
+      const rtc = vi.spyOn(wires.rtc, "controlQuery").mockResolvedValue({ over: "rtc" });
+      const p2p = vi.spyOn(wires.p2p, "p2pControlQuery").mockResolvedValue({ over: "p2p" });
+      const ask = () => wires.rtcMediaFor(CAMERA).p2pControlQuery!(6034, { value: 0 });
+      await expect(ask()).resolves.toEqual({ over: "rtc" });
+      expect(rtc).toHaveBeenCalledExactlyOnceWith(route(true), 3, 6034, { value: 0 }, undefined);
+      internals.registry.devices[1]!.model = "T8223";
+      await expect(ask()).resolves.toEqual({ over: "p2p" });
+      expect(p2p).toHaveBeenCalledExactlyOnceWith(CAMERA, 6034, { value: 0 }, undefined);
+    });
+
     it("keeps every command on P2P when no child model is listed", async () => {
       const { internals, rtc, p2p } = fixture("T8030", sub('["T8223"]'));
       await internals.routeCommand(CAMERA, command);

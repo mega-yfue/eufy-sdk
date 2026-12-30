@@ -14,6 +14,7 @@ export { resolveDevice } from "./registry.js";
 export { Device, UNKNOWN_PARAM_PREFIX, type RawParams } from "./device.js";
 export { SECURITY_PARAMS, CLEAN_PARAMS, type ParamDef } from "./param-dictionary.js";
 export { LIFE_PARAMS } from "./life-params.js";
+export type { EventRecord, EventRecordFace } from "./event-records.js";
 export { parseCleanRecords, EMPTY_CLEAN_RECORD_PAGE, type CleanRecord, type CleanRecordPage } from "./clean-records.js";
 export type { StationStorage, StationDrive, StationInternalStorage } from "./station-storage.js";
 export {
@@ -115,6 +116,7 @@ export {
   IndoorPushEvent,
   HB3PairedDevicePushEvent,
   LockPushEvent,
+  OutOfViewPushEvent,
   SmartDropPushEvent,
   NotificationStyle,
   detectionName,

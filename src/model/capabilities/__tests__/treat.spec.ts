@@ -1,3 +1,4 @@
+import { actionSpecOf } from "../access.js";
 import { detectCapabilities } from "../index.js";
 import type { CommandContext } from "../types.js";
 import { TREAT, type TreatActions } from "../treat.js";
@@ -20,6 +21,54 @@ describe("treat capability module", () => {
 
   it("is not detected on an ordinary camera", () => {
     expect(detectCapabilities({ deviceType: 31, params: { 1101: "80" } }, "camera")).not.toContain("treat");
+  });
+});
+
+describe("treat — toss", () => {
+  // Written out rather than read from the module's table, so a swap in the table fails here.
+  it.each([
+    ["near", 1],
+    ["middle", 2],
+    ["far", 3],
+  ] as const)(
+    "tosses at %s as one set-payload with value %i, its answer awaited without a resend",
+    async (name, value) => {
+      const { acts, sent } = bind<TreatActions>("treat", treatCtx());
+      await acts.toss!(name);
+      expect(sent).toEqual([{ kind: "set-payload", cmd: 7001, payload: { value }, channel: 2, answerMs: 30_000 }]);
+    },
+  );
+
+  it.each(["medium", "toString", 2])("rejects distance %s without sending anything", async (distance) => {
+    const { acts, sent } = bind<TreatActions>("treat", treatCtx());
+    await expect(acts.toss!(distance as never)).rejects.toThrow("is not one of near, middle, far");
+    expect(sent).toEqual([]);
+  });
+
+  it("is offered on a dog camera that reports its last toss, whatever its model", () => {
+    expect(bind<TreatActions>("treat", treatCtx("T7200")).acts.toss).toBeDefined();
+    const noModel: CommandContext = { channel: 2, codec: "camera", deviceType: 72, paramIds: new Set([8103]) };
+    expect(bind<TreatActions>("treat", noModel).acts.toss).toBeDefined();
+  });
+
+  it("is not offered on a dog camera that has not reported its last toss, or on another device type", () => {
+    expect(bind<TreatActions>("treat", treatCtx("T7200", new Set())).acts.toss).toBeUndefined();
+    expect(bind<TreatActions>("treat", treatCtx("T7200", new Set([8103]), 31)).acts.toss).toBeUndefined();
+  });
+
+  it("is not offered on a camera attached to a HomeBase", () => {
+    const attached: CommandContext = { ...treatCtx(), homeBaseAttached: true };
+    expect(bind<TreatActions>("treat", attached).acts.toss).toBeUndefined();
+    const own: CommandContext = { ...treatCtx(), homeBaseAttached: false };
+    expect(bind<TreatActions>("treat", own).acts.toss).toBeDefined();
+  });
+
+  it("describes the distance argument with the three names", () => {
+    const { acts } = bind<TreatActions>("treat", treatCtx());
+    expect(actionSpecOf(acts.toss)).toMatchObject({
+      form: "momentary",
+      args: [{ name: "distance", kind: "enum", values: ["near", "middle", "far"] }],
+    });
   });
 });
 

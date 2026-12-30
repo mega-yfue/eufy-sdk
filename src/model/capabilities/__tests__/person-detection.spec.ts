@@ -15,6 +15,7 @@ describe("person_detection capability module", () => {
     expect(PERSON_DETECTION.events?.map(({ emit }) => emit)).toEqual([
       "personDetected",
       "personDetected",
+      "personDetected",
       "strangerDetected",
     ]);
   });
