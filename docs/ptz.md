@@ -68,6 +68,14 @@ error surfaces. If the id might not exist, check its slot in `list?()` first (se
 `setDefault(id)` additionally sets the default to the preset the camera is **currently parked on** — so
 `goto(id)`, let the pan finish, then `setDefault(id)`. Sent with the camera elsewhere it has no effect.
 
+### A default slot can bring the camera back
+
+On a T8354, a slot that `list?()` reads back with `raw.isdefault` set to 1 acted as the camera's home position,
+and `save` alone marked it so. While that slot was stored, the camera returned to it **by itself** about 60 s
+after the last pan or tilt command, with or without a session open. This was seen on one T8354; other models
+have not been checked. A camera that drifts back a minute after being moved may be doing this rather than
+replaying a command.
+
 ### Reading presets (live-only)
 
 `list()` and `image()` are request/reply reads, so they are present **only when the device is bound
