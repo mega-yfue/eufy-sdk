@@ -307,6 +307,19 @@ function sameLiveOpt(a: unknown, b: unknown): boolean {
 }
 
 /** The P2P session + routing params resolved for a device serial (see {@link P2PCommandRouter.resolveSession}). */
+/**
+ * A `get_ciphers` answer without its key material: the entry count, then per entry its `cipher_id` and the length of
+ * `ecc_private_key` and `private_key`, or `absent`.
+ */
+function describeCiphers(ciphers: readonly Record<string, unknown>[]): string {
+  const len = (v: unknown) => (typeof v === "string" && v ? `${v.length} chars` : "absent");
+  const entries = ciphers.map(
+    (c) =>
+      `cipher_id ${String(c.cipher_id)}: ecc_private_key ${len(c.ecc_private_key)}, private_key ${len(c.private_key)}`,
+  );
+  return `${ciphers.length} ${ciphers.length === 1 ? "entry" : "entries"}${entries.length ? ` [${entries.join("; ")}]` : ""}`;
+}
+
 /** `x` as JSON, a `"$userId"` a bundle's parser put in it (`ZoneInfo.account`) the account id, as the 1350 envelope fills it. */
 const withUser = (x: unknown, accountId: string) => JSON.stringify(x, (_, v) => (v === "$userId" ? accountId : v));
 
@@ -674,6 +687,8 @@ export class P2PCommandRouter {
    * from the cache under `${userId}_${cipherId}`, else from `data[0]` of a `get_ciphers` call, asked at most twice
    * while no key comes back; a call that fails ends the lookup. Version 8 asks with `station_sn` and keeps
    * `ecc_private_key`; any other version asks with `sn` and keeps `private_key`. Only a non-empty key is cached.
+   * Each answer is logged at debug by {@link describeCiphers}, with the serial field asked by and whether the user id
+   * asked for is the signed-in account's; no key material is logged.
    */
   private async cipherKeyFor(
     cipherId: number,
@@ -686,7 +701,13 @@ export class P2PCommandRouter {
     const ecc = version === 8;
     try {
       for (let pass = 0; pass < 2; pass++) {
-        const [cipher] = await this.deps.mega.getCiphers([cipherId], userId, stationSn, ecc ? "station_sn" : "sn");
+        const field = ecc ? "station_sn" : "sn";
+        const ciphers = await this.deps.mega.getCiphers([cipherId], userId, stationSn, field);
+        const who = userId === this.deps.mega.auth?.userId ? "the signed-in account" : "another account";
+        (this.deps.logger ?? noopLogger).debug(
+          `[p2p] ${stationSn} get_ciphers ${cipherId} by ${field} for ${who}, pass ${pass + 1}: ${describeCiphers(ciphers)}`,
+        );
+        const [cipher] = ciphers;
         const key = ecc ? cipher?.ecc_private_key : cipher?.private_key;
         if (key) {
           this.cipherKeyCache.set(cacheKey, key);

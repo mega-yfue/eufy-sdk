@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type { EufyDevice } from "../../../core/types.js";
 import type { P2PRouterDeps } from "../command-router.js";
 import type { P2PSessionConfig } from "../p2p-session.js";
+import { noopLogger } from "../../../core/logger.js";
 import { traceCollector } from "./session-fixtures.js";
 
 /**
@@ -149,5 +150,38 @@ describe("P2PCommandRouter.ensureStation — resolveCipherKey cache", () => {
     expect(await resolveCipherKey(97)).toBe("cafebabe");
 
     expect(traces).toEqual([]);
+  });
+
+  /** Each answer is logged with its cipher ids and key lengths, never a key. */
+  it("logs each get_ciphers answer at debug without key material", async () => {
+    const lines: string[] = [];
+    const logger = { ...noopLogger, debug: (m: string) => void lines.push(m) };
+    const getCiphers = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ cipher_id: 206, private_key: "abcd" }]);
+    const router = new P2PCommandRouter(makeDeps(getCiphers, logger));
+    await router.ensureStation(DEVICE.sn);
+
+    expect(await resolveCipherKey(206)).toBeUndefined();
+    const logged = lines.filter((l) => l.includes("get_ciphers"));
+    expect(logged).toEqual([
+      `[p2p] ${DEVICE.sn} get_ciphers 206 by station_sn for another account, pass 1: 0 entries`,
+      `[p2p] ${DEVICE.sn} get_ciphers 206 by station_sn for another account, pass 2: 1 entry [cipher_id 206: ecc_private_key absent, private_key 4 chars]`,
+    ]);
+    expect(logged.join("\n")).not.toContain("abcd");
+  });
+
+  it("says the user id asked for is the signed-in account's where it is", async () => {
+    const lines: string[] = [];
+    const logger = { ...noopLogger, debug: (m: string) => void lines.push(m) };
+    const getCiphers = vi.fn().mockResolvedValue([{ cipher_id: 97, ecc_private_key: "cafebabe" }]);
+    const device = { ...DEVICE, raw: { member: { admin_user_id: "", member_user_id: "u1" } } };
+    await new P2PCommandRouter(makeDeps(getCiphers, logger, undefined, device)).ensureStation(DEVICE.sn);
+
+    expect(await resolveCipherKey(97)).toBe("cafebabe");
+    expect(lines.filter((l) => l.includes("get_ciphers"))).toEqual([
+      `[p2p] ${DEVICE.sn} get_ciphers 97 by station_sn for the signed-in account, pass 1: 1 entry [cipher_id 97: ecc_private_key 8 chars, private_key absent]`,
+    ]);
   });
 });

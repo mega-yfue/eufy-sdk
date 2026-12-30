@@ -98,9 +98,15 @@ describe("recording download", () => {
     }
   });
 
-  it("refuses a HomeBase 3 row path that names another camera, recording, month or shape", () => {
+  it("takes a HomeBase 3 row path whose camera folder is from an earlier channel", () => {
+    const storagePath = "/zx/hdd_data0/Camera00/202601/20260101120000/20260101120000.zxvideo";
+    expect(homeBase3RecordingPath(2, "20260101120000", storagePath)).toBe(storagePath);
+  });
+
+  it("refuses a HomeBase 3 row path that names another recording, month or shape", () => {
     for (const storagePath of [
-      "/zx/hdd_data0/Camera03/202601/20260101120000/20260101120000.zxvideo",
+      "/zx/hdd_data0/Camera2/202601/20260101120000/20260101120000.zxvideo",
+      "/zx/hdd_data0/Camera100/202601/20260101120000/20260101120000.zxvideo",
       "/zx/hdd_data0/Camera02/202601/20260101120001/20260101120001.zxvideo",
       "/zx/hdd_data0/Camera02/202601/20260101120000/20260101120001.zxvideo",
       "/zx/hdd_data0/Camera02/202602/20260101120000/20260101120000.zxvideo",

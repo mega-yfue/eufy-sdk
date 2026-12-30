@@ -24,7 +24,7 @@ import {
   prepareKeyExchange,
   signRequest,
 } from "../../core/crypto.js";
-import { MemorySessionStore, isSessionValid, type SessionStore } from "../../core/store.js";
+import { MemorySessionStore, isSessionValid, type PersistedSession, type SessionStore } from "../../core/store.js";
 import type { RtcToken } from "../rtc/signal-client.js";
 import type { VoiceClip } from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
@@ -308,6 +308,12 @@ const GZIP = { "x-accept-encoding": "gzip" } as const;
 /** The app's `Digest.c(password, "SHA256")`: the lower-case SHA-256 hex of the trimmed password. */
 const sha256Hex = (password: string) => createHash("sha256").update(password.trim(), "utf8").digest("hex");
 
+/** The account a stored session is kept under: a hash of the login email, whatever its case. */
+const accountKey = (email: string) => sha256Hex(email.toLowerCase());
+
+/** The device identity of a client that neither configured one nor stored one, derived from its login email. */
+const defaultOpenudid = (email: string) => createHash("md5").update(`eufy-mega:${email}`).digest("hex").slice(0, 16);
+
 /**
  * Whether a failed call timed out, as the app's `TDRepositoryImpl.isTimeoutFailure` reads it: HTTP 408 or 504, or
  * a message or error name saying `timeout` / `timed out`.
@@ -511,7 +517,7 @@ export class MegaHttpClient {
   private singlePnThings = false;
   /** The last thing description of each product fetched, persisted with the session — see {@link getThingsList}. */
   private things: unknown[];
-  /** The RTC signalling cache of each station, persisted with the session — see {@link rtcToken}. */
+  /** The RTC signalling cache of each station, the account's own, persisted with the session — see {@link rtcToken}. */
   private readonly rtcTokens: Record<string, RtcToken>;
 
   constructor(cfg: MegaClientConfig) {
@@ -533,9 +539,8 @@ export class MegaHttpClient {
     // the stored token itself has expired.
     const saved = this.store.load();
     this.things = saved?.things ?? [];
-    this.rtcTokens = { ...saved?.rtc };
-    this.openudid =
-      cfg.openudid ?? saved?.openudid ?? createHash("md5").update(`eufy-mega:${cfg.email}`).digest("hex").slice(0, 16);
+    this.rtcTokens = saved && this.isConfiguredAccount(saved) ? { ...saved.rtc } : {};
+    this.openudid = cfg.openudid ?? saved?.openudid ?? defaultOpenudid(cfg.email);
     this.phoneModel = cfg.phoneModel ?? saved?.phoneModel ?? randomPhoneModel(this.openudid);
     this.mediaUserAgent =
       cfg.mediaUserAgent ?? saved?.mediaUserAgent ?? randomUserAgent(this.openudid, this.phoneModel);
@@ -546,7 +551,8 @@ export class MegaHttpClient {
   /**
    * Install the session the store holds, if it holds a usable one: the token + its bound ECDH key, skipping
    * estimate/key-exchange/login/2FA entirely. Answers the token adopted, or `undefined`. A session logged in
-   * with a country other than the configured one is not usable: its shard is the other country's.
+   * with a country other than the configured one is not usable: its shard is the other country's. Nor is one
+   * of another account, see {@link isConfiguredAccount}.
    *
    * Read at construction, and again when a rejection is being recovered from — a store SHARED with another
    * client may already hold the session that client obtained, which is cheaper to adopt than to compete with.
@@ -559,6 +565,10 @@ export class MegaHttpClient {
   private hydrateFromStore(): string | undefined {
     const saved = this.store.load();
     if (!isSessionValid(saved) || !saved) return undefined;
+    if (!this.isConfiguredAccount(saved)) {
+      this.logger.info("[mega] stored session is not known to be the configured account's — logging in again");
+      return undefined;
+    }
     if (saved.countryCode !== undefined && saved.countryCode.toUpperCase() !== this.cfg.countryCode.toUpperCase()) {
       this.logger.info(
         `[mega] stored session was logged in with country ${saved.countryCode}, configured ${this.cfg.countryCode} — logging in again`,
@@ -589,6 +599,19 @@ export class MegaHttpClient {
     };
     this.logger.debug("[mega] restored persisted session for", saved.userId);
     return saved.authToken;
+  }
+
+  /**
+   * Whether a stored record belongs to the configured account. The device identity and the thing descriptions
+   * of another account's record still apply, being the install's and the products'; its session, certificate and
+   * RTC signalling logins do not.
+   *
+   * A record that names no account belongs to it only when its `openudid` is the one derived from the
+   * configured email.
+   */
+  private isConfiguredAccount(saved: PersistedSession): boolean {
+    if (saved.account === undefined) return saved.openudid === defaultOpenudid(this.cfg.email);
+    return saved.account === accountKey(this.cfg.email);
   }
 
   get auth(): { userId: string; authToken: string } | undefined {
@@ -2243,6 +2266,7 @@ export class MegaHttpClient {
       nickName: this.auth_.nickName,
       region: this.region,
       countryCode: this.cfg.countryCode,
+      account: accountKey(this.cfg.email),
       securityDomain: this.securityDomain,
       homeDomain: this.homeDomain,
       megaDomain: this.megaDomain,

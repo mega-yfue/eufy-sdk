@@ -44,6 +44,8 @@ export interface PersistedSession {
   region: RegionShard;
   /** The `countryCode` the session was logged in with; a different configured one logs in again. */
   countryCode?: string;
+  /** SHA-256 of the login email, trimmed and lower-cased; a different configured account logs in again. */
+  account?: string;
   /** `estimate_domain`'s `product_domains.eufy_security`, the app's Security category host. */
   securityDomain?: string;
   /** `estimate_domain`'s `product_domains.eufy_home`, the app's Home category host. */
