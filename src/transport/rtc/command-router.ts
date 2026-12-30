@@ -387,7 +387,6 @@ export class RtcCommandRouter {
 
   /** Live view, a readable feed and a live still of a camera over a PM call. Recording has no wire here. */
   mediaProviderFor(camera: RtcLiveRoute): MediaProvider {
-    // A T8N00 ends a client's running view when that client starts another, so a wall gives each camera its own.
     const own = this.deps.sessionPerCamera && camera.attached && camera.stationSn.startsWith("T8N00");
     const lane = own ? `${camera.stationSn}/${camera.cameraSn}` : undefined;
     const route = { ...camera, lane };
