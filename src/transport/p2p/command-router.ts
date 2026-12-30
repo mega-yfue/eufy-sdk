@@ -79,8 +79,10 @@ import { captureSnapshotFromShared, recordClip } from "./media.js";
 import {
   RECORDING_STATIONS,
   STANDALONE_RECORDING_CAMERAS,
+  RecordingDecoder,
   decodeRecording,
   receiveRecording,
+  type RecordingFrame,
   recordingKeyframeKey,
   type RecordingStation,
   type RecordingTransfer,
@@ -1026,7 +1028,8 @@ export class P2PCommandRouter {
 
   /**
    * Download one recording `station` holds for the attached camera `sn`, then decode it
-   * ({@link decodeRecording}). `station` is the entry {@link mediaProviderFor} bound. Downloads queue per
+   * ({@link decodeRecording}), or with `opts.sink` decode it frame by frame into the sink as it arrives
+   * ({@link RecordingDecoder}). `station` is the entry {@link mediaProviderFor} bound. Downloads queue per
    * station: the station streams one recording at a time on the camera's channel, so a download starts only
    * once the previous one has drained ({@link RecordingTransfer.drained}), even when that one's caller already
    * has its answer. An abort while waiting rejects without sending anything; an abort mid-transfer rejects at
@@ -1098,6 +1101,16 @@ export class P2PCommandRouter {
     if (station.sealed && !eccKey) {
       throw new RecordingDownloadError("key-unavailable", `cipher ${opts.cipherId} could not be obtained`);
     }
+    const stationRecord = this.recordFor(parentSn);
+    const stationDid = stationRecord?.p2pDid ?? (stationRecord?.raw as { p2p_did?: string } | undefined)?.p2p_did ?? "";
+    const keyframeKeyFrom = (reply: Buffer | undefined) => {
+      if (!station.keyframeHead) return undefined;
+      const key = recordingKeyframeKey(reply, parentSn, stationDid);
+      if (!key) throw new RecordingDownloadError("key-unavailable", "the station named no key for the recording");
+      return key;
+    };
+    const sink = opts.sink;
+    let streamed: RecordingDecoder | undefined;
     const transfer = receiveRecording(session, {
       path,
       accountId,
@@ -1106,18 +1119,18 @@ export class P2PCommandRouter {
       missingCode: station.missingCode,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
+      ...(sink
+        ? {
+            onFrame: (frame: RecordingFrame, reply: Buffer | undefined) =>
+              (streamed ??= new RecordingDecoder(station, eccKey, keyframeKeyFrom(reply), sink)).push(frame),
+          }
+        : {}),
     });
-    const stationRecord = this.recordFor(parentSn);
-    const stationDid = stationRecord?.p2pDid ?? (stationRecord?.raw as { p2p_did?: string } | undefined)?.p2p_did ?? "";
     return {
       recording: transfer.frames.then(async (frames) => {
-        const keyframeKey = station.keyframeHead
-          ? recordingKeyframeKey(await transfer.reply, parentSn, stationDid)
-          : undefined;
-        if (station.keyframeHead && !keyframeKey) {
-          throw new RecordingDownloadError("key-unavailable", "the station named no key for the recording");
-        }
-        return decodeRecording(frames, station, eccKey, keyframeKey);
+        if (!sink) return decodeRecording(frames, station, eccKey, keyframeKeyFrom(await transfer.reply));
+        streamed ??= new RecordingDecoder(station, eccKey, keyframeKeyFrom(await transfer.reply), sink);
+        return streamed.finish();
       }),
       drained: transfer.drained,
     };
