@@ -517,7 +517,7 @@ export class MegaHttpClient {
   private singlePnThings = false;
   /** The last thing description of each product fetched, persisted with the session — see {@link getThingsList}. */
   private things: unknown[];
-  /** The RTC signalling cache of each station, the account's own, persisted with the session — see {@link rtcToken}. */
+  /** The RTC signalling cache of each station and camera's own client, the account's own, persisted with the session — see {@link rtcToken}. */
   private readonly rtcTokens: Record<string, RtcToken>;
 
   constructor(cfg: MegaClientConfig) {
@@ -2283,14 +2283,20 @@ export class MegaHttpClient {
     });
   }
 
-  /** A station's cached RTC signalling login and server list, the app's `sp_webrtc[<sn>]` and `sp_webrtc_servers[<sn>]`. */
-  rtcToken(sn: string): RtcToken | undefined {
-    return this.rtcTokens[sn];
+  /**
+   * A cached RTC signalling login and server list, the app's `sp_webrtc[<sn>]` and `sp_webrtc_servers[<sn>]`. The key is
+   * the station's serial, or `<station sn>#live:<channel>` for a camera's own client.
+   */
+  rtcToken(key: string): RtcToken | undefined {
+    return this.rtcTokens[key];
   }
 
-  /** Cache a station's RTC signalling login and server list (`onWebrtcToken`, `onWebrtcServerInfo`) with the session. */
-  saveRtcToken(sn: string, token: RtcToken): void {
-    this.rtcTokens[sn] = token;
+  /**
+   * Cache an RTC signalling login and server list (`onWebrtcToken`, `onWebrtcServerInfo`) with the session, under the same
+   * key as {@link rtcToken}.
+   */
+  saveRtcToken(key: string, token: RtcToken): void {
+    this.rtcTokens[key] = token;
     this.persist();
   }
 

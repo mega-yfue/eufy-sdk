@@ -5,6 +5,7 @@ import { LiveStreamStartError, StationUnreachableError } from "../../../core/con
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RtcCallSdp } from "../call.js";
 import { buildDirectBinaryBody, buildStringBody } from "../../p2p/write-commands.js";
+import { mediaKeyOf } from "../../p2p/command-router.js";
 import { RtcCommandRouter, type RtcCommandRouterDeps, type RtcLiveRoute } from "../command-router.js";
 import type { RtcCommandCounter, RtcDataChannel } from "../data-channel.js";
 import type { IceAgent } from "../ice.js";
@@ -849,7 +850,7 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
-  it("refuses a second camera on a watched station, and with sessionPerCamera gives it a PM call of its own", async () => {
+  it("refuses a second camera on a watched station, and with sessionPerCamera gives it a client of its own", async () => {
     const other: RtcLiveRoute = { ...ROUTE, cameraSn: "T8425P0000000002", channel: 4 };
     const single = layers();
     await single.router.mediaProviderFor(ROUTE).live();
@@ -858,17 +859,16 @@ describe("RtcCommandRouter on the native layers", () => {
     const a = await wall.router.mediaProviderFor(ROUTE).live();
     const b = await wall.router.mediaProviderFor(other).live();
     expect(wall.signal.call).toHaveBeenCalledTimes(2);
-    expect(wall.signal.start).toHaveBeenCalledOnce();
+    expect(wall.signal.start).toHaveBeenCalledTimes(2);
     a.stop();
     b.stop();
     single.router.close();
     wall.router.close();
   });
 
-  describe("sessionPerCamera on a T8N00", () => {
+  describe("a client per camera with sessionPerCamera", () => {
     const cameraOn = (n: number, live = NVR_LIVE): RtcLiveRoute => ({
       ...ROUTE,
-      stationSn: "T8N00P0000000000",
       cameraSn: `T8425P000000000${n}`,
       channel: 2 + n,
       live,
@@ -876,11 +876,13 @@ describe("RtcCommandRouter on the native layers", () => {
     /** A router whose every client is a fake of its own, in the order they were opened. */
     const wall = (onFrame?: RtcCommandRouterDeps["onFrame"]) => {
       const clients: (Pick<ReturnType<typeof layers>, "signal" | "data"> & { appId?: string })[] = [];
+      const cached: string[] = [];
       const router = new RtcCommandRouter({
         userId: () => "synthetic-user",
         appId: "0123456789abcdef",
         sessionPerCamera: true,
         onFrame,
+        tokens: { get: (key) => void cached.push(key), set: () => undefined },
         layers: {
           signal: ({ appId }) => {
             const { signal, data } = layers();
@@ -891,18 +893,19 @@ describe("RtcCommandRouter on the native layers", () => {
           pmIce: layers().pmIce,
         },
       });
-      return { router, clients };
+      return { router, clients, cached };
     };
     const notify = (c: { data: EventEmitter }) => c.data.emit("notify", 1351, Buffer.from("{}\0"), head(1351, 3));
 
     it("runs each camera's view on a login, app id and data channel of its own", async () => {
-      const { router, clients } = wall();
+      const { router, clients, cached } = wall();
       router.keepWarm(cameraOn(1));
       await router.mediaProviderFor(cameraOn(1)).live();
       await router.mediaProviderFor(cameraOn(2)).live();
       expect(clients.map((c) => c.signal.call.mock.calls.length)).toEqual([0, 1, 1]);
       expect(new Set(clients.map((c) => c.appId)).size).toBe(3);
       expect(clients[0]!.appId).toBe("0123456789abcdef");
+      expect(cached).toEqual([ROUTE.stationSn, mediaKeyOf(ROUTE.stationSn, 3), mediaKeyOf(ROUTE.stationSn, 4)]);
       await vi.waitFor(() => expect(clients.map((c) => c.data.listenerCount("notify"))).toEqual([1, 1, 1]));
       router.close();
       expect(clients.map((c) => c.signal.close.mock.calls.length)).toEqual([1, 1, 1]);
