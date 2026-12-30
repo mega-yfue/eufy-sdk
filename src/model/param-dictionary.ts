@@ -376,7 +376,7 @@ export const SECURITY_PARAMS: Record<number, ParamDef> = {
   },
   1252: {
     name: "motionDetectionType",
-    type: "bool",
+    type: "number",
   },
   1253: {
     name: "timeSystem",
