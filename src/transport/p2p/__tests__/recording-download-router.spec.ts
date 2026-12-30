@@ -463,11 +463,27 @@ describe("recording download through the router", () => {
     }
   });
 
-  it("refuses a HomeBase 3 row path for another camera or recording before sending anything", async () => {
+  it("sends a HomeBase 3 row path whose camera folder is from an earlier channel", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media, sent } = homeBase3();
+      const storagePath = `/zx/hdd_data0/Camera02/202601/${RECORDING}/${RECORDING}.zxvideo`;
+
+      const download = media.downloadRecording!({ recording: RECORDING, cipherId: 0, storagePath });
+      await vi.advanceTimersByTimeAsync(100);
+      await download;
+
+      expect(sent).toEqual([[1024, storagePath, ACCOUNT_ID, 1]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a HomeBase 3 row path for another recording or of another shape before sending anything", async () => {
     const { media, sent } = homeBase3();
 
     for (const storagePath of [
-      `/zx/hdd_data0/Camera02/202601/${RECORDING}/${RECORDING}.zxvideo`,
+      `/zx/hdd_data0/Camera2/202601/${RECORDING}/${RECORDING}.zxvideo`,
       `/zx/hdd_data0/Camera01/202601/${MISSING}/${MISSING}.zxvideo`,
       `/zx/hdd_data0/Camera01/202601/../../../../etc/passwd`,
     ]) {

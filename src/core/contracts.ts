@@ -1078,10 +1078,11 @@ export interface MediaProvider {
    * `cipherUserId` the account its archive row states for it (`account`), without which the camera's own account
    * is asked; neither is read on a station that stores its recordings in the clear. `storagePath` is the full
    * path the station's `history_record_info` row names for it (`storage_path`): a HomeBase 3 with a drive
-   * installed stores there rather than on internal storage, and a path that does not name this camera's
-   * recording rejects `invalid-recording`. Without it the station's internal storage is asked. One download runs
-   * at a time per station. Rejects with {@link RecordingDownloadError}. Optional, and absent on a camera whose
-   * station's recording download is unverified.
+   * installed stores there rather than on internal storage, under the channel the camera had when it recorded. A
+   * path that is not a camera folder's recording named `recording` rejects `invalid-recording`. Without it the
+   * station's internal storage is asked. One download runs at a time per station. Rejects with
+   * {@link RecordingDownloadError}. Optional, and absent on a camera whose station's recording download is
+   * unverified.
    */
   downloadRecording?(
     opts: {
