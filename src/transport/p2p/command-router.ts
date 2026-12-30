@@ -1575,7 +1575,7 @@ export class P2PCommandRouter {
     sn: string,
     param: number,
     data: Record<string, unknown>,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; match?: (payload: Record<string, unknown>) => boolean } = {},
   ): Promise<Record<string, unknown>> {
     const { session, channel } = await this.resolveSession(sn);
     const timeoutMs = opts.timeoutMs ?? 15000;
@@ -1586,9 +1586,10 @@ export class P2PCommandRouter {
       }, timeoutMs);
       const onData = (f: P2PFrame): void => {
         const j = f.json as { cmd?: number; payload?: unknown } | undefined;
-        if (j?.cmd === param && j.payload && typeof j.payload === "object") {
+        const payload = j?.cmd === param && j.payload && typeof j.payload === "object" ? j.payload : undefined;
+        if (payload && (opts.match?.(payload as Record<string, unknown>) ?? true)) {
           cleanup();
-          resolve(j.payload as Record<string, unknown>);
+          resolve(payload as Record<string, unknown>);
         }
       };
       const cleanup = (): void => {

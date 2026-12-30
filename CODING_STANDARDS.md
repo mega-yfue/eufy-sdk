@@ -31,6 +31,8 @@ pull request.
    current vendor app, including the caching, power handling and retries that speaking it needs. A
    behaviour the app doesn't have, or a host choice that overrides what the device reports (which peers
    to use, a power tier no evidence about the hardware backs), belongs in the host.
+   One exception: several cameras streaming at once (a camera wall, a host showing several feeds), which
+   the app never does, ships opt-in under `sessionPerCamera`, on one engine for P2P and RTC.
 6. **Finish before starting.** While a pull request of yours has changes requested, fix it or answer
    its threads before you open another. Only the reviewer resolves a review thread.
 

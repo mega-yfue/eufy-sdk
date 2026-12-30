@@ -37,6 +37,7 @@ import {
   type AbortableCall,
 } from "../../core/contracts.js";
 import type { Logger } from "../../core/logger.js";
+import { FragmentRecording } from "../p2p/fragment-recording.js";
 import { GET_PARAMS_BODY, speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
 import { P2PDataType, parseDataFrameHeader, readNullTerminatedString } from "../p2p/codec.js";
@@ -143,8 +144,12 @@ interface Station {
 }
 
 class StationStreamBusyError extends Error {
-  constructor(stationSn: string, servingSn: string) {
-    super(`rtc live: ${stationSn} is serving ${servingSn}; one camera at a time without sessionPerCamera`);
+  constructor(stationSn: string, servingSn: string, sameCamera: boolean) {
+    super(
+      sameCamera
+        ? `rtc live: ${servingSn} is serving another view, stop it before switching lenses`
+        : `rtc live: ${stationSn} is serving ${servingSn}; one camera at a time without sessionPerCamera`,
+    );
     this.name = "StationStreamBusyError";
   }
 }
@@ -194,7 +199,10 @@ const eccPublicHex = () =>
 
 export class RtcCommandRouter {
   private readonly stations = new Map<string, Station>();
-  private readonly lives = new Map<string, { cameraSn: string; source: SharedLiveSource; stream?: RtcPmLiveStream }>();
+  private readonly lives = new Map<
+    string,
+    { cameraSn: string; view?: number; source: SharedLiveSource; stream?: RtcPmLiveStream }
+  >();
   private readonly talking = new Set<string>();
   /** The app's `RtcLivePlayerBridge.msgIdMap`: the last live `msg_id` per station, process-wide. */
   private readonly msgIds = new Map<string, number>();
@@ -297,6 +305,7 @@ export class RtcCommandRouter {
       if (String(body.transaction) !== transaction) return undefined;
       if (typeof body.mIntRet === "number" && body.mIntRet !== 0)
         throw new Error(`rtc: ${route.stationSn} refused ${table}: ${body.msg ?? body.mIntRet} (${body.mIntRet})`);
+      if (body.data === "") return [];
       return Array.isArray(body.data) ? body.data : undefined;
     });
   }
@@ -352,9 +361,9 @@ export class RtcCommandRouter {
     channel: number,
     param: number,
     data: Record<string, unknown>,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; match?: (payload: Record<string, unknown>) => boolean } = {},
   ): Promise<Record<string, unknown>> {
-    return this.ask(route, channel, param, { kind: "set-json", param, data, channel }, opts.timeoutMs);
+    return this.ask(route, channel, param, { kind: "set-json", param, data, channel }, opts.timeoutMs, opts.match);
   }
 
   /** Send `cmd` and answer the `payload` of the `1351` notify whose JSON `cmd` is `subCmd` ({@link query}). */
@@ -364,13 +373,16 @@ export class RtcCommandRouter {
     subCmd: number,
     cmd: Command,
     timeoutMs = 15_000,
+    match: (payload: Record<string, unknown>) => boolean = () => true,
   ): Promise<Record<string, unknown>> {
     const send = () => this.dispatchCommand(route, cmd);
     return this.read(route, [CommandType.CMD_NOTIFY_PAYLOAD], send, { timeoutMs }, (body, head) => {
       const frame = decodeFrame(route.stationSn, parseDataFrameHeader(head), body, body, P2PDataType.DATA);
       if (route.attached && frame.channel !== channel) return undefined;
       const answer = frame.json?.cmd === subCmd ? frame.json.payload : undefined;
-      return answer && typeof answer === "object" ? (answer as Record<string, unknown>) : undefined;
+      return answer && typeof answer === "object" && match(answer as Record<string, unknown>)
+        ? (answer as Record<string, unknown>)
+        : undefined;
     });
   }
 
@@ -395,7 +407,7 @@ export class RtcCommandRouter {
     return () => undefined;
   }
 
-  /** Live view, a readable feed and a live still of a camera over a PM call. Recording has no wire here. */
+  /** Live view, a readable feed, fragmented recording and a live still of a camera over a PM call. A bounded clip has no wire here. */
   mediaProviderFor(route: RtcLiveRoute): MediaProvider {
     return {
       live: (opts) => this.withLiveSource(route, opts ?? {}, (source) => attachUnlessAborted(source, opts?.signal)),
@@ -410,6 +422,11 @@ export class RtcCommandRouter {
           if (!(e instanceof StationStreamBusyError)) throw e;
           throw new LiveSnapshotUnavailableError("source-failed", e.message, { cause: e });
         }),
+      recordFragments: (opts) =>
+        new FragmentRecording(
+          this.withLiveSource(route, opts ?? {}, (source) => source),
+          opts,
+        ),
       record: async () => {
         throw new Error(`record is not available for ${route.cameraSn} over RTC`);
       },
@@ -463,7 +480,7 @@ export class RtcCommandRouter {
     this.talking.add(sn);
     talk.on("stop", () => this.talking.delete(sn));
     try {
-      consumer = await this.withLiveSource(route, opts, (source) => source.attach());
+      consumer = await this.withLiveSource(route, opts, (source) => source.attach(), "talkback");
       // The app's encoder follows the format its decoder last detected, AAC-LC until then; its ELD unit is 480 samples.
       const codec = speakerCodec(consumer, talk, TALKBACK_CODEC_WAIT_MS);
       await new Promise<void>((resolve, reject) => {
@@ -726,22 +743,26 @@ export class RtcCommandRouter {
 
   /**
    * Hand `use` the station's live source for this camera in the same turn it is created or reused, so a consumer it
-   * attaches is counted before another caller looks. Another camera whose source has consumers refuses this one; one
-   * with none is disposed and the slot taken. A `view` the camera's lens list does not hold is refused.
+   * attaches is counted before another caller looks. A watched source for a different camera or view refuses this
+   * one. A lingering source with no readers gives up its slot. A lens outside the camera's list is refused.
+   * Talkback without a lens joins whichever view of the same camera holds the audio track.
    */
   private async withLiveSource<T>(
     route: RtcLiveRoute,
     opts: SharedSourceHints & AbortableCall & Pick<SharedLiveOpts, "batteryBudgetMs" | "budgetGraceMs">,
     use: (source: SharedLiveSource) => T,
+    purpose: "video" | "talkback" = "video",
   ): Promise<Awaited<T>> {
     opts.signal?.throwIfAborted();
     const live = route.live;
     if (!live) throw new Error(`rtc live: no RTC start frame for ${route.cameraSn} in the bundle data`);
-    if (opts.view !== undefined && !route.sensors?.includes(opts.view))
-      throw new Error(`rtc live: ${route.cameraSn} lists no lens ${opts.view}`);
+    const { view } = opts;
+    if (view !== undefined && !route.sensors?.includes(view))
+      throw new Error(`rtc live: ${route.cameraSn} lists no lens ${view}`);
+    const selection = purpose === "talkback" && view === undefined ? "any" : view;
     const sn = route.stationSn;
     const key = this.liveKey(route);
-    this.refuseIfWatched(route);
+    this.conflictingSource(route, selection);
     const st = this.station(route);
     await this.loggedIn(
       sn,
@@ -749,16 +770,15 @@ export class RtcCommandRouter {
       AbortSignal.any([AbortSignal.timeout(CONNECT_TIMEOUT_MS), ...(opts.signal ? [opts.signal] : [])]),
       opts.signal,
     );
-    this.refuseIfWatched(route);
-    const current = this.lives.get(key);
-    if (current && current.cameraSn !== route.cameraSn) {
+    const idle = this.conflictingSource(route, selection);
+    if (idle) {
       this.lives.delete(key);
-      current.source.dispose();
+      idle.dispose();
     }
     let entry = this.lives.get(key);
     if (!entry) {
       const source: SharedLiveSource = new SharedLiveSource({
-        makeStream: () => (entry!.stream = this.pmStream(route, st, live, opts.entryType ?? 0, opts.view)),
+        makeStream: () => (entry!.stream = this.pmStream(route, st, live, opts.entryType ?? 0, view)),
         label: `${sn}#${route.channel}`,
         logger: this.deps.logger,
         powered: opts.powered,
@@ -769,7 +789,7 @@ export class RtcCommandRouter {
           if (this.lives.get(key)?.source === source) this.lives.delete(key);
         },
       });
-      entry = { cameraSn: route.cameraSn, source };
+      entry = { cameraSn: route.cameraSn, view, source };
       this.lives.set(key, entry);
     }
     return await use(entry.source);
@@ -780,10 +800,15 @@ export class RtcCommandRouter {
     return this.deps.sessionPerCamera ? route.cameraSn : route.stationSn;
   }
 
-  private refuseIfWatched(route: RtcLiveRoute): void {
+  /** Return the incompatible source to retire after login, or refuse while it has readers. */
+  private conflictingSource(route: RtcLiveRoute, view?: number | "any"): SharedLiveSource | undefined {
     const current = this.lives.get(this.liveKey(route));
-    if (current && current.cameraSn !== route.cameraSn && current.source.consumerCount > 0)
-      throw new StationStreamBusyError(route.stationSn, current.cameraSn);
+    if (!current) return undefined;
+    const sameCamera = current.cameraSn === route.cameraSn;
+    if (sameCamera && (view === "any" || current.view === view)) return undefined;
+    if (current.source.consumerCount > 0)
+      throw new StationStreamBusyError(route.stationSn, current.cameraSn, sameCamera);
+    return current.source;
   }
 
   /**

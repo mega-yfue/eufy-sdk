@@ -74,7 +74,7 @@
  *    signalling socket, and it is read no further. A PM session reads `sdp` once
  *    (`ice-u`, `ice-p`, `asc`, `vsc`, `sg`, `sgc`) and `candidate`, one per host / srflx / relay.
  *    A PRIV1 session, once its call drew a 100 or 200, reads `file_candidate` with its `file_candidate_num`; an INFO 200
- *    on it whose decrypted attach, plain or as base64 text, is `{"file_candidate_num": n}` acks our candidate n.
+ *    on it whose decrypted attach is the plain JSON `{"file_candidate_num": n}` acks our candidate n.
  *    An INFO of ours (kind 4, byte 15 = 0, byte 18 = 1, byte 44 = 1 for a candidate) goes out once on the call socket,
  *    its attach JSON under the session key. The call's ICE reaching connected ends the CALL repeat.
  * 8. Hang-up of a PRIV1 or PM call sends nothing: the session closes, and its socket with the type's last call.
@@ -687,11 +687,11 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   }
 
   /**
-   * The decrypted attach JSON of a call body (or, when `base64`, of its base64 text), `{}` when absent or unreadable.
+   * The decrypted attach JSON of a call body, `{}` when absent or unreadable.
    * Traces its shape: length, byte 18, key names, the type and length of `sdp`, and for the attach and a string `sdp` how a
    * strict JSON parse fares, whether text follows the last `}` and whether a control character occurs.
    */
-  private attach(header: Buffer, body: Buffer, base64 = false): Record<string, unknown> {
+  private attach(header: Buffer, body: Buffer): Record<string, unknown> {
     const n = body.readUInt16LE(4);
     const head = `${describe(header)} attach: ${n} bytes, byte 18 ${header[18]}`;
     let a = body.subarray(RTC_CALL_BODY_LENGTH, RTC_CALL_BODY_LENGTH + n);
@@ -701,8 +701,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
       this.trace(`${head}, unreadable`);
       return {};
     }
-    const raw = readNullTerminatedString(a);
-    const text = base64 && !jsonObject(raw) ? Buffer.from(raw, "base64").toString() : raw;
+    const text = readNullTerminatedString(a);
     const o = jsonObject(text);
     const sdp = o?.sdp;
     this.trace(
@@ -783,7 +782,7 @@ export class RtcSignalClient extends EventEmitter<RtcSignalEvents> {
   private onInfoAck(header: Buffer, body: Buffer): void {
     const uuid = callUuidOf(body);
     if (this.calls.get(uuid)?.type !== RtcCallType.PRIV1) return;
-    const num = this.attach(header, body, true).file_candidate_num;
+    const num = this.attach(header, body).file_candidate_num;
     if (typeof num === "number") this.emit("fileCandidateAck", uuid, num);
   }
 

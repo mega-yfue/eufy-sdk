@@ -187,6 +187,18 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("returns no rows when a table reply carries an empty string", async () => {
+    const { router, data } = layers();
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction } = JSON.parse(body as string).payload;
+      const reply = Buffer.from(JSON.stringify({ transaction, data: "" }));
+      queueMicrotask(() => data.emit("notify", 1306, reply, head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readTable(ROUTE, "synthetic_table", { timeoutMs: 100 })).resolves.toEqual([]);
+    router.close();
+  });
+
   it("answers a query with the payload of the 1351 notify echoing its id on the device's channel", async () => {
     const { router, data } = layers();
     const reply = (cmd: number, payload: unknown) => Buffer.from(JSON.stringify({ cmd, payload }) + "\0");
@@ -222,6 +234,24 @@ describe("RtcCommandRouter on the native layers", () => {
     await expect(answer).resolves.toEqual({ points: [{ index: 0, enable: 1 }] });
     const body = JSON.stringify({ commandType: 6034, data: { value: 0 } });
     expect(data.command).toHaveBeenCalledExactlyOnceWith(1700, body, 3);
+    router.close();
+  });
+
+  it("answers two concurrent preset image reads each with the notify carrying its own index", async () => {
+    const { router, data } = layers();
+    const reply = (index: number) =>
+      Buffer.from(JSON.stringify({ cmd: 6097, payload: { index, data: `/9j/${index}` } }) + "\0");
+    data.command.mockImplementation(async (_cmd: number, body?: unknown) => {
+      if (JSON.parse(String(body)).data.value === 2)
+        queueMicrotask(() => [2, 1].forEach((i) => data.emit("notify", 1351, reply(i), head(1351, 3))));
+      return u32(0);
+    });
+    const image = (index: number) =>
+      router.controlQuery(ROUTE, 3, 6097, { value: index }, { timeoutMs: 100, match: (r) => r.index === index });
+    await expect(Promise.all([image(1), image(2)])).resolves.toEqual([
+      { index: 1, data: "/9j/1" },
+      { index: 2, data: "/9j/2" },
+    ]);
     router.close();
   });
 
@@ -468,6 +498,34 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(signal.hangup).toHaveBeenCalledWith("pm-call");
   });
 
+  it("records fMP4 fragments off the live view, its AAC audio muxed beside the video", async () => {
+    const { router, agent } = layers();
+    const recording = router.mediaProviderFor({ ...ROUTE, version: 4000 }).recordFragments!()[Symbol.asyncIterator]();
+    const first = recording.next();
+    await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+    const rtp = (seq: number, marker: boolean, ...payload: Buffer[]) =>
+      Buffer.concat([Buffer.from([0x80, marker ? 0xe3 : 0x63, 0, seq, 0, 0, 0x23, 0x28, 0, 0, 0, 1]), ...payload]);
+    const trailer = Buffer.alloc(9);
+    trailer.writeBigUInt64LE(BigInt(Date.now()));
+    trailer[8] = 3;
+    agent.emit("data", rtp(1, false, Buffer.from("6742c01eaabb", "hex")));
+    agent.emit("data", rtp(2, false, Buffer.from("68ce3c80", "hex")));
+    agent.emit("data", rtp(3, true, Buffer.from("658884001122", "hex"), trailer));
+    agent.emit(
+      "data",
+      Buffer.concat([
+        Buffer.from("806f0002000023280000000a", "hex"),
+        Buffer.from("fff16040013ffc0102", "hex"),
+        Buffer.from([3]),
+      ]),
+    );
+    const { value } = await first;
+    expect(value.init.includes("avc1")).toBe(true);
+    expect(value.init.includes("mp4a")).toBe(true);
+    await recording.return!();
+    router.close();
+  });
+
   it("keeps the data channel open during a live view and closes it afterward, unless a command used it", async () => {
     for (const commanded of [false, true]) {
       const { router, data, agent, priv1 } = layers();
@@ -595,6 +653,38 @@ describe("RtcCommandRouter on the native layers", () => {
     await expect(layers().router.mediaProviderFor(route).live({ view: 2 })).rejects.toThrow("lists no lens 2");
   });
 
+  it.each([false, true])(
+    "shares only the selected view until its final reader leaves (sessionPerCamera %s)",
+    async (perCamera) => {
+      for (const [view, other] of [
+        [0, 1],
+        [1, undefined],
+        [undefined, 0],
+      ]) {
+        const { router, signal, agent } = layers(undefined, perCamera);
+        const media = router.mediaProviderFor({ ...ROUTE, sensors: [0, 1] });
+        const first = media.live({ view });
+        const competing = media.live({ view: other });
+        await expect(competing).rejects.toThrow("another view");
+        const second = await media.live({ view });
+        (await first).stop();
+        await expect(media.openReadable!({ view: other })).rejects.toThrow("another view");
+        await expect(media.snapshotLive({ view: other })).rejects.toMatchObject({ reason: "source-failed" });
+        expect(signal.call).toHaveBeenCalledOnce();
+        second.stop();
+        const next = await media.live({ view: other });
+        expect(signal.call).toHaveBeenCalledTimes(2);
+        expect(signal.hangup).toHaveBeenCalledOnce();
+        const start = JSON.parse(sent(agent, agent.write.mock.calls.length - 1).body.toString());
+        expect(start.payload.chn_list.map((x: { sensor: number }) => x.sensor)).toEqual(
+          other === undefined ? [0, 1] : [other],
+        );
+        next.stop();
+        router.close();
+      }
+    },
+  );
+
   it("starts a standalone T8170 with its 1700 inner 1000, the event-stream flag in byte 14, and stops with 1004", async () => {
     const { router, agent } = layers();
     const sn = "T8170P0000000000";
@@ -684,6 +774,25 @@ describe("RtcCommandRouter on the native layers", () => {
     consumer.stop();
     router.close();
   });
+
+  it.each([false, true])(
+    "keeps the selected lens for talkback without a view (sessionPerCamera %s)",
+    async (perCamera) => {
+      const { router, signal, agent } = layers(undefined, perCamera);
+      const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const talkStop = { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const media = router.mediaProviderFor({ ...ROUTE, sensors: [0, 1], live: { ...NVR_LIVE!, talkStart, talkStop } });
+      const first = media.live({ view: 1 });
+      const opening = media.talkback!();
+      setImmediate(() => showView(agent));
+      const talk = await opening;
+      (await first).stop();
+      await expect(media.live({ view: 0 })).rejects.toThrow("another view");
+      expect(signal.call).toHaveBeenCalledOnce();
+      await talk.stop();
+      router.close();
+    },
+  );
 
   it("talks inside a T9000 camera's view: 1005/1006 over the data channel, its audio's AAC as plain RTP on the PM call", async () => {
     const { router, agent, data } = layers();

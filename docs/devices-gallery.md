@@ -377,12 +377,8 @@ and no control.
   <figcaption>Garage-Control Cam <span class="model">T8452</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T84A0.webp" alt="Wall Light Cam S120 T84A0" loading="lazy" />
-  <figcaption>Wall Light Cam S120 <span class="model">T84A0</span></figcaption>
-</figure>
-<figure>
-  <img src="/devices/security/security-T81A0.webp" alt="Solar Wall Light Cam S120 T81A0" loading="lazy" />
-  <figcaption>Solar Wall Light Cam S120 <span class="model">T81A0</span></figcaption>
+  <img src="/devices/security/security-T84A0.webp" alt="Solar Wall Light Cam S120 T84A0" loading="lazy" />
+  <figcaption>Solar Wall Light Cam S120 <span class="model">T84A0 · T81A0</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T84A1.webp" alt="Wall Light Cam S100 T84A1" loading="lazy" />

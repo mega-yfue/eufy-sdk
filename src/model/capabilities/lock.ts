@@ -233,11 +233,19 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
   return report?.code === 0 ? report : undefined;
 }
 
+/** The envelope `apiCommand` the app sends each keypad opcode under over P2P; over secure MQTT all four go under 1940. */
+const KEYPAD_CMD = { ADD_PW: 6002, UPDATE_PW: 6014, QUERY_ALL_USERS: 6007, DELETE_USER: 6004 } as const;
+
 /**
- * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
- * change one, list them all, and delete a user with every code stored under it.
+ * The keypad's `ff09` opcodes with their {@link KEYPAD_CMD}: add a code, change one, list them all, and delete a user
+ * with every code stored under it.
  */
-const KEYPAD = { add: 0x24, change: 0x26, list: 0x2c, delete: 0x2d, apiCommand: 6012 } as const;
+const KEYPAD = {
+  add: [0x24, KEYPAD_CMD.ADD_PW],
+  change: [0x26, KEYPAD_CMD.UPDATE_PW],
+  list: [0x2c, KEYPAD_CMD.QUERY_ALL_USERS],
+  delete: [0x2d, KEYPAD_CMD.DELETE_USER],
+} as const;
 
 /**
  * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
@@ -450,7 +458,7 @@ async function addPasscode(
   if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
   const shortUserId = await users.addUser(name);
   const remains = `cloud user ${shortUserId} remains`;
-  const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
+  const passwordId = await exchange(...KEYPAD.add, [
     Buffer.from(passcode, "ascii"),
     Buffer.from([window.userType]),
     ...window.fields,
@@ -542,7 +550,7 @@ async function listPasscodes(exchange: NonNullable<Ff09SettingsReader["exchange"
   let status: number;
   do {
     const received = entries.length;
-    const reply = await exchange(KEYPAD.list, KEYPAD.apiCommand, [Buffer.from([received])]);
+    const reply = await exchange(...KEYPAD.list, [Buffer.from([received])]);
     for (const { tag, value } of reply.run) {
       if (tag === 0xa1) entries.push(new Map());
       entries.at(-1)?.set(tag, value);
@@ -575,10 +583,7 @@ async function changePasscode(
 ): Promise<void> {
   if (!/^[0-9a-fA-F]{4}$/.test(passwordId)) throw new Error("lock.changePasscode: a password id is 4 hex digits");
   if (!/^\d+$/.test(passcode)) throw new Error("lock.changePasscode: a passcode is digits only");
-  const reply = await exchange(KEYPAD.change, KEYPAD.apiCommand, [
-    Buffer.from(passwordId, "hex"),
-    Buffer.from(passcode, "ascii"),
-  ]);
+  const reply = await exchange(...KEYPAD.change, [Buffer.from(passwordId, "hex"), Buffer.from(passcode, "ascii")]);
   if (reply.status !== 0) throw new Error(`lock.changePasscode: device result ${reply.status}`);
 }
 
@@ -598,7 +603,7 @@ async function deleteUser(
   if (shortUserId.toLowerCase() === ownShortUserId.toLowerCase()) {
     throw new Error("lock.deleteUser: refusing to delete the account's own user");
   }
-  const reply = await exchange(KEYPAD.delete, KEYPAD.apiCommand, [Buffer.from(shortUserId, "hex")]);
+  const reply = await exchange(...KEYPAD.delete, [Buffer.from(shortUserId, "hex")]);
   if (reply.status !== 0) throw new Error(`lock.deleteUser: device result ${reply.status}`);
   await users.deleteUser(shortUserId);
 }

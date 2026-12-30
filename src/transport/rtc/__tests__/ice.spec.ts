@@ -279,9 +279,7 @@ describe("priv1", () => {
         h[14] = 1;
         h.writeUInt16LE(status, 16);
       }
-      const text = Buffer.from(
-        kind === 4 && status ? Buffer.from(JSON.stringify(json)).toString("base64") : JSON.stringify(json),
-      );
+      const text = Buffer.from(JSON.stringify(json));
       sent[0]!.socket.emit(
         "message",
         wrapRtcPacket(rtcPacket(h, 7, callBody(uuid, "station", rtcEncrypt(text, KEY, TS)))),
