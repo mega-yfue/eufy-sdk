@@ -22,8 +22,8 @@
  * One live view per station, as the app plays one: a second camera is refused while the first one's view has consumers.
  * With {@link RtcCommandRouterDeps.sessionPerCamera} each attached camera's view runs on a client of its own instead,
  * filed under {@link mediaKeyOf} as the P2P router files a camera's own connection, with its own login, app id and data
- * channel, closed when the view ends. A T8N00 ends a client's running view when that client starts another. Each lens
- * of a camera and its lens page count as views of their own there, so they stream side by side.
+ * channel, closed when the view ends. A station can end a client's running view when that client starts another. Each
+ * lens of a camera and its lens page count as views of their own there, so they stream side by side.
  */
 import { createECDH, createHash, randomInt } from "node:crypto";
 import { once } from "node:events";
@@ -40,6 +40,7 @@ import {
   type AbortableCall,
 } from "../../core/contracts.js";
 import type { Logger } from "../../core/logger.js";
+import { FragmentRecording, type FragmentRecordingOptions } from "../p2p/fragment-recording.js";
 import {
   GET_PARAMS_BODY,
   isMediaKey,
@@ -423,7 +424,7 @@ export class RtcCommandRouter {
     return () => undefined;
   }
 
-  /** Live view, a readable feed and a live still of a camera over a PM call. Recording has no wire here. */
+  /** Live view, a readable feed, fragmented recording and a live still of a camera over a PM call. A bounded clip has no wire here. */
   mediaProviderFor(route: RtcLiveRoute): MediaProvider {
     const keyOf = (view?: number) =>
       this.deps.sessionPerCamera && route.attached ? mediaKeyOf(route.stationSn, route.channel, view) : route.stationSn;
@@ -443,6 +444,7 @@ export class RtcCommandRouter {
           if (!(e instanceof StationStreamBusyError)) throw e;
           throw new LiveSnapshotUnavailableError("source-failed", e.message, { cause: e });
         }),
+      recordFragments: (opts) => this.recordFragments(route, keyOf(opts?.view), opts ?? {}),
       record: async () => {
         throw new Error(`record is not available for ${route.cameraSn} over RTC`);
       },
@@ -456,6 +458,24 @@ export class RtcCommandRouter {
   private openedKey(route: RtcLiveRoute): string | undefined {
     const camera = mediaKeyOf(route.stationSn, route.channel);
     return [...this.stations.keys()].findLast((key) => key === camera || key.startsWith(`${camera}:`));
+  }
+
+  /** A fragmented recording off the live view, whose client stays held until the recording has attached. */
+  private recordFragments(
+    route: RtcLiveRoute,
+    key: string,
+    opts: FragmentRecordingOptions & SharedSourceHints,
+  ): FragmentRecording {
+    const recording: FragmentRecording = new FragmentRecording(
+      new Promise((resolve, reject) => {
+        this.withLiveSource(route, key, opts, async (source) => {
+          resolve(source);
+          await recording.ready;
+        }).catch(reject);
+      }),
+      opts,
+    );
+    return recording;
   }
 
   /**
@@ -549,8 +569,8 @@ export class RtcCommandRouter {
 
   /**
    * The client filed under `key`, the station's own by default, created and started on first use; a route missing its
-   * did, license or host throws. A camera's own client calls under an app id of its own: a T8N00 ends the running view
-   * of a client that shares one with the next.
+   * did, license or host throws. A camera's own client calls under an app id of its own: a station can end the
+   * running view of a client that shares one with the next.
    */
   private station(route: RtcRoute, key = route.stationSn): Station {
     const sn = route.stationSn;

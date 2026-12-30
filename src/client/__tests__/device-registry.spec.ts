@@ -1,4 +1,5 @@
 import { DeviceRegistry } from "../device-registry.js";
+import { EufyMega } from "../eufy-mega.js";
 import { SessionExpiredError, type MegaHttpClient } from "../../transport/http/mega-client.js";
 
 /**
@@ -183,6 +184,30 @@ describe("DeviceRegistry", () => {
 
       await expect(reg.getDevices()).rejects.toBeInstanceOf(SessionExpiredError);
       expect(errors).toEqual([]); // the caller is told by the rejection, not beside a successful-looking result
+    });
+
+    /** A first pass that lost one house resolves a subset, and the facade says so; a full pass says complete. */
+    it("reports a list that lost a house query as incomplete", async () => {
+      let failH1 = true;
+      const eufy = new EufyMega({ email: "t@example.com", password: "x" });
+      vi.spyOn(eufy.api, "getDeviceRelationList").mockRejectedValue(new Error("not faked"));
+      vi.spyOn(eufy.api, "getThingsList").mockRejectedValue(new Error("not faked"));
+      vi.spyOn(eufy.api, "post").mockImplementation((async (_s: string, path: string, body?: any) => {
+        if (path.endsWith("get_house_list")) return { house_infos: [{ house_id: "H1" }] };
+        if (body?.house_id === "H1") {
+          if (failH1) throw new Error("body boom");
+          return { devices: [rawDevice("B", { p2p_did: undefined })] };
+        }
+        return { devices: [rawDevice("A", { p2p_did: undefined })] };
+      }) as any);
+      eufy.on("error", () => {});
+
+      expect((await eufy.getDevices()).map((d) => d.sn)).toEqual(["A"]);
+      expect(eufy.deviceListComplete).toBe(false);
+
+      failH1 = false;
+      expect((await eufy.getDevices()).map((d) => d.sn)).toEqual(["A", "B"]);
+      expect(eufy.deviceListComplete).toBe(true);
     });
 
     /** The devices already known stay known: a rejection is not a reason to forget the account. */
