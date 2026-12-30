@@ -233,12 +233,19 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
   return report?.code === 0 ? report : undefined;
 }
 
+/** The envelope `apiCommand` the app sends each keypad opcode under over P2P; over secure MQTT all four go under 1940. */
+const KEYPAD_CMD = { ADD_PW: 6002, UPDATE_PW: 6014, QUERY_ALL_USERS: 6007, DELETE_USER: 6004 } as const;
+
 /**
- * The keypad's `ff09` opcodes, each with the envelope `apiCommand` the app sends it under over P2P (`ADD_PW`,
- * `UPDATE_PW`, `QUERY_ALL_USERS`, `DELETE_USER`): add a code, change one, list them all, and delete a user with every
- * code stored under it. Over secure MQTT the app sends all four under 1940.
+ * The keypad's `ff09` opcodes with their {@link KEYPAD_CMD}: add a code, change one, list them all, and delete a user
+ * with every code stored under it.
  */
-const KEYPAD = { add: [0x24, 6002], change: [0x26, 6014], list: [0x2c, 6007], delete: [0x2d, 6004] } as const;
+const KEYPAD = {
+  add: [0x24, KEYPAD_CMD.ADD_PW],
+  change: [0x26, KEYPAD_CMD.UPDATE_PW],
+  list: [0x2c, KEYPAD_CMD.QUERY_ALL_USERS],
+  delete: [0x2d, KEYPAD_CMD.DELETE_USER],
+} as const;
 
 /**
  * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
