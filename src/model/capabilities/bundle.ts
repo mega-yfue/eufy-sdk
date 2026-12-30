@@ -838,10 +838,8 @@ export function qualityOf(
   let take: QualityTake;
   if (mode === "cur_mode" || mode === "cur_mode_or_app") {
     if (!("cur_mode" in cfg)) {
-      if (mode !== "cur_mode_or_app") return undefined;
-      const rawTier = cfg.app_video_quality;
-      const tier = typeof rawTier === "string" ? toInt(rawTier) : rawTier;
-      return typeof tier === "number" && Number.isFinite(tier) ? tier : undefined;
+      const tier = toInt(cfg.app_video_quality);
+      return mode === "cur_mode_or_app" && Number.isInteger(tier) ? (tier as number) : undefined;
     }
     take = [0, 1].includes(Number(cfg.cur_mode)) ? "mode_0" : "mode_1";
   } else take = typeof mode === "object" ? (mode.cur_mode[intOf(cfg.cur_mode)] ?? mode.otherwise) : mode;
