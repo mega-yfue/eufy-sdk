@@ -80,6 +80,7 @@ export type {
 } from "./thing-description.js";
 import { DISPLAY } from "./display.js";
 import { LOCATE } from "./locate.js";
+import { NVR_RECORDING, type NvrRecordingActions } from "./nvr-recording.js";
 import { TREAT } from "./treat.js";
 import { INFO } from "./info.js";
 
@@ -140,6 +141,7 @@ const MODULES: CapabilityModule[] = [
   SUCTION,
   MOWER,
   LOCATE,
+  NVR_RECORDING,
   TREAT,
   DISPLAY,
   LINK,
@@ -869,6 +871,8 @@ export interface DeviceActionMap {
   locate: LocateActions;
   /** Dog-camera treat launcher: `lastTossAt`; `toss(distance)`, sent once and never resent. */
   treat: TreatActions;
+  /** Read-only NVR recording settings on an attached camera (`type` and `whenToRecord`). */
+  nvrRecording: NvrRecordingActions;
   /** Smart Display (read-only): `battery`. No display write is captured. */
   display: DisplayActions;
   /** Identity metadata (read-only): `{ manufacturer, model, serialNumber, name, deviceType?, firmwareVersion?, hardwareVersion? }`. */
@@ -1097,6 +1101,7 @@ export type {
   SuctionActions,
   MowerActions,
   LocateActions,
+  NvrRecordingActions,
   TreatActions,
 };
 /**
@@ -1121,6 +1126,7 @@ export { LOCATE_MEMBERS } from "./locate.js";
 export { TREAT_MEMBERS } from "./treat.js";
 export { LOCK_MEMBERS } from "./lock.js";
 export { MOTION_MEMBERS } from "./motion.js";
+export { NVR_RECORDING_MEMBERS } from "./nvr-recording.js";
 export { PTZ_MEMBERS } from "./ptz.js";
 export { RTSP_MEMBERS } from "./rtsp.js";
 export { SIREN_MEMBERS } from "./siren.js";
