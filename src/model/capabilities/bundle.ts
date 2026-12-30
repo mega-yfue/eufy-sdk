@@ -263,10 +263,18 @@ function readPart(offset: number, length: number): Buffer {
 /** The work status a Tuya clean-line robot reports: a word (`"Running"`) on most products, a number on the T2210 and T2212. */
 const TUYA_WORK_STATUS_DP = 15;
 
+/** Pause and resume on a product that borrows its wires ({@link wireProduct}): DP 2, `false` to pause and `true` to resume. */
+const BORROWED_PAUSE: BundleFrame = {
+  transport: "dp",
+  dp: 2,
+  value: true,
+  values: { key: "enable", map: { true: true, false: false } },
+};
+
 /**
  * The product whose wires a device takes: its own, or the T2250's for a Tuya clean-line vacuum without a settings
- * bundle that reports its work status as a word, as the T2250 does. That the rest of the T2250's wires fit such a
- * product is an assumption: neither its writes nor its reads are confirmed.
+ * bundle that reports its work status as a word, as the T2250 does. Pause and resume are {@link BORROWED_PAUSE}. That
+ * these wires fit such a product is an assumption: neither its writes nor its reads are confirmed.
  */
 function wireProduct(product: string, ctx: AvailabilityContext): string {
   const borrows =
@@ -298,7 +306,9 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
  * of the topologies its probes ran on; a device on another has none, and nothing is sent or read for it.
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
-  const model = wireProduct(ctx.things?.productCode ?? ctx.model ?? "", ctx);
+  const product = ctx.things?.productCode ?? ctx.model ?? "";
+  const model = wireProduct(product, ctx);
+  if (model !== product && identifier === "ecl_continue_or_pause") return { write: { "*": BORROWED_PAUSE } };
   const data = wiresOf(model);
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
