@@ -197,8 +197,9 @@ export interface RtcPmLiveOptions {
 
 /**
  * One live view on a PM call's media ICE. `start()` sends the start once ICE is connected and then checks for its
- * answer at once and every second, ten times: a queued reply above 0 or a first video unit is success, any other
- * answer or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs` ends
+ * answer at once and every second, ten times: a queued reply above 0 or media already arriving is success, any other
+ * answer or ten empty checks end the view with `error`. A T8N00 answers 0 to a start it streams: audio plays within a
+ * second, while the first whole video unit can take longer. ICE that closes or is not connected within `connectMs` ends
  * it with a {@link StationUnreachableError}, unless `redial` gives a new call to go on with inside the same `connectMs`.
  * `stop()` sends the stop.
  *
@@ -343,7 +344,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
       const r = this.anke.result(c.cmd);
-      if (r > 0 || this.firstUnit) return true;
+      if (r > 0 || this.audioSeq !== undefined || this.units.size) return true;
       if (r !== -1) {
         this.refusal = r;
         return false;
