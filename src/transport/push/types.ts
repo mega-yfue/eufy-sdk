@@ -57,7 +57,7 @@ export interface EufyPushMessage {
 export interface PushEnrichment {
   /** Comma list of detection types, e.g. "0,1,2,3" (person/vehicle/pet/package). */
   ai_detect_type?: string;
-  /** Detected object class names. */
+  /** Detected object class names; on a doorbell's 3303, `names` holds the people it recognised. */
   objects?: string[] | { names?: string[] };
   person?: string | number;
   person_id?: number;
