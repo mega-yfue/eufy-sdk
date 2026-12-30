@@ -37,6 +37,7 @@ import {
   type AbortableCall,
 } from "../../core/contracts.js";
 import type { Logger } from "../../core/logger.js";
+import { FragmentRecording } from "../p2p/fragment-recording.js";
 import { GET_PARAMS_BODY, speakerCodec, TALKBACK_CODEC_WAIT_MS, type SharedLiveOpts } from "../p2p/command-router.js";
 import { abortable } from "../abortable.js";
 import { P2PDataType, parseDataFrameHeader, readNullTerminatedString } from "../p2p/codec.js";
@@ -406,7 +407,7 @@ export class RtcCommandRouter {
     return () => undefined;
   }
 
-  /** Live view, a readable feed and a live still of a camera over a PM call. Recording has no wire here. */
+  /** Live view, a readable feed, fragmented recording and a live still of a camera over a PM call. A bounded clip has no wire here. */
   mediaProviderFor(route: RtcLiveRoute): MediaProvider {
     return {
       live: (opts) => this.withLiveSource(route, opts ?? {}, (source) => attachUnlessAborted(source, opts?.signal)),
@@ -421,6 +422,11 @@ export class RtcCommandRouter {
           if (!(e instanceof StationStreamBusyError)) throw e;
           throw new LiveSnapshotUnavailableError("source-failed", e.message, { cause: e });
         }),
+      recordFragments: (opts) =>
+        new FragmentRecording(
+          this.withLiveSource(route, opts ?? {}, (source) => source),
+          opts,
+        ),
       record: async () => {
         throw new Error(`record is not available for ${route.cameraSn} over RTC`);
       },

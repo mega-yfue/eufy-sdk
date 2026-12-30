@@ -498,6 +498,34 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(signal.hangup).toHaveBeenCalledWith("pm-call");
   });
 
+  it("records fMP4 fragments off the live view, its AAC audio muxed beside the video", async () => {
+    const { router, agent } = layers();
+    const recording = router.mediaProviderFor({ ...ROUTE, version: 4000 }).recordFragments!()[Symbol.asyncIterator]();
+    const first = recording.next();
+    await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+    const rtp = (seq: number, marker: boolean, ...payload: Buffer[]) =>
+      Buffer.concat([Buffer.from([0x80, marker ? 0xe3 : 0x63, 0, seq, 0, 0, 0x23, 0x28, 0, 0, 0, 1]), ...payload]);
+    const trailer = Buffer.alloc(9);
+    trailer.writeBigUInt64LE(BigInt(Date.now()));
+    trailer[8] = 3;
+    agent.emit("data", rtp(1, false, Buffer.from("6742c01eaabb", "hex")));
+    agent.emit("data", rtp(2, false, Buffer.from("68ce3c80", "hex")));
+    agent.emit("data", rtp(3, true, Buffer.from("658884001122", "hex"), trailer));
+    agent.emit(
+      "data",
+      Buffer.concat([
+        Buffer.from("806f0002000023280000000a", "hex"),
+        Buffer.from("fff16040013ffc0102", "hex"),
+        Buffer.from([3]),
+      ]),
+    );
+    const { value } = await first;
+    expect(value.init.includes("avc1")).toBe(true);
+    expect(value.init.includes("mp4a")).toBe(true);
+    await recording.return!();
+    router.close();
+  });
+
   it("keeps the data channel open during a live view and closes it afterward, unless a command used it", async () => {
     for (const commanded of [false, true]) {
       const { router, data, agent, priv1 } = layers();
