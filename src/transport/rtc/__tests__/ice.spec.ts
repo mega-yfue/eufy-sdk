@@ -104,6 +104,19 @@ describe("IceAgent TURN", () => {
   });
 });
 
+describe("IceAgent receive buffer", () => {
+  it("asks for 4 MiB once bound, and notes a lower grant at debug", async () => {
+    const ask = vi.spyOn(Socket.prototype, "setRecvBufferSize").mockImplementation(() => undefined);
+    vi.spyOn(Socket.prototype, "getRecvBufferSize").mockReturnValue(425984);
+    const debug = vi.fn();
+    const agent = new IceAgent("abcd", "0123456789012345678901", false, { debug, info() {}, warn() {}, error() {} });
+    closers.push(() => agent.close());
+    await agent.start("peer", "q".repeat(22));
+    expect(ask).toHaveBeenCalledWith(4 * 1024 * 1024);
+    expect(debug).toHaveBeenCalledWith(expect.stringContaining("granted 425984"));
+  });
+});
+
 describe("IceAgent roles", () => {
   it("switches roles on an authenticated 487, and only nominates when controlling", async () => {
     const pwd = "p".repeat(22);
