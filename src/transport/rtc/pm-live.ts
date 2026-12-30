@@ -198,8 +198,7 @@ export interface RtcPmLiveOptions {
 /**
  * One live view on a PM call's media ICE. `start()` sends the start once ICE is connected and then checks for its
  * answer at once and every second, ten times: a queued reply above 0 or media already arriving is success, any other
- * answer or ten empty checks end the view with `error`. A T8N00 answers 0 to a start it streams: audio plays within a
- * second, while the first whole video unit can take longer. ICE that closes or is not connected within `connectMs` ends
+ * answer or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs` ends
  * it with a {@link StationUnreachableError}, unless `redial` gives a new call to go on with inside the same `connectMs`.
  * `stop()` sends the stop.
  *
@@ -334,9 +333,10 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   }
 
   /**
-   * Send a command: over `ANKE`, its answer checked as the app does (`setCmd2Rtcp`), or by its own `send`. `true` on
-   * success. An `ANKE` answer of 0 or below other than -1 is kept in {@link refusal}; a command never answered, or
-   * one sent by its own `send` (which keeps no code), leaves it unset.
+   * Send a command: over `ANKE`, or by its own `send`. `true` on success. An `ANKE` command succeeds on an answer above
+   * 0 or once any audio or video packet has arrived, which is wider than the app's check (`setCmd2Rtcp`): that counts
+   * an answer above 0 or a first video frame. An `ANKE` answer of 0 or below other than -1 is kept in {@link refusal};
+   * a command never answered, or one sent by its own `send` (which keeps no code), leaves it unset.
    */
   async command(c: RtcLiveCommand): Promise<boolean> {
     this.refusal = undefined;
