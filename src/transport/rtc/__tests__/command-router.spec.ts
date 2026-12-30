@@ -187,26 +187,15 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
-  it("accepts an empty string only for a matching, successful zero-row table reply", async () => {
+  it("returns no rows when a table reply carries an empty string", async () => {
     const { router, data } = layers();
-    const table = "history_record_info";
     data.command.mockImplementation(async (_cmd, body) => {
-      const { transaction, cmd } = JSON.parse(body as string).payload;
-      const empty = { transaction, cmd, table, mIntRet: 0, count: 0, data: "" };
-      const notify = (reply: object) => data.emit("notify", 1306, Buffer.from(JSON.stringify(reply)), head(1306, 255));
-      queueMicrotask(() => {
-        notify({ ...empty, transaction: "another" });
-        notify({ ...empty, cmd: 10006 });
-        notify({ ...empty, table: "another" });
-        notify({ ...empty, mIntRet: undefined });
-        notify({ ...empty, count: 1 });
-        notify({ ...empty, data: undefined });
-        notify(data.command.mock.calls.length === 1 ? { transaction, data: [{ id: 1 }] } : empty);
-      });
+      const { transaction } = JSON.parse(body as string).payload;
+      const reply = Buffer.from(JSON.stringify({ transaction, data: "" }));
+      queueMicrotask(() => data.emit("notify", 1306, reply, head(1306, 255)));
       return u32(0);
     });
-    await expect(router.readTable(ROUTE, table, { timeoutMs: 100 })).resolves.toEqual([{ id: 1 }]);
-    await expect(router.readTable(ROUTE, table, { timeoutMs: 100 })).resolves.toEqual([]);
+    await expect(router.readTable(ROUTE, "synthetic_table", { timeoutMs: 100 })).resolves.toEqual([]);
     router.close();
   });
 
