@@ -264,11 +264,11 @@ export class DeviceRegistry {
   /** Callers blocked in {@link awaitRealtimeState}, released by the device's first report. */
   private readonly stateWaiters = new Map<string, Set<() => void>>();
   /**
-   * Whether the last {@link getDevices} lost at least one query. The house-scoped fetch tolerates a
-   * failing house/body call so a partial outage still yields devices — but the result is then a
-   * SUBSET, so a missing device is not a removal.
+   * Whether the last {@link getDevices} lost at least one query, `true` until one completes. The house-scoped
+   * fetch tolerates a failing house/body call so a partial outage still yields devices — but the result is then
+   * a SUBSET, so a missing device is not a removal.
    */
-  private lastRefreshPartial = false;
+  lastRefreshPartial = true;
   /**
    * The roster {@link pollChanges} last diffed against, and whether it was complete.
    *
