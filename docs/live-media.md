@@ -21,6 +21,13 @@ to all of them. `cam.live()` twice, a `snapshotLive()` while a `recordFragments(
 `openReadable()` alongside a `live()` — all attach to the **same** shared source. There is exactly one
 start on the wire regardless of how many consumers attach.
 
+On a multi-lens camera over RTC, `view: 0` selects lens zero and omitting `view` can select the combined
+page. While a view has readers, requesting a different view of that camera returns a busy error.
+Release the last reader before switching lenses. The new view can start immediately, even during
+the previous view's linger period. Talkback without a selector can join the active view.
+While the first view is in use, `cam.snapshotLive()` for another view returns the cached still with
+`retained: true` if one is available. Without a cached still it reports `source-failed`.
+
 Consequences a host should rely on:
 
 - **Cheap re-use.** The motion-thumbnail → tap-to-watch flow attaches a snapshot then a live view
@@ -432,6 +439,11 @@ for (const row of rows) {
 
 A HomeBase 3 recording name is the bare `yyyyMMddHHmmss` stamp; a codec prefix, an extension or a full path
 rejects with reason `invalid-recording` before anything is sent.
+
+On a HomeBase 3, pass the row's `storage_path` as `storagePath` too. Without it the download asks the station's
+internal storage (`emmcdata`), so a recording kept on an installed drive (`hdd_dataN`) answers `no-data`. The
+path keeps the camera folder of the channel the camera recorded on, which is accepted after the camera moved to
+another channel.
 
 A standalone Wall Light Cam S100 is its own station: `session.queryRecordPage` on the camera's own session
 lists its recordings, each row's `storage_path` looks like `/user_data/Camera00/20260101120000.dat` and its

@@ -1078,10 +1078,11 @@ export interface MediaProvider {
    * `cipherUserId` the account its archive row states for it (`account`), without which the camera's own account
    * is asked; neither is read on a station that stores its recordings in the clear. `storagePath` is the full
    * path the station's `history_record_info` row names for it (`storage_path`): a HomeBase 3 with a drive
-   * installed stores there rather than on internal storage, and a path that does not name this camera's
-   * recording rejects `invalid-recording`. Without it the station's internal storage is asked. One download runs
-   * at a time per station. Rejects with {@link RecordingDownloadError}. Optional, and absent on a camera whose
-   * station's recording download is unverified.
+   * installed stores there rather than on internal storage, under the channel the camera had when it recorded. A
+   * path that is not a camera folder's recording named `recording` rejects `invalid-recording`. Without it the
+   * station's internal storage is asked. One download runs at a time per station. Rejects with
+   * {@link RecordingDownloadError}. Optional, and absent on a camera whose station's recording download is
+   * unverified.
    */
   downloadRecording?(
     opts: {
@@ -1111,13 +1112,14 @@ export interface MediaProvider {
    * Generic control-payload request/reply query: send a `CONTROL_PAYLOAD` (1700) `{commandType,data}`
    * and resolve with the correlated notify (`1351`) frame's `payload`. Distinct from {@link p2pQuery}'s
    * `SET_PAYLOAD` (1350) envelope — some queries ride the 1700 wrapper with a 1351 reply instead.
-   * Transport-only; the caller owns the command id, request data, and reply shape.
+   * Transport-only; the caller owns the command id, request data, and reply shape. `match` narrows which reply
+   * answers it, as the app's notify condition does for concurrent reads of one command.
    * @internal
    */
   p2pControlQuery?(
     param: number,
     data: Record<string, unknown>,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; match?: (payload: Record<string, unknown>) => boolean },
   ): Promise<Record<string, unknown>>;
 }
 
@@ -1273,7 +1275,8 @@ export interface Ff09SettingsReader {
   getAutoLockState(): Promise<AutoLockSnapshot>;
   /**
    * Send one `ff09` command, `[A1 time][A2 account id]` then `fields` from `A3`, and answer its decrypted reply;
-   * a refusal resolves with its status. Over the device's own transport, P2P or secure MQTT.
+   * a refusal resolves with its status. Over the device's own transport, P2P under `apiCommand` or secure MQTT
+   * under 1940.
    */
   exchange?(commandCode: number, apiCommand: number, fields: readonly Buffer[]): Promise<Ff09Reply>;
 }

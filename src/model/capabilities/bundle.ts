@@ -285,8 +285,7 @@ export function bundleEntry(identifier: string, ctx: AvailabilityContext): Bundl
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
   const attached = ctx.homeBaseAttached ?? ctx.stationSerial !== undefined;
-  const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
-  const topology = attached && !outdoor ? topologyOf(ctx.stationSerial ?? "") : "standalone";
+  const topology = bundleTopology(ctx);
   const java = javaEntry(identifier, model, !attached);
   if (java) return java;
   const frame = (f: BundleFrame | number) => (typeof f === "number" ? data.frames?.[f] : f);
@@ -510,6 +509,12 @@ function ownStationWrite(
     return frame ? [[k, frame] as const] : [];
   });
   return out.length ? Object.fromEntries(out) : undefined;
+}
+
+/** The settings topology, including the standalone mode of a device with a parent on its record. */
+export function bundleTopology(ctx: AvailabilityContext): string {
+  const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
+  return ctx.homeBaseAttached === false || outdoor ? "standalone" : topologyOf(ctx.stationSerial ?? "");
 }
 
 /**
@@ -838,8 +843,8 @@ export function qualityOf(
   let take: QualityTake;
   if (mode === "cur_mode" || mode === "cur_mode_or_app") {
     if (!("cur_mode" in cfg)) {
-      const tier = cfg.app_video_quality;
-      return mode === "cur_mode_or_app" && typeof tier === "number" ? tier : undefined;
+      const tier = toInt(cfg.app_video_quality);
+      return mode === "cur_mode_or_app" && Number.isInteger(tier) ? (tier as number) : undefined;
     }
     take = [0, 1].includes(Number(cfg.cur_mode)) ? "mode_0" : "mode_1";
   } else take = typeof mode === "object" ? (mode.cur_mode[intOf(cfg.cur_mode)] ?? mode.otherwise) : mode;

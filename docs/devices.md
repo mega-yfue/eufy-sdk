@@ -121,7 +121,7 @@ dev.arming?.()?.mode; // number | undefined — current guard mode
 
 Read getters live on every capability that has readable state (`battery`, `contact`, `lock`, `camera`,
 `light`, `motion`, `arming`, `siren`, the `leak`/`smoke`/`keypad` sensors, `storage`, `audio`,
-`doorbell`, `ptz`, `treat`, RoboVac `vacuumClean`/`suction`, `personDetection`).
+`doorbell`, `ptz`, `treat`, `nvrRecording`, RoboVac `vacuumClean`/`suction`, `personDetection`).
 
 A getter narrows the value's **type**; what the value **means** — a percentage, a temperature, an
 instant, one of a named set — is declared beside it and is what a host needs to render a reading. See
@@ -187,6 +187,14 @@ worked. A step outside the device's range is rejected rather than clamped.
 What you don't get is labels. Whether five steps read as "low/medium/high" is presentation, and the
 detection distances the vendor app shows are only known for the PIR sensor — so a host renders a
 position, not a name.
+
+An NVR camera reports two independent settings through `dev.nvrRecording?.()`. The
+`type` getter reads the recording mode (2 for event-based, 3 for continuous).
+`whenToRecord` reads the recorder’s time selection (0 for Always, 1 for Schedule, 3 for Never).
+Schedule uses the weekly recording plan. The recorder uses the same choices on cameras
+whose product descriptions give different names to these codes. Both getters are read-only
+and return `undefined` for missing or unrecognized values. The separate RTSP recording mode
+describes NAS recording.
 
 ## Device info (metadata)
 

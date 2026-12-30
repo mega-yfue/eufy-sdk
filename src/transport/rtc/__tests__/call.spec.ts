@@ -93,13 +93,13 @@ describe("RtcSignalClient call", () => {
     expect(closed.mock.contexts).toEqual([socket]);
   });
 
-  it("reads a candidate's ack as plain JSON and as base64 text", () => {
+  it("reads a candidate's ack as plain JSON only", () => {
     const { uuid } = client.call(5);
     const acked: number[] = [];
     client.on("fileCandidateAck", (_uuid, num) => acked.push(num));
     station(sent[0]!.socket, 4, 200, uuid, { file_candidate_num: 0 });
     station(sent[0]!.socket, 4, 200, uuid, Buffer.from('{"file_candidate_num":1}').toString("base64"));
-    expect(acked).toEqual([0, 1]);
+    expect(acked).toEqual([0]);
   });
 
   it("sends the PM CALL: header, uuid, contact, the attach JSON in the app's key order", () => {
