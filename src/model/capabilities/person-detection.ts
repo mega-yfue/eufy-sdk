@@ -1,4 +1,4 @@
-import { DoorbellPushEvent, HB3PairedDevicePushEvent } from "../push-events.js";
+import { DoorbellPushEvent, HB3PairedDevicePushEvent, OutOfViewPushEvent } from "../push-events.js";
 import type { CapabilityModule, EventClaim } from "./types.js";
 
 /**
@@ -37,6 +37,11 @@ export const PERSON_DETECTION: CapabilityModule = {
    */
   events: [
     { source: "push", match: DoorbellPushEvent.FACE_DETECTION, emit: "personDetected" },
+    {
+      source: "push",
+      match: [OutOfViewPushEvent.OUT_OF_VIEW_SPOTTED_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_SPOTTED_RIGHT],
+      emit: "personDetected",
+    },
     {
       source: "push",
       match: HB3PairedDevicePushEvent.IDENTITY_PERSON_DETECTION,

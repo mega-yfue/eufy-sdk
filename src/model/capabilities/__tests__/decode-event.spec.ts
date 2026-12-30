@@ -328,6 +328,15 @@ describe("decodeEvent — detection sub-events and station events", () => {
     expect(push(3106, ["motion", "doorbell"]).map((e) => e.event)).toEqual(["petDetection"]);
   });
 
+  it("decodes a detection just outside the picture as the same event as one inside it, on any side", () => {
+    const events = (from: number) => [0, 1, 2].map((side) => push(from + side).map((e) => e.event));
+    expect(events(3401)).toEqual([["motion"], ["motion"], ["motion"]]);
+    expect(events(3404)).toEqual([["personDetected"], ["personDetected"], ["personDetected"]]);
+    expect(events(3407)).toEqual([["vehicleDetected"], ["vehicleDetected"], ["vehicleDetected"]]);
+    expect(push(3400)).toEqual([]);
+    expect(push(3410)).toEqual([]);
+  });
+
   it("tags the dog sub-behaviours without inventing separate event names", () => {
     expect(push(3109)[0]).toMatchObject({ event: "dogDetected", payload: { kind: "lick" } });
     expect(push(3110)[0]).toMatchObject({ event: "dogDetected", payload: { kind: "poop" } });

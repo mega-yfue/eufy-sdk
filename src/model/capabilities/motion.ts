@@ -1,5 +1,11 @@
 import { asBool } from "../../core/util.js";
-import { CusPushEvent, DoorbellPushEvent, HB3PairedDevicePushEvent, IndoorPushEvent } from "../push-events.js";
+import {
+  CusPushEvent,
+  DoorbellPushEvent,
+  HB3PairedDevicePushEvent,
+  IndoorPushEvent,
+  OutOfViewPushEvent,
+} from "../push-events.js";
 import { describeDevice, setJson, setJsonRaw, setPayload, setScalar } from "./access.js";
 import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import { DeviceType } from "../device-types.js";
@@ -799,8 +805,19 @@ export const MOTION: CapabilityModule = {
   events: [
     { source: "push", match: DoorbellPushEvent.MOTION_DETECTION, emit: "motion" },
     { source: "push", match: CusPushEvent.MOTION_SENSOR_PIR, emit: "motion" },
+    {
+      source: "push",
+      match: [OutOfViewPushEvent.OUT_OF_VIEW_MOTION_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_MOTION_RIGHT],
+      emit: "motion",
+    },
     { source: "push", match: IndoorPushEvent.PET_DETECTION, emit: "petDetection", claim: CAMERA_AI_CLAIM },
     { source: "push", match: DoorbellPushEvent.VEHICLE_DETECTION, emit: "vehicleDetected", claim: VEHICLE_CLAIM },
+    {
+      source: "push",
+      match: [OutOfViewPushEvent.OUT_OF_VIEW_VEHICLE_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_VEHICLE_RIGHT],
+      emit: "vehicleDetected",
+      claim: VEHICLE_CLAIM,
+    },
     { source: "push", match: HB3PairedDevicePushEvent.DOG_DETECTION, emit: "dogDetected", claim: DOG_CLAIM },
     {
       source: "push",
