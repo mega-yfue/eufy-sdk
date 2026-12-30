@@ -22,9 +22,13 @@ to all of them. `cam.live()` twice, a `snapshotLive()` while a `recordFragments(
 start on the wire regardless of how many consumers attach.
 
 On a multi-lens camera over RTC, `view: 0` selects lens zero and omitting `view` can select the combined
-page. While a view has readers, requesting a different view of that camera returns a busy error.
+page. Behind a station each view runs on a client of its own, so two lenses of one camera stream side by side,
+each counting toward the live views the station serves at once. Talkback without a selector can join the active view.
+
+A standalone camera, or `sessionPerCamera: false`, serves one view at a time. While a view has readers, requesting
+a different view of that camera returns a busy error.
 Release the last reader before switching lenses. The new view can start immediately, even during
-the previous view's linger period. Talkback without a selector can join the active view.
+the previous view's linger period.
 While the first view is in use, `cam.snapshotLive()` for another view returns the cached still with
 `retained: true` if one is available. Without a cached still it reports `source-failed`.
 

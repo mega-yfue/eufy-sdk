@@ -378,8 +378,12 @@ export interface P2PRouterDeps {
   sessionPerCamera?: boolean;
 }
 
-/** The key a camera's own media connection is filed under, over P2P and RTC ({@link P2PRouterDeps.sessionPerCamera}). */
-export const mediaKeyOf = (parentSn: string, channel: number) => `${parentSn}#live:${channel}`;
+/**
+ * The key a camera's own media connection is filed under, over P2P and RTC ({@link P2PRouterDeps.sessionPerCamera}).
+ * Over RTC a lens picked with `view` has a key of its own.
+ */
+export const mediaKeyOf = (parentSn: string, channel: number, view?: number) =>
+  `${parentSn}#live:${channel}${view === undefined ? "" : `:${view}`}`;
 /** Whether `key` names a camera's own media connection rather than a station's. */
 export const isMediaKey = (key: string) => key.includes("#live:");
 
