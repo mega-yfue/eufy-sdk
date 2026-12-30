@@ -297,6 +297,7 @@ export class RtcCommandRouter {
       if (String(body.transaction) !== transaction) return undefined;
       if (typeof body.mIntRet === "number" && body.mIntRet !== 0)
         throw new Error(`rtc: ${route.stationSn} refused ${table}: ${body.msg ?? body.mIntRet} (${body.mIntRet})`);
+      if (body.data === "") return [];
       return Array.isArray(body.data) ? body.data : undefined;
     });
   }

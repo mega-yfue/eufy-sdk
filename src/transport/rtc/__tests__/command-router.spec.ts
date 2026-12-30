@@ -187,6 +187,18 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("returns no rows when a table reply carries an empty string", async () => {
+    const { router, data } = layers();
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction } = JSON.parse(body as string).payload;
+      const reply = Buffer.from(JSON.stringify({ transaction, data: "" }));
+      queueMicrotask(() => data.emit("notify", 1306, reply, head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readTable(ROUTE, "synthetic_table", { timeoutMs: 100 })).resolves.toEqual([]);
+    router.close();
+  });
+
   it("answers a query with the payload of the 1351 notify echoing its id on the device's channel", async () => {
     const { router, data } = layers();
     const reply = (cmd: number, payload: unknown) => Buffer.from(JSON.stringify({ cmd, payload }) + "\0");
