@@ -257,9 +257,12 @@ function readPart(offset: number, length: number): Buffer {
 
 /**
  * Products eufy publishes no settings bundle for, each on the product whose wires it takes instead. The T2118
- * takes the T2250's by assumption: neither its writes nor its reads are confirmed.
+ * and T2150 take the T2250's by assumption: neither their writes nor their reads are confirmed.
  */
-const BORROWED_WIRES: ReadonlyMap<string, string> = new Map([["T2118", "T2250"]]);
+const BORROWED_WIRES: ReadonlyMap<string, string> = new Map([
+  ["T2118", "T2250"],
+  ["T2150", "T2250"],
+]);
 
 /** What {@link bundleEntry} selects: the write frames by value, the read, and whether the app's Java overrides both. */
 type BundleEntry = { write?: Record<string, BundleFrame>; read?: BundleRead; override?: string };

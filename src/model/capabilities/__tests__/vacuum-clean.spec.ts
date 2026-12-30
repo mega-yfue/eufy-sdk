@@ -1041,6 +1041,7 @@ describe("vacuum_clean — DP-based action routing", () => {
     const t2250 = await send("T2250");
     expect(t2250[0]).toEqual([5, "auto"]);
     expect(await send("T2118")).toEqual(t2250);
+    expect(await send("T2150")).toEqual(t2250);
   });
 
   it("dispatches the AIoT ModeCtrl frame, never a legacy bool DP", async () => {
@@ -1915,9 +1916,9 @@ describe("Tuya clean-line activity, as the product's getStatus table builds it",
     expect(activity("T2276", { 15: "CC_Recharge" })).toBe("returning");
   });
 
-  it("T2118: the T2250's table, as it has no bundle", () => {
-    expect(activity("T2118", { 15: "Running", 5: "auto" })).toBe("cleaning");
-    expect(activity("T2118", { 15: "Recharge" })).toBe("returning");
+  it.each(["T2118", "T2150"])("%s: the T2250's table, as it has no bundle", (model) => {
+    expect(activity(model, { 15: "Running", 5: "auto" })).toBe("cleaning");
+    expect(activity(model, { 15: "Recharge" })).toBe("returning");
   });
 
   it("T2210: its numeric DP 15", () => {
