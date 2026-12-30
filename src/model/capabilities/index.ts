@@ -866,7 +866,7 @@ export interface DeviceActionMap {
   locate: LocateActions;
   /** Dog-camera treat launcher (read-only): `lastTossAt`. */
   treat: TreatActions;
-  /** Read-only recording type and continuous schedule of a camera attached to an NVR. */
+  /** Read-only NVR recording settings on an attached camera (`type` and `whenToRecord`). */
   nvrRecording: NvrRecordingActions;
   /** Smart Display (read-only): `battery`. No display write is captured. */
   display: DisplayActions;
