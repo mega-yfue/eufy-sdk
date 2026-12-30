@@ -452,7 +452,7 @@ describe("lock capability — keypad passcodes", () => {
     expect(order).toEqual(["addUser", "exchange", "savePassword"]);
     expect(deviceUsers.addUser).toHaveBeenCalledWith("Guest");
     const [code, apiCommand, fields] = vi.mocked(ff09Settings.exchange!).mock.calls[0]!;
-    expect([code, apiCommand]).toEqual([0x24, 6012]);
+    expect([code, apiCommand]).toEqual([0x24, 6002]);
     expect(fields.map((f) => f.toString("hex"))).toEqual([
       Buffer.from("13572468").toString("hex"),
       "04",
@@ -718,7 +718,7 @@ describe("lock capability — keypad passcodes", () => {
       },
       { shortUserId: "0006", passwordId: "000C", name: "Courier", when: { once: true } },
     ]);
-    expect(ff09Settings.exchange).toHaveBeenCalledExactlyOnceWith(0x2c, 6012, [Buffer.from([0])]);
+    expect(ff09Settings.exchange).toHaveBeenCalledExactlyOnceWith(0x2c, 6007, [Buffer.from([0])]);
     expect(order).toEqual(["exchange"]);
   });
 
@@ -759,8 +759,8 @@ describe("lock capability — keypad passcodes", () => {
       { shortUserId: "0003", passwordId: "0007", name: "Cleaner" },
     ]);
     expect(vi.mocked(ff09Settings.exchange!).mock.calls).toEqual([
-      [0x2c, 6012, [Buffer.from([0])]],
-      [0x2c, 6012, [Buffer.from([2])]],
+      [0x2c, 6007, [Buffer.from([0])]],
+      [0x2c, 6007, [Buffer.from([2])]],
     ]);
   });
 
@@ -811,7 +811,7 @@ describe("lock capability — keypad passcodes", () => {
 
     await acts.changePasscode!("000a", "24681357");
 
-    expect(ff09Settings.exchange).toHaveBeenCalledWith(0x26, 6012, [
+    expect(ff09Settings.exchange).toHaveBeenCalledWith(0x26, 6014, [
       Buffer.from([0x00, 0x0a]),
       Buffer.from("24681357", "ascii"),
     ]);
@@ -834,7 +834,7 @@ describe("lock capability — keypad passcodes", () => {
 
     await acts.deleteUser!("000a");
 
-    expect(ff09Settings.exchange).toHaveBeenCalledWith(0x2d, 6012, [Buffer.from([0x00, 0x0a])]);
+    expect(ff09Settings.exchange).toHaveBeenCalledWith(0x2d, 6004, [Buffer.from([0x00, 0x0a])]);
     expect(deviceUsers.deleteUser).toHaveBeenCalledWith("000a");
     expect(order).toEqual(["exchange", "deleteUser"]);
   });
