@@ -454,7 +454,13 @@ export const PTZ_MEMBERS = {
             p.list = async (opts) =>
               parsePresetPoints(await media.p2pControlQuery!(PTZ_CMD.PTZ_PRESET_QUERY, { value: 0 }, opts));
             p.image = async (id, opts) =>
-              parsePresetImage(await media.p2pControlQuery!(PTZ_CMD.PTZ_PRESET_PIC, { value: id }, opts));
+              parsePresetImage(
+                await media.p2pControlQuery!(
+                  PTZ_CMD.PTZ_PRESET_PIC,
+                  { value: id },
+                  { ...opts, match: (r) => Number(r.index) === id },
+                ),
+              );
           }
           return p;
         },
