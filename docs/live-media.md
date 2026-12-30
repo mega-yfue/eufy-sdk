@@ -433,6 +433,11 @@ for (const row of rows) {
 A HomeBase 3 recording name is the bare `yyyyMMddHHmmss` stamp; a codec prefix, an extension or a full path
 rejects with reason `invalid-recording` before anything is sent.
 
+On a HomeBase 3, pass the row's `storage_path` as `storagePath` too. Without it the download asks the station's
+internal storage (`emmcdata`), so a recording kept on an installed drive (`hdd_dataN`) answers `no-data`. The
+path keeps the camera folder of the channel the camera recorded on, which is accepted after the camera moved to
+another channel.
+
 A standalone Wall Light Cam S100 is its own station: `session.queryRecordPage` on the camera's own session
 lists its recordings, each row's `storage_path` looks like `/user_data/Camera00/20260101120000.dat` and its
 `cipher_id` is 0, and the same derivation gives the recording name. Its recording name is also the bare
