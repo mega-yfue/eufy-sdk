@@ -138,12 +138,14 @@ export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
 /**
  * Whether a camera or a station has a cell, as the app's `isBattery` reads `device_is_battery_device`: its reported
  * value, else the description's default. A description that does not list the flag has a cell when it lists
- * `battery_value`. Gates every physical-cell read ({@link CELL_PARAMS}); the capability keeps the working-mode and
- * recording settings a mains camera has. No description, or a device of another codec, hides nothing.
+ * `battery_value` and no `device_power_supply_mode`: with both it is a wired doorbell, whose level never moves.
+ * Gates every physical-cell read ({@link CELL_PARAMS}); the capability keeps the working-mode and recording settings
+ * a mains camera has. No description, or a device of another codec, hides nothing.
  */
 const hasCell = (ctx: AvailabilityContext): boolean => {
   if (!ctx.things || (ctx.codec !== "camera" && ctx.codec !== "station")) return true;
-  if (!ctx.things.properties.device_is_battery_device) return !!ctx.things.properties.battery_value;
+  const { device_is_battery_device, battery_value, device_power_supply_mode } = ctx.things.properties;
+  if (!device_is_battery_device) return !!battery_value && !device_power_supply_mode;
   return asBool(thingRead("device_is_battery_device", ctx, (p) => ctx.paramValue?.(p)));
 };
 
@@ -517,7 +519,7 @@ export const BATTERY: CapabilityModule = {
   properties: propertiesOf(BATTERY_MEMBERS),
   /**
    * A reported battery-level param (1101) is the proof the device is battery-powered. A thing description
-   * listing `battery_value` proves a battery before 1101 is reported. No mains camera lists it, and
+   * listing `battery_value` proves a battery before 1101 is reported. A wired doorbell can list it too, and
    * {@link hasCell} still gates the per-member reads.
    */
   detection: {
