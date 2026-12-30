@@ -66,7 +66,10 @@ export interface PersistedSession {
   savedAt: number;
   /** The last thing description of each product, as `get_things_list` returned it. */
   things?: unknown[];
-  /** The RTC signalling login and server list of each station, as the vendor app caches them (`sp_webrtc[<sn>]`, `sp_webrtc_servers[<sn>]`). */
+  /**
+   * The RTC signalling login and server list of each station, as the vendor app caches them (`sp_webrtc[<sn>]`,
+   * `sp_webrtc_servers[<sn>]`), and of each camera's own client, under `<station sn>#live:<channel>`.
+   */
   rtc?: Record<string, RtcToken>;
 }
 

@@ -378,9 +378,10 @@ export interface P2PRouterDeps {
   sessionPerCamera?: boolean;
 }
 
-/** The key a camera's own media connection is filed under ({@link P2PRouterDeps.sessionPerCamera}). */
-const mediaKeyOf = (parentSn: string, channel: number) => `${parentSn}#live:${channel}`;
-const isMediaKey = (key: string) => key.includes("#live:");
+/** The key a camera's own media connection is filed under, over P2P and RTC ({@link P2PRouterDeps.sessionPerCamera}). */
+export const mediaKeyOf = (parentSn: string, channel: number) => `${parentSn}#live:${channel}`;
+/** Whether `key` names a camera's own media connection rather than a station's. */
+export const isMediaKey = (key: string) => key.includes("#live:");
 
 export class P2PCommandRouter {
   /** P2P sessions per key, opened on demand. */
