@@ -115,6 +115,12 @@ only docs, specs or `.github/` ships with the next one that does, and a new beta
 `beta.0` until its first runtime change. The workflow comments "Released in `X.Y.Z-beta.N`." on each
 pull request and the issues it closes, sets the milestone `X.Y.Z`, and the stable release closes them.
 
+`alpha-X.Y.Z` branches work the same way and publish to the `alpha` dist-tag, but they cannot merge
+into `main` — they are for trying something out, not for staging a release.
+
+Dependabot is the one exemption from the branch rule; its target branch is static configuration and
+cannot follow whichever beta is open.
+
 ### The version of a build from source
 
 The published version comes from the ref, not from `package.json`. The publish workflow takes the base
@@ -128,12 +134,6 @@ packager that needs a version string can use the branch's base with the commit a
 `1.2.0-dev+abc1234`. Each merged pull request gets a "Released in `X.Y.Z-beta.N`." comment, which maps
 its commit to the first npm beta that carries it. For the exact commit a beta was built from, run
 `npm view @mega-yfue/eufy-sdk@<version> gitHead`.
-
-`alpha-X.Y.Z` branches work the same way and publish to the `alpha` dist-tag, but they cannot merge
-into `main` — they are for trying something out, not for staging a release.
-
-Dependabot is the one exemption from the branch rule; its target branch is static configuration and
-cannot follow whichever beta is open.
 
 ## Releasing
 
