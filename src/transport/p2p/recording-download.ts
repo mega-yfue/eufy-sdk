@@ -95,10 +95,10 @@ export interface RecordingStation {
   /**
    * The path the station stores the recording named `recording` of the camera on station channel `channel`
    * under. Answers `undefined` for a name the station could not hold. With `storagePath`, the path the station's
-   * own record names for the recording, it answers that path when it names the same camera folder, month and
-   * recording on a volume the station stores on, and `undefined` otherwise; a station whose record path is
-   * unconfirmed answers `undefined` for any `storagePath`. A request therefore never reaches outside the
-   * camera's own folder.
+   * own record names for the recording, it answers that path when it names a camera folder, not necessarily
+   * `channel`'s, and the month and name of `recording` on a volume the station stores on, and `undefined`
+   * otherwise; a station whose record path is unconfirmed answers `undefined` for any `storagePath`. A request
+   * therefore never reaches outside the station's camera folders.
    */
   readonly path: (channel: number, recording: string, storagePath?: string) => string | undefined;
   /**
