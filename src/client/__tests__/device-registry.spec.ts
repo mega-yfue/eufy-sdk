@@ -385,6 +385,20 @@ describe("DeviceRegistry", () => {
       expect(dev.lastSeenMs).toBe(1_700_000_600_000);
     });
 
+    it("reads an update_time in milliseconds as seconds", async () => {
+      const reg = new DeviceRegistry({
+        mega: withParams([
+          { param_type: 1101, param_value: "88", update_time: 1_700_000_600_123 },
+          { param_type: 1141, param_value: "-55", update_time: 1_700_000_000 },
+        ]),
+        onError: () => {},
+      });
+      const [dev] = await reg.getDevices();
+
+      expect(dev.paramUpdatedAt).toEqual({ 1101: 1_700_000_600, 1141: 1_700_000_000 });
+      expect(dev.lastSeenMs).toBe(1_700_000_600_000);
+    });
+
     it("omits a param that carried no usable update_time rather than stamping it 0", async () => {
       const reg = new DeviceRegistry({
         mega: withParams([
