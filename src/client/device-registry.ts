@@ -306,9 +306,9 @@ export class DeviceRegistry {
    * command sink and event fan-out depend on, and would then present the whole account as newly
    * discovered once the next refresh succeeded. {@link lastRefreshPartial} records that this happened.
    *
-   * An older request completing after a newer one answers with the newer published list,
-   * leaving its rows, data points, product descriptions and completeness together. Only a host fetch
-   * asks for params, once per published list and only from devices returned by that refresh.
+   * A newer refresh takes precedence if it returned any devices or completed every query.
+   * An older request then answers with that list, keeping its rows, data points and completeness
+   * together. Only a host fetch asks for params, once per list and only for fresh rows.
    *
    * A **rejected session** is the one failure not tolerated that way, because it is not a subset of
    * anything: every query fails identically, so what is left to return is nothing on a fresh client — an
@@ -382,13 +382,11 @@ export class DeviceRegistry {
       }
     }
     const reports = new Map<string, Record<number, string>>();
-    const products = new Map<string, ThingDescription | undefined>();
     await this.loadCloudDps(seen, reports);
-    await this.loadThings(seen, products);
+    await this.loadThings(seen);
     if (request > this.publishedList) {
-      this.publishedList = request;
+      if (!partial || seen.size) this.publishedList = request;
       for (const [sn, report] of reports) this.cloudDps.set(sn, report);
-      for (const [code, product] of products) this.things.set(code, product);
       this.lastRefreshPartial = partial;
       this.listFetchedAtMs = Date.now();
       this.pendingParams = [...seen.values()];
@@ -567,10 +565,7 @@ export class DeviceRegistry {
    * Fetch, once per start, the thing description of each product code the account has, in one
    * `get_things_list` call. A failed call is logged and asked again on the next refresh.
    */
-  private async loadThings(
-    seen: Map<string, EufyDevice>,
-    products: Map<string, ThingDescription | undefined>,
-  ): Promise<void> {
+  private async loadThings(seen: Map<string, EufyDevice>): Promise<void> {
     const codes = [...new Set([...seen.values()].map(thingCode))].filter((c) => c && !this.things.has(c));
     if (!codes.length) return;
     let parsed: Readonly<Record<string, ThingDescription>>;
@@ -581,7 +576,7 @@ export class DeviceRegistry {
       this.logger.debug(`[registry] thing descriptions unavailable: ${(e as Error)?.message ?? e}`);
       return;
     }
-    for (const code of codes) products.set(code, parsed[code]);
+    for (const code of codes) this.things.set(code, parsed[code] ?? this.things.get(code));
   }
 
   /**

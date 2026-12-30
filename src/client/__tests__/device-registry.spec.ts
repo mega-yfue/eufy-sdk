@@ -240,6 +240,28 @@ describe("DeviceRegistry", () => {
       expect(fetched).toEqual([["A", "B"]]);
     });
 
+    it("publishes the first list when a newer refresh failed to fetch any devices", async () => {
+      const pause = pauseResponse();
+      let calls = 0;
+      const reg = new DeviceRegistry({
+        mega: fakeMega({
+          post: async (_service, path) => {
+            if (path.endsWith("get_house_list")) return { house_infos: [] };
+            if (calls++) throw new Error("list unavailable");
+            await pause.wait();
+            return { devices: [rawDevice("A")] };
+          },
+        }),
+        onError: () => {},
+      });
+      const first = reg.getDevices();
+      await pause.started;
+      expect(await reg.getDevices()).toEqual([]);
+      pause.release();
+      expect((await first).map((dev) => dev.sn)).toEqual(["A"]);
+      expect(reg.list().map((dev) => dev.sn)).toEqual(["A"]);
+    });
+
     it("retains a report received while a newer list is in flight", async () => {
       const { reg, pause } = overlapping(2);
       await reg.getDevices();
@@ -334,7 +356,7 @@ describe("DeviceRegistry", () => {
       async (_s: string, path: string) =>
         path.endsWith("get_house_list") ? { house_infos: [] } : { devices };
 
-    it("publishes product descriptions only with the list that fetched them", async () => {
+    it("keeps a product description when an earlier lookup returns empty", async () => {
       const pause = pauseResponse();
       let n = 0;
       const reg = new DeviceRegistry({
