@@ -1041,9 +1041,13 @@ describe("vacuum_clean — DP-based action routing", () => {
       [122, 2],
       [5, 3],
     ]);
-    const t2250 = await send("T2250");
-    expect(t2250[0]).toEqual([5, "auto"]);
-    for (const model of ["T2118", "T2150"]) expect(await send(model, "Charging")).toEqual(t2250);
+    for (const model of ["T2118", "T2150"])
+      expect(await send(model, "Charging")).toEqual([
+        [5, "auto"],
+        [2, false],
+        [2, true],
+        [101, true],
+      ]);
   });
 
   it("lends the T2250's verbs only to a Tuya vacuum without a bundle whose DP 15 is a word", () => {
