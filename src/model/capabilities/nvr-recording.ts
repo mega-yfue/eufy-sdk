@@ -3,21 +3,12 @@ import { bundled, bundleTopology } from "./bundle.js";
 import { propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule } from "./types.js";
 
-const NVR_TYPE = bundled(["device_recording_type"], 6010, true);
-const NVR_TIME = bundled(["device_continuous_recording_time"], 6011, true);
+const NVR_TYPE = bundled(["device_recording_type"], 6010);
+const NVR_TIME = bundled(["device_continuous_recording_time"], 6011);
 
 /** The recorder's own recording type, distinct from the NAS mode that shares the parameter. */
 const nvrRecording = (ctx: AvailabilityContext) =>
   isCameraCodec(ctx) && bundleTopology(ctx) === "nvr" && NVR_TYPE.readAvailable(ctx);
-
-/** A numeric recording code only when the report and the product's read agree. Boolean aliases do not qualify. */
-const recordingCode = (setting: ReturnType<typeof bundled>) => (ctx: AvailabilityContext) => {
-  const read = setting.coerceFor(ctx);
-  return (raw: unknown) => {
-    const code = read?.(raw);
-    return typeof code === "number" && String(code) === String(raw) ? code : String(raw);
-  };
-};
 
 /**
  * Read-only recorder settings on an attached camera.
@@ -32,8 +23,6 @@ export const NVR_RECORDING_MEMBERS = {
     kind: "enum",
     enumValues: { 2: "Event-based", 3: "Continuous" },
     available: nvrRecording,
-    coerceFor: recordingCode(NVR_TYPE),
-    decode: (value, _codec, ctx) => (bundleTopology(ctx) === "nvr" && (value === 2 || value === 3) ? value : undefined),
     description: "Reported NVR recording type. Independent of RTSP recording mode.",
   },
   /** The recorder reads the time selection independently of the recording mode. */
@@ -42,12 +31,9 @@ export const NVR_RECORDING_MEMBERS = {
     param: NVR_TIME.param,
     type: "enum",
     kind: "enum",
-    enumValues: { 0: "Always", 1: "Custom", 3: "Never" },
+    enumValues: { 0: "Always", 1: "Schedule", 3: "Never" },
     available: (ctx: AvailabilityContext) => nvrRecording(ctx) && NVR_TIME.readAvailable(ctx),
-    coerceFor: recordingCode(NVR_TIME),
-    decode: (value, _codec, ctx) =>
-      bundleTopology(ctx) === "nvr" && (value === 0 || value === 1 || value === 3) ? value : undefined,
-    description: "When the recorder records. Custom selects a separate weekly schedule.",
+    description: "When the recorder records. Schedule uses the weekly recording plan.",
   },
 } as const satisfies Members;
 

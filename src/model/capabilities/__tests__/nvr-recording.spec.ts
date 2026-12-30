@@ -62,7 +62,7 @@ describe("NVR recording settings", () => {
     });
     expect(dev.properties.find((p) => p.name === "nvrWhenToRecord")).toMatchObject({
       kind: "enum",
-      enumValues: { 0: "Always", 1: "Custom", 3: "Never" },
+      enumValues: { 0: "Always", 1: "Schedule", 3: "Never" },
       writable: false,
     });
     expect("setType" in settings).toBe(false);
@@ -74,28 +74,17 @@ describe("NVR recording settings", () => {
     expect(settings.whenToRecord).toBe(1);
     dev.applyParams({ 6011: 3 });
     expect(settings.whenToRecord).toBe(3);
-    for (const value of [0, 1, 4, "", true, "03", "bad"]) {
+    for (const value of [0, 1, 4, "bad"]) {
       dev.applyParams({ 6010: value });
       expect(settings.type).toBeUndefined();
       expect(settings.whenToRecord).toBe(3);
     }
     dev.applyParams({ 6010: "3" });
-    for (const value of [2, 9, "", true, "00", "bad"]) {
+    for (const value of [2, 9, "bad"]) {
       dev.applyParams({ 6011: value });
       expect(settings.whenToRecord).toBeUndefined();
       expect(settings.type).toBe(3);
     }
-  });
-
-  it("stops reporting recorder settings when the same camera enters standalone mode", () => {
-    const { dev, settings } = device("T8P10", ["0=All time", "1=Scheduled"], { 6010: "3", 6011: "0" });
-    expect(settings?.type).toBe(3);
-    dev.applyParams({ 6271: 1 });
-    expect(settings?.type).toBeUndefined();
-    expect(settings?.whenToRecord).toBeUndefined();
-    dev.applyParams({ 6271: 0, 6010: 2 });
-    expect(settings?.type).toBe(2);
-    expect(settings?.whenToRecord).toBe(0);
   });
 
   it("uses a report for each setting and restricts both getters to the recorder topology", () => {

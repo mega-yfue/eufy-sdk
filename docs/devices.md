@@ -188,8 +188,8 @@ position, not a name.
 
 An NVR camera reports two independent settings through `dev.nvrRecording?.()`. The
 `type` getter reads the recording mode (2 for event-based, 3 for continuous).
-`whenToRecord` reads the recorder’s time selection (0 for Always, 1 for Custom, 3 for Never).
-Custom selects a separate weekly schedule. The recorder uses the same choices on cameras
+`whenToRecord` reads the recorder’s time selection (0 for Always, 1 for Schedule, 3 for Never).
+Schedule uses the weekly recording plan. The recorder uses the same choices on cameras
 whose product descriptions give different names to these codes. Both getters are read-only
 and return `undefined` for missing or unrecognized values. The separate RTSP recording mode
 describes NAS recording.
