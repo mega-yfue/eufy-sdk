@@ -9,6 +9,7 @@
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { asBool, isStationSerial } from "../../core/util.js";
+import { isTuyaVacuum } from "../device-family.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
 import { aiotDp, setJson, setPayload, setScalar } from "./access.js";
 import type { AvailabilityContext, CommandContext } from "./types.js";
@@ -259,11 +260,22 @@ function readPart(offset: number, length: number): Buffer {
   }
 }
 
+/** The work status a Tuya clean-line robot reports: a word (`"Running"`) on most products, a number on the T2210 and T2212. */
+const TUYA_WORK_STATUS_DP = 15;
+
 /**
- * Products eufy publishes no settings bundle for, each on the product whose wires it takes instead. The T2118
- * takes the T2250's by assumption: neither its writes nor its reads are confirmed.
+ * The product whose wires a device takes: its own, or the T2250's for a Tuya clean-line vacuum without a settings
+ * bundle that reports its work status as a word, as the T2250 does. That the rest of the T2250's wires fit such a
+ * product is an assumption: neither its writes nor its reads are confirmed.
  */
-const BORROWED_WIRES: ReadonlyMap<string, string> = new Map([["T2118", "T2250"]]);
+function wireProduct(product: string, ctx: AvailabilityContext): string {
+  const borrows =
+    ctx.codec === "vacuum" &&
+    isTuyaVacuum(ctx) &&
+    wiresOf(product) === NO_WIRES &&
+    /^[a-z]/i.test(ctx.paramValue?.(TUYA_WORK_STATUS_DP) ?? "");
+  return borrows ? "T2250" : product;
+}
 
 /** What {@link bundleEntry} selects: the write frames by value, the read, and whether the app's Java overrides both. */
 type BundleEntry = { write?: Record<string, BundleFrame>; read?: BundleRead; override?: string };
@@ -280,14 +292,13 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
 
 /**
  * The {@link wiresOf} write frames and read this device selects for `identifier`: its product (the code its thing
- * description is keyed by, else the record's model, or the one either borrows from) and resolved variant, on the
- * topology the bundles' `getConnectType` gives it: standalone unless attached (a record naming a station serial is)
- * or in outdoor mode (6271 on), else its station's ({@link topologyOf}). The data holds the rows of the topologies
- * its probes ran on; a device on another has none, and nothing is sent or read for it.
+ * description is keyed by, else the record's model, or the one it borrows from, {@link wireProduct}) and resolved
+ * variant, on the topology the bundles' `getConnectType` gives it: standalone unless attached (a record naming a
+ * station serial is) or in outdoor mode (6271 on), else its station's ({@link topologyOf}). The data holds the rows
+ * of the topologies its probes ran on; a device on another has none, and nothing is sent or read for it.
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
-  const product = ctx.things?.productCode ?? ctx.model ?? "";
-  const model = BORROWED_WIRES.get(product) ?? product;
+  const model = wireProduct(ctx.things?.productCode ?? ctx.model ?? "", ctx);
   const data = wiresOf(model);
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);

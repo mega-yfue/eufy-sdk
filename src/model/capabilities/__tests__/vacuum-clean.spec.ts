@@ -1067,8 +1067,11 @@ describe("vacuum_clean — DP-based action routing", () => {
   });
 
   it("sends the four verbs on a Tuya device as its product's bundle does", async () => {
-    const send = async (model: string) => {
-      const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(model, "eufy_home_tuya"));
+    const send = async (model: string, status?: string) => {
+      const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", {
+        ...fakeCtx(model, "eufy_home_tuya"),
+        paramValue: (p: number) => (p === 15 ? status : undefined),
+      });
       await acts.startCleaning!();
       await acts.pauseCleaning!();
       await acts.resumeCleaning!();
@@ -1089,7 +1092,20 @@ describe("vacuum_clean — DP-based action routing", () => {
     ]);
     const t2250 = await send("T2250");
     expect(t2250[0]).toEqual([5, "auto"]);
-    expect(await send("T2118")).toEqual(t2250);
+    for (const model of ["T2118", "T2150"]) expect(await send(model, "Charging")).toEqual(t2250);
+  });
+
+  it("lends the T2250's verbs only to a Tuya vacuum without a bundle whose DP 15 is a word", () => {
+    const start = (model: string, status?: string, over: Partial<CommandContext> = {}) =>
+      bind<VacuumCleanActions>("vacuum_clean", {
+        ...fakeCtx(model, "eufy_home_tuya"),
+        paramValue: (p: number) => (p === 15 ? status : undefined),
+        ...over,
+      }).acts.startCleaning;
+    expect(start("T2150", "Charging")).toBeTypeOf("function");
+    expect(start("T2150", "3")).toBeUndefined();
+    expect(start("T2150")).toBeUndefined();
+    expect(start("T2150", "Charging", { codec: "mower" })).toBeUndefined();
   });
 
   it("dispatches the AIoT ModeCtrl frame, never a legacy bool DP", async () => {
@@ -1964,9 +1980,9 @@ describe("Tuya clean-line activity, as the product's getStatus table builds it",
     expect(activity("T2276", { 15: "CC_Recharge" })).toBe("returning");
   });
 
-  it("T2118: the T2250's table, as it has no bundle", () => {
-    expect(activity("T2118", { 15: "Running", 5: "auto" })).toBe("cleaning");
-    expect(activity("T2118", { 15: "Recharge" })).toBe("returning");
+  it.each(["T2118", "T2150"])("%s: the T2250's table, as it has no bundle", (model) => {
+    expect(activity(model, { 15: "Running", 5: "auto" })).toBe("cleaning");
+    expect(activity(model, { 15: "Recharge" })).toBe("returning");
   });
 
   it("T2210: its numeric DP 15", () => {
@@ -1986,7 +2002,7 @@ describe("Tuya clean-line activity, as the product's getStatus table builds it",
     expect(clean?.activity).toBe("paused");
   });
 
-  it("absent on a product whose bundle states no table", () => {
-    expect(activity("T0000", { 15: "Running" })).toBeUndefined();
+  it("absent on a product without a bundle that reports DP 15 as a number", () => {
+    expect(activity("T0000", { 15: "2" })).toBeUndefined();
   });
 });
