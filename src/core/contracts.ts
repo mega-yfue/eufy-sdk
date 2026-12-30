@@ -1111,13 +1111,14 @@ export interface MediaProvider {
    * Generic control-payload request/reply query: send a `CONTROL_PAYLOAD` (1700) `{commandType,data}`
    * and resolve with the correlated notify (`1351`) frame's `payload`. Distinct from {@link p2pQuery}'s
    * `SET_PAYLOAD` (1350) envelope — some queries ride the 1700 wrapper with a 1351 reply instead.
-   * Transport-only; the caller owns the command id, request data, and reply shape.
+   * Transport-only; the caller owns the command id, request data, and reply shape. `match` narrows which reply
+   * answers it, as the app's notify condition does for concurrent reads of one command.
    * @internal
    */
   p2pControlQuery?(
     param: number,
     data: Record<string, unknown>,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; match?: (payload: Record<string, unknown>) => boolean },
   ): Promise<Record<string, unknown>>;
 }
 

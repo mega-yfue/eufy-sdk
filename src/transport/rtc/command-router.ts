@@ -352,9 +352,9 @@ export class RtcCommandRouter {
     channel: number,
     param: number,
     data: Record<string, unknown>,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; match?: (payload: Record<string, unknown>) => boolean } = {},
   ): Promise<Record<string, unknown>> {
-    return this.ask(route, channel, param, { kind: "set-json", param, data, channel }, opts.timeoutMs);
+    return this.ask(route, channel, param, { kind: "set-json", param, data, channel }, opts.timeoutMs, opts.match);
   }
 
   /** Send `cmd` and answer the `payload` of the `1351` notify whose JSON `cmd` is `subCmd` ({@link query}). */
@@ -364,13 +364,16 @@ export class RtcCommandRouter {
     subCmd: number,
     cmd: Command,
     timeoutMs = 15_000,
+    match: (payload: Record<string, unknown>) => boolean = () => true,
   ): Promise<Record<string, unknown>> {
     const send = () => this.dispatchCommand(route, cmd);
     return this.read(route, [CommandType.CMD_NOTIFY_PAYLOAD], send, { timeoutMs }, (body, head) => {
       const frame = decodeFrame(route.stationSn, parseDataFrameHeader(head), body, body, P2PDataType.DATA);
       if (route.attached && frame.channel !== channel) return undefined;
       const answer = frame.json?.cmd === subCmd ? frame.json.payload : undefined;
-      return answer && typeof answer === "object" ? (answer as Record<string, unknown>) : undefined;
+      return answer && typeof answer === "object" && match(answer as Record<string, unknown>)
+        ? (answer as Record<string, unknown>)
+        : undefined;
     });
   }
 

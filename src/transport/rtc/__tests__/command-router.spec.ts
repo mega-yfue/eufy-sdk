@@ -225,6 +225,24 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("answers two concurrent preset image reads each with the notify carrying its own index", async () => {
+    const { router, data } = layers();
+    const reply = (index: number) =>
+      Buffer.from(JSON.stringify({ cmd: 6097, payload: { index, data: `/9j/${index}` } }) + "\0");
+    data.command.mockImplementation(async (_cmd: number, body?: unknown) => {
+      if (JSON.parse(String(body)).data.value === 2)
+        queueMicrotask(() => [2, 1].forEach((i) => data.emit("notify", 1351, reply(i), head(1351, 3))));
+      return u32(0);
+    });
+    const image = (index: number) =>
+      router.controlQuery(ROUTE, 3, 6097, { value: index }, { timeoutMs: 100, match: (r) => r.index === index });
+    await expect(Promise.all([image(1), image(2)])).resolves.toEqual([
+      { index: 1, data: "/9j/1" },
+      { index: 2, data: "/9j/2" },
+    ]);
+    router.close();
+  });
+
   it("names a read unanswered when the data channel connects only after its timeout", async () => {
     const { router, signal, data } = layers();
     signal.loggedIn = false;
