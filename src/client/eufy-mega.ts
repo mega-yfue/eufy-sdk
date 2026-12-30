@@ -1297,13 +1297,21 @@ export class EufyMega extends EventEmitter {
    *
    * A partial cloud outage still resolves, with the devices that answered plus the ones already known — but a
    * session the cloud has rejected REJECTS, with {@link SessionExpiredError}. An empty list would be
-   * indistinguishable from an account with no devices.
+   * indistinguishable from an account with no devices. {@link deviceListComplete} tells the two resolutions apart.
    *
    * Each call also reads params over P2P from every root device (see `getParamsOnRefresh`), which wakes
    * standalone battery cameras.
    */
   async getDevices(): Promise<EufyDevice[]> {
     return this.lookupDevices(true);
+  }
+
+  /**
+   * Whether the list {@link getDevices} last resolved answered every house and device-list query: `false` until one
+   * does, and after a pass that lost one, whose list is then the devices that answered plus the ones already known.
+   */
+  get deviceListComplete(): boolean {
+    return !this.registry.lastRefreshPartial;
   }
 
   /**
