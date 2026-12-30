@@ -157,7 +157,6 @@ describe("readStationHistory", () => {
 
   it("reads the same day over RTC when the description names cmd 10011", async () => {
     const { eufy, rtcDay, readRecordDay } = harness();
-    rtcDay.mockResolvedValueOnce([...ROWS, { device_sn: "removed" }, { device_sn: CAMERA, station_sn: HUB }]);
     const signal = new AbortController().signal;
     expect(await eufy.readStationHistory(T9000, "20260410", { signal, timeoutMs: 500 })).toEqual(ROWS);
     expect(rtcDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stationSn: T9000 }), "20260410", {
@@ -165,6 +164,15 @@ describe("readStationHistory", () => {
       timeoutMs: 500,
     });
     expect(readRecordDay).not.toHaveBeenCalled();
+  });
+
+  it("returns the same history rows over both transports, independent of current camera membership", async () => {
+    const { eufy, readRecordDay, rtcDay } = harness();
+    const rows = [...ROWS, { device_sn: "removed" }, { device_sn: CAMERA, station_sn: HUB }];
+    readRecordDay.mockResolvedValueOnce(rows);
+    rtcDay.mockResolvedValueOnce(rows);
+    expect(await eufy.readStationHistory(HB3, "20260410")).toEqual(rows);
+    expect(await eufy.readStationHistory(T9000, "20260410")).toEqual(rows);
   });
 
   it("refuses a station whose description does not name cmd 10011 and one with no session", async () => {

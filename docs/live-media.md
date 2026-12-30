@@ -498,9 +498,9 @@ try {
 
 Use `eufy.readStationHistory(stationSn, "20260410", { signal })` on a station whose description
 selects the day query. The date is local to the station. It reads pages of 50 records over P2P or RTC,
-including a repeated boundary once. A neighbouring day can contribute a row. On RTC, recordings
-from a removed camera still advance the page but are omitted from the result. Each page has its
-own timeout. Pass an abort signal to bound the entire read.
+including a repeated boundary once. A neighbouring day can contribute a row. Both transports
+return the station's recording rows, including recordings from cameras that have since been removed.
+Each page has its own timeout. Pass an abort signal to bound the entire read.
 
 ## Talkback — audio the other way
 

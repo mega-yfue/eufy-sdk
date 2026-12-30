@@ -2200,7 +2200,7 @@ export class EufyMega extends EventEmitter {
 
   /**
    * The rows a station's `history_record_info` table holds for one `day` (`yyyyMMdd`, station-local), read
-   * page by page over the station's transport. On RTC only rows for currently attached cameras are returned.
+   * page by page over the station's transport. Rows can belong to cameras since removed from the station.
    *
    * Read on a station whose product description names inner cmd 10011 in `query_event_list_cmd`, as the app
    * picks this read. A row at either end can belong to the neighbouring day. `opts.timeoutMs` bounds each
@@ -2211,23 +2211,7 @@ export class EufyMega extends EventEmitter {
     const { station, accountId, route } = await this.stationReadTarget("readStationHistory", stationSn);
     if (this.registry.thingDefault(station, "query_event_list_cmd") !== "10011")
       throw new Error(`readStationHistory: ${station} does not read its history with cmd 10011`);
-    if (route) {
-      const rows = await this.rtc.readRecordDay(route, day, opts);
-      const cameras = new Set(
-        this.registry
-          .list()
-          .filter((d) => d.stationSn === station && d.sn !== station)
-          .map((d) => d.sn),
-      );
-      return rows.filter((row) => {
-        const record = row as { station_sn?: unknown; device_sn?: unknown } | null;
-        return (
-          typeof record?.device_sn === "string" &&
-          cameras.has(record.device_sn) &&
-          (record.station_sn === undefined || record.station_sn === station)
-        );
-      });
-    }
+    if (route) return this.rtc.readRecordDay(route, day, opts);
     await this.p2p.ensureStation(station, opts.signal);
     const session = this.p2p.getSessions().get(station);
     if (!session) throw new Error(`readStationHistory: no P2P session for ${station}`);
