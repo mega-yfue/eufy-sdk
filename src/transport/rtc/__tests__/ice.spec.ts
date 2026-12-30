@@ -224,7 +224,7 @@ describe("pmIce on the station's own answer", () => {
     closers.push(() => client.close());
     const call = client.call(6);
     const steps: unknown[] = [];
-    const debug = (_m: string, t: { phase: string; step: string }) => t.phase === "rtc-call" && steps.push(t.step);
+    const debug = (_m: string, t?: { phase: string; step: string }) => t?.phase === "rtc-call" && steps.push(t.step);
     const agent = pmIce(client, call, true, { debug, info() {}, warn() {}, error() {} } as never);
     const peer = new IceAgent(call.ufrag, call.pwd);
     closers.push(
