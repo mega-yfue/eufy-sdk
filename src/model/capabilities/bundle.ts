@@ -259,24 +259,29 @@ function readPart(offset: number, length: number): Buffer {
 /** The work status a Tuya clean-line robot reports: a word (`"Running"`) on most products, a number on the T2210 and T2212. */
 const TUYA_WORK_STATUS_DP = 15;
 
-/** Pause and resume on a product that borrows its wires ({@link wireProduct}): DP 2, `false` to pause and `true` to resume. */
-const BORROWED_PAUSE: BundleFrame = {
-  transport: "dp",
-  dp: 2,
-  value: true,
-  values: { key: "enable", map: { true: true, false: false } },
+/** Products the app pauses over DP 2 and resumes as it starts; the others that borrow take the T2250's DP 122. */
+const DP2_PAUSE = /^T21(1[78]|2[038]|3[02])/;
+
+/** {@link DP2_PAUSE}'s pause and resume. */
+const DP2_PAUSE_WRITE: Record<string, BundleFrame> = {
+  "*": { transport: "dp", dp: 2, value: false },
+  "*enable=true": { transport: "dp", dp: 5, value: "auto" },
 };
+
+/** Products without a bundle the app starts over DP 124, as the T2181, so the T2250's wires do not fit them. */
+const DP124_START = /^T219[2-4]/;
 
 /**
  * The product whose wires a device takes: its own, or the T2250's for a Tuya clean-line vacuum without a settings
- * bundle that reports its work status as a word, as the T2250 does. Pause and resume are {@link BORROWED_PAUSE}. That
- * these wires fit such a product is an assumption: neither its writes nor its reads are confirmed.
+ * bundle that reports its work status as a word, as the T2250 does, bar {@link DP124_START}. The app sends those
+ * products the T2250's frames, bar the pause and resume of {@link DP2_PAUSE}.
  */
 function wireProduct(product: string, ctx: AvailabilityContext): string {
   const borrows =
     ctx.codec === "vacuum" &&
     isTuyaVacuum(ctx) &&
     wiresOf(product) === NO_WIRES &&
+    !DP124_START.test(product) &&
     /^[a-z]/i.test(ctx.paramValue?.(TUYA_WORK_STATUS_DP) ?? "");
   return borrows ? "T2250" : product;
 }
@@ -304,7 +309,8 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
   const product = ctx.things?.productCode ?? ctx.model ?? "";
   const model = wireProduct(product, ctx);
-  if (model !== product && identifier === "ecl_continue_or_pause") return { write: { "*": BORROWED_PAUSE } };
+  if (model !== product && identifier === "ecl_continue_or_pause" && DP2_PAUSE.test(product))
+    return { write: DP2_PAUSE_WRITE };
   const data = wiresOf(model);
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
