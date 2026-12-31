@@ -7,6 +7,7 @@ import {
   MAX_TRANSFER_BYTES,
   RECORDING_DATA_TYPE,
   RECORDING_STATIONS,
+  RecordingDecoder,
   STANDALONE_RECORDING_CAMERAS,
   decodeRecording,
   homeBase2RecordingPath,
@@ -196,6 +197,34 @@ describe("recording download", () => {
     expect(out).toMatchObject({ codec: "h264", frames: 5, missingFrames: 0, durationMs: 267 });
     expect(out.fps).toBeCloseTo(4 / 0.267, 1);
     expect(out.audio).toEqual(Buffer.concat(aac));
+  });
+
+  it("hands each unit to a sink as it decodes, keeping none, with the counts it would answer without one", () => {
+    const { eccHex, publicKey } = camera();
+    const key = randomBytes(32);
+    const aac = Buffer.concat([adtsHeader(180), Buffer.alloc(180, 1)]);
+    const frames = [
+      keyframe(key, publicKey, IDR, 0, 1_000),
+      audioFrame(key, aac),
+      plainFrame(slice(1), 1, 1_067),
+      plainFrame(slice(2), 2, 1_133),
+    ];
+    const video: Buffer[] = [];
+    const audio: Buffer[] = [];
+    const decoder = new RecordingDecoder(HB2, eccHex, undefined, {
+      video: (unit) => video.push(unit),
+      audio: (unit) => audio.push(unit),
+    });
+
+    for (const frame of frames) decoder.push(frame);
+    const out = decoder.finish();
+
+    expect(Buffer.concat(video)).toEqual(Buffer.concat([IDR, slice(1), slice(2)]));
+    expect(audio).toEqual([aac]);
+    expect(out.video.length).toBe(0);
+    expect(out.audio).toBeUndefined();
+    const { video: _video, audio: _audio, ...counts } = decodeRecording(frames, HB2, eccHex);
+    expect(out).toMatchObject(counts);
   });
 
   it("decodes a recording stored in the clear, keyframes and audio included, without a key", () => {
@@ -619,6 +648,52 @@ describe("recording download", () => {
       expect(session.listenerCount("data")).toBe(1);
       rest!();
       await settled;
+      expect(session.listenerCount("data")).toBe(0);
+    });
+
+    it("hands each frame to onFrame instead of collecting it, with no byte ceiling", async () => {
+      const half = Buffer.alloc(MAX_TRANSFER_BYTES / 2);
+      const session = station((s) => {
+        for (let i = 0; i < 3; i++) s.emit("data", frame(1300, { raw: half }));
+        s.emit("data", frame(1304, { dataType: 2 }));
+      });
+      const handed: number[] = [];
+
+      const transfer = receiveRecording(session as unknown as P2PSession, {
+        ...request,
+        onFrame: (f) => handed.push(f.raw.length),
+      });
+
+      expect(await transfer.frames).toEqual([]);
+      expect(handed).toEqual([half.length, half.length, half.length]);
+      await transfer.drained;
+      expect(session.listenerCount("data")).toBe(0);
+    });
+
+    it("rejects with onFrame's error, and keeps listening until the station finishes", async () => {
+      let rest: (() => void) | undefined;
+      const session = station((s) => {
+        s.emit("data", frame(1300));
+        s.emit("data", frame(1300));
+        rest = () => s.emit("data", frame(1304, { dataType: 2 }));
+      });
+      const failure = new Error("sink full");
+      let calls = 0;
+
+      const transfer = receiveRecording(session as unknown as P2PSession, {
+        ...request,
+        onFrame: () => {
+          calls++;
+          throw failure;
+        },
+      });
+      const settled = expect(transfer.frames).rejects.toBe(failure);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(calls).toBe(1);
+      expect(session.listenerCount("data")).toBe(1);
+      rest!();
+      await settled;
+      await transfer.drained;
       expect(session.listenerCount("data")).toBe(0);
     });
 

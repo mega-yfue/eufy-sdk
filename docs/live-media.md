@@ -470,6 +470,33 @@ The download is confirmed on a HomeBase 2, a HomeBase 3 and a standalone Wall Li
 past `timeoutMs`, or reached the size ceiling) rejects with reason `incomplete` rather than returning a
 partial recording.
 
+A download collects the whole recording before it answers, and a transfer past 32 MiB rejects `incomplete`. A
+4K camera passes that in about a minute. Pass a `sink` to take the streams as they decode instead: nothing is
+collected, so no size ceiling applies, and the answer carries the counts with an empty `video` and no `audio`.
+The sink is called synchronously, so a synchronous write keeps memory flat whatever the recording's length;
+`timeoutMs` still bounds the transfer.
+
+<!-- typecheck: host row -->
+
+```ts
+import { closeSync, openSync, writeSync } from "node:fs";
+
+const videoFile = openSync("clip.h265", "w");
+const audioFile = openSync("clip.aac", "w");
+try {
+  const clip = await cam?.downloadRecording?.({
+    recording: row.name,
+    cipherId: 0,
+    storagePath: row.storage_path,
+    timeoutMs: 300_000,
+    sink: { video: (unit) => writeSync(videoFile, unit), audio: (aac) => writeSync(audioFile, aac) },
+  });
+} finally {
+  closeSync(videoFile);
+  closeSync(audioFile);
+}
+```
+
 ## Talkback — audio the other way
 
 `cam.talkback()` opens the reverse path: audio from the host, out of the camera's speaker. It is

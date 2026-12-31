@@ -8,9 +8,9 @@
  *
  * Signs in with the account in the environment (see examples/_client.ts). Without product codes it
  * fetches the codes already in `<out-dir>/things/`, every code the app's product catalogue
- * (`get_products`) lists and every code the fetched bundles' product-name tables name, and prints the
- * ones that have no description. A bundle is downloaded only when its md5 differs
- * from the description's `plugin_id`. Writes `<out-dir>/things/<code>.json` (raw description),
+ * (`get_products`) lists, the codes the app derives from a serial ({@link SERIAL_CODES}) and every code
+ * the fetched bundles' product-name tables name, and prints the ones that have no description. A bundle
+ * is downloaded only when its md5 differs from the description's `plugin_id`. Writes `<out-dir>/things/<code>.json` (raw description),
  * `<out-dir>/bundles/<code>.js` and `<out-dir>/corpus.json`. The out-dir is product data, not account
  * data, but keep it out of the repository: the bundles are the vendor's code.
  *
@@ -240,6 +240,23 @@ export function bundleCodes(src: string): string[] {
   return [...new Set([...src.matchAll(/[{,](T[0-9][0-9A-Z]{3,7}):"/g)].map((m) => m[1]!))];
 }
 
+/**
+ * Product codes the app names a device by from its serial (`SnUtils.g`, the RN settings `sn2pn`, esiotkit
+ * `snToPnLocalOrNull`), which the catalogue does not list: a T8214 serial can be described only as T8214C.
+ */
+const SERIAL_CODES = [
+  "T8110E",
+  "T814XS",
+  "T8170E",
+  "T8210C",
+  "T8214C",
+  "T8410C",
+  "T8420X",
+  "T8510P",
+  "T8520P",
+  "T8W11C",
+];
+
 async function build(outDir: string, codes: string[]): Promise<void> {
   for (const d of ["things", "bundles"]) mkdirSync(join(outDir, d), { recursive: true });
   const { loginClient } = await import("../../examples/_client.ts");
@@ -251,7 +268,7 @@ async function build(outDir: string, codes: string[]): Promise<void> {
     if (seeded) {
       const listed = catalogueCodes(await mega.post("things", "/app/things/get_products"));
       const known = readdirSync(join(outDir, "things")).map((f) => f.replace(/\.json$/, ""));
-      codes = [...new Set([...known, ...listed])].sort();
+      codes = [...new Set([...known, ...listed, ...SERIAL_CODES])].sort();
     }
     for (let pending = codes; pending.length;) {
       const asked = new Set(codes);

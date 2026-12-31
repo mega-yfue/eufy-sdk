@@ -32,6 +32,11 @@ describe("liveFrames", () => {
     expect(f.start).toMatchObject({ cmd: 1700, subCmd: 1000, counter: "bump", payload: { extValue: 1000 } });
   });
 
+  it("starts a standalone T8214C, the code the app names some T8214 serials by, as its own bundle does", () => {
+    expect(liveFrames("T8214C", OWN("T8214"), [])).toEqual(liveFrames("T8214", OWN("T8214"), []));
+    expect(liveFrames("T8214C", OWN("T8214"), [])!.start).toMatchObject({ cmd: 1700, subCmd: 1000 });
+  });
+
   it("starts an HB2-attached camera with the 1350/1003 params-as-body and stops it with the direct 1004", () => {
     for (const parent of [HB1, HB2]) {
       const f = liveFrames("T8122", parent, [])!;
