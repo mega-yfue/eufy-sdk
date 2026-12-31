@@ -236,7 +236,8 @@ export interface RecordingDownload {
 /**
  * Where a recording download hands its streams as they decode, in place of collecting them: `video` takes each
  * Annex-B access unit in decode order, `audio` each AAC-LC frame in ADTS framing. Both are called synchronously,
- * once per unit, and a call that throws ends the download with that error.
+ * once per unit, and a call that throws ends the download with that error. A download that rejects has already
+ * handed the units decoded before it to the sink.
  */
 export interface RecordingSink {
   video(unit: Buffer): void;

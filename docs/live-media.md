@@ -470,7 +470,8 @@ A download collects the whole recording before it answers, and a transfer past 3
 4K camera passes that in about a minute. Pass a `sink` to take the streams as they decode instead: nothing is
 collected, so no size ceiling applies, and the answer carries the counts with an empty `video` and no `audio`.
 The sink is called synchronously, so a synchronous write keeps memory flat whatever the recording's length;
-`timeoutMs` still bounds the transfer.
+`timeoutMs` still bounds the transfer. A sink download that rejects, `incomplete` included, has already handed the sink what
+decoded before it, so discard what it wrote.
 
 <!-- typecheck: host row -->
 
