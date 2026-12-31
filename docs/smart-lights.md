@@ -161,6 +161,8 @@ new value without fetching the device again.
 - **`setEffect` and `setColor` are on every T8L.** The eight T8L bundles build the same effect and colour
   frames. `setColor` requires a current reported `lightLength`, because
   the frame addresses every segment explicitly, and rejects before publication without one.
+- **`setColorRgbcw` is absent on the T8L00, T8L01 and T8L04.** Their colour frames carry the channels in
+  another layout.
 - **Current RGB is not reported.** A successful `setColor` is a publication acknowledgement, not a
   readable state update, so no `color` getter or synthetic event is exposed.
 - **AI scenes are list-only** (see above) — no id to apply.

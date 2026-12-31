@@ -438,12 +438,17 @@ export const SMART_LIGHT_MEMBERS = {
    * The `0x0206` frame `setColor` sends, with its five-byte colour block `[R, G, B, WW, CW]` holding the
    * given channels unmixed instead of the RGBCW approximation of an RGB value. The segment-count
    * requirement, the channel range and the completion semantics are those of `setColor`.
+   *
+   * Absent on the T8L00, T8L01 and T8L04, whose colour block is not that one: `[R, G, B, W]` on the first
+   * two, u16le channels on the T8L04. No thing description or generated wire states the layout, so the
+   * model is the gate.
    */
   setColorRgbcw: method(
     (deps) =>
       (color: RgbcwColor): Promise<void> =>
         dispatchColor(deps, color, RGBCW_CHANNELS),
     "Set raw red, green, blue, warm-white and cold-white channels (0-255 each) across all reported segments, bypassing RGB mixing. Preserves configured brightness; completion acknowledges publication, not observed colour.",
+    (ctx) => !/^T8L0[014]/.test(ctx.model ?? ""),
   ),
 } as const satisfies Members;
 

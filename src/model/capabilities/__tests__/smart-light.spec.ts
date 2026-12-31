@@ -393,6 +393,12 @@ describe("smart_light write path", () => {
     ]);
   });
 
+  it.each(["T8L00", "T8L01", "T8L04"])("leaves setColorRgbcw off a %s, whose colour block differs", (model) => {
+    const { acts } = colorSpy(model, 10);
+    expect(acts.setColorRgbcw).toBeUndefined();
+    expect(acts.setColor).toBeTypeOf("function");
+  });
+
   it("setColorRgbcw keeps extra keys on its argument out of the command", async () => {
     const { acts, sent } = colorSpy("T8L02", 10);
     const color = { red: 0, green: 0, blue: 0, warmWhite: 1, coldWhite: 2 };
@@ -451,7 +457,7 @@ const _refresh: Exact<typeof light.refreshState, () => Promise<void>> = true;
 const _setEffect: Exact<typeof light.setEffect, (lightId: number) => Promise<void>> = true;
 const _setColor: Exact<typeof light.setColor, (color: RgbColor) => Promise<void>> = true;
 const _rgb: Exact<RgbColor, { red: number; green: number; blue: number }> = true;
-const _setColorRgbcw: Exact<typeof light.setColorRgbcw, (color: RgbcwColor) => Promise<void>> = true;
+const _setColorRgbcw: Exact<typeof light.setColorRgbcw, ((color: RgbcwColor) => Promise<void>) | undefined> = true;
 
 // Reported but unexposed: no getter, and no setter either, since it declares no write.
 const _noModeGetter: Exact<"lightEffectMode" extends keyof SmartLightActions ? true : false, false> = true;
