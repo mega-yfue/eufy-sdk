@@ -53,7 +53,6 @@ import type { DeviceEventMap } from "../model/capabilities/index.js";
 import type { CommandContext } from "../model/capabilities/types.js";
 import { CapabilityNotSupportedError } from "../model/capabilities/types.js";
 import { type DpCatalog, EMPTY_DP_CATALOG, parseDpCatalog } from "../model/capabilities/dp-catalog.js";
-import { type EventRecord, parseEventRecords } from "../model/event-records.js";
 import { type CleanRecordPage, EMPTY_CLEAN_RECORD_PAGE, parseCleanRecords } from "../model/clean-records.js";
 import { parseStationStorage, type StationStorage } from "../model/station-storage.js";
 import {
@@ -429,7 +428,7 @@ export class EufyMega extends EventEmitter {
     this.rtc = new RtcCommandRouter({
       userId: () => this.mega.auth?.userId,
       appId: this.mega.openudid,
-      tokens: { get: (sn) => this.mega.rtcToken(sn), set: (sn, t) => this.mega.saveRtcToken(sn, t) },
+      tokens: { get: (key) => this.mega.rtcToken(key), set: (key, t) => this.mega.saveRtcToken(key, t) },
       logger: opts.logger,
       ffmpegPath: opts.ffmpegPath,
       onError: (e) => this.reportError(e),
@@ -1352,43 +1351,6 @@ export class EufyMega extends EventEmitter {
       this.opts.logger?.debug?.(`[clean] record list failed: ${(err as Error).message}`);
       return EMPTY_CLEAN_RECORD_PAGE;
     }
-  }
-
-  /**
-   * One device's recorded events between `from` and `to` (unix milliseconds), as the app's event list reads
-   * them: `app/events/list` on the cloud's Event module. At most 20, in the order the cloud returns them.
-   *
-   * A record names the enrolled faces the device recognised in it. It is not there, or names nobody yet,
-   * until the device has sent it.
-   *
-   * Rejects on a serial not in the device list and on a call the cloud refuses.
-   */
-  async getEventRecords(deviceSn: string, from: number, to: number): Promise<EventRecord[]> {
-    const device = this.registry.require(deviceSn);
-    const data = await this.mega.cloudRequest({
-      method: "POST",
-      domain: "event",
-      path: "app/events/list",
-      body: {
-        device_sns: [deviceSn],
-        end_time: Math.ceil(to / 1000),
-        exclude_guest: false,
-        house_id: device.houseId,
-        id: 0,
-        id_type: 1,
-        is_favorite: false,
-        num: 20,
-        pullup: true,
-        shared: true,
-        start_time: Math.floor(from / 1000),
-        station_sns: [device.stationSn ?? deviceSn],
-        storage: 0,
-        transaction: 0,
-        categories: [],
-        add_pns: [],
-      },
-    });
-    return parseEventRecords(data);
   }
 
   /**
