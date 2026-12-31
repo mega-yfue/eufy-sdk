@@ -186,6 +186,16 @@ export class CommandResultError extends Error {
   }
 }
 
+/** One recorded event, optionally starting at an absolute seek time. */
+export interface PlayRecordingOptions {
+  /** The recorder's history_record_info record_id. */
+  recordId: number;
+  /** Unix milliseconds within the recording, defaulting to its start. */
+  startMs?: number;
+  /** Aborts a pending open or stops the resulting stream. */
+  signal?: AbortSignal;
+}
+
 /**
  * Why {@link MediaProvider.downloadRecording} returned no recording.
  *
@@ -1084,6 +1094,11 @@ export interface MediaProvider {
    * unbound model has no client), and absent on a device whose talkback wire is unverified.
    */
   talkback?(opts?: { encoder?: AacEncoder } & SharedSourceHints): Promise<TalkbackHandle>;
+  /**
+   * Play one recorded event from its first frame or a seek time. The returned stream is started and carries
+   * video and recorded audio. It ends on `stop()`, on abort and when the station's session ends.
+   */
+  playRecording?(opts: PlayRecordingOptions): Promise<LiveStreamHandle>;
   /**
    * Download one recording the camera's station stored, a standalone camera being its own station. `recording`
    * names it: the file name the station stores it under, without the folder or the extension. `cipherId` is the cipher the station names for it, and

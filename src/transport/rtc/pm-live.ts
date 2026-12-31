@@ -190,6 +190,8 @@ export interface RtcPmLiveOptions {
   start: () => RtcLiveCommand;
   stop: () => RtcLiveCommand;
   counter?: RtcCommandCounter;
+  /** Whether the call carries a stored recording, whose start may be answered 0 before its media. */
+  playback?: boolean;
   /** A new call and its ICE for a view whose call was hung up before it connected; `undefined` when the view ends. */
   redial?: () => Promise<{ call: RtcCallSdp; agent: IceAgent }> | undefined;
   logger?: Logger;
@@ -201,6 +203,8 @@ export interface RtcPmLiveOptions {
  * answer or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs` ends
  * it with a {@link StationUnreachableError}, unless `redial` gives a new call to go on with inside the same `connectMs`.
  * `stop()` sends the stop.
+ *
+ * With `playback` an answer of 0 is no refusal.
  *
  * Video is the RTP of payload type 97 (H.265) or 99 (H.264). With `gcm`, a parameter-set packet (H.264 SPS/PPS
  * over 18 bytes, H.265 VPS/SPS/PPS over 16) is opened from its third byte; a packet that does not open is kept. Each
@@ -345,7 +349,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     for (let i = 0; i < 10 && !this.closed; i++) {
       const r = this.anke.result(c.cmd);
       if (r > 0 || this.audioSeq !== undefined || this.units.size) return true;
-      if (r !== -1) {
+      if (r !== -1 && !(this.opts.playback && r === 0)) {
         this.refusal = r;
         return false;
       }

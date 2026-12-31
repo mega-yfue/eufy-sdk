@@ -936,6 +936,24 @@ describe("camera enablement — observed write", () => {
     await expect(s350(false).snapshotLive!()).rejects.toBeInstanceOf(CameraDisabledError);
   });
 
+  it("plays a recording unless the camera is known to be off, and offers none without a provider", async () => {
+    const stream = {} as never;
+    const live: MediaProvider = {
+      snapshotLive: async () => ({ jpeg: Buffer.alloc(0), width: 1, height: 1 }),
+      live: async () => stream,
+      record: async () => Buffer.alloc(0),
+    };
+    const acts = (media: MediaProvider, value?: boolean) =>
+      bind<CameraActions>("camera", at("T8416", ATTACHED), { media, read: () => ({ value }) }).acts;
+    expect("playRecording" in acts(live)).toBe(false);
+    const media = { ...live, playRecording: vi.fn(async () => stream) };
+    const request = { recordId: 4, startMs: 1000 };
+    await expect(acts(media).playRecording!(request)).resolves.toBe(stream);
+    expect(media.playRecording).toHaveBeenCalledExactlyOnceWith(request);
+    await expect(acts(media, false).playRecording!(request)).rejects.toBeInstanceOf(CameraDisabledError);
+    expect(media.playRecording).toHaveBeenCalledOnce();
+  });
+
   it("observes a standalone S350 on the param it reports", () => {
     expect(observationFor("T8416", [CAMERA_ENABLE], true, false)).toEqual({
       param: CAMERA_ENABLE,

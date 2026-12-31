@@ -558,7 +558,9 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(counter.word).toBe(0x01020305);
     consumer.stop();
     router.close();
-    expect(agent.close).toHaveBeenCalled();
+    expect(agent.close).not.toHaveBeenCalled();
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+    expect(agent.close).toHaveBeenCalledOnce();
     expect(signal.hangup).toHaveBeenCalledWith("pm-call");
   });
 
@@ -653,6 +655,155 @@ describe("RtcCommandRouter on the native layers", () => {
     }
     return { cmd: x.readUInt16LE(4), channel: x[12], flag: x[14], body };
   }
+
+  describe("event playback on a recording's own PM call", () => {
+    const route = { ...ROUTE, stationSn: "T8N00-test", version: 0 };
+    const recordedAt = Date.UTC(2025, 2, 10, 10);
+    const open = { cmd: 0, play_speed: 1, play_type: 1, record_id: 42, file_path: "", key: "" };
+    function recorder() {
+      const f = layers();
+      const cancel = new AbortController();
+      f.data.close.mockImplementation(() => void f.data.emit("close"));
+      f.agent.close.mockImplementation(() => f.agent.emit("close"));
+      let seq = 0;
+      const packet = (head: number, unit: string, trailer: number) => {
+        const buf = Buffer.concat([Buffer.alloc(12), Buffer.from(unit, "hex"), Buffer.alloc(9, trailer)]);
+        buf.writeUInt32BE(head + ++seq);
+        buf.writeUInt32BE(9000 * seq, 4);
+        buf.writeBigUInt64LE(BigInt(recordedAt), buf.length - 9);
+        f.agent.emit("data", buf);
+      };
+      const video = (trailer = 10) => packet(0x80e30000, "6501", trailer);
+      const audio = (trailer = 10) => packet(0x806f0000, "fff15080", trailer);
+      const play = (changes: { recordId?: number; startMs?: number } = {}) =>
+        f.router.playRecording(route, { recordId: 42, ...changes, signal: cancel.signal });
+      const command = (i: number) => {
+        const { body, ...header } = sent(f.agent, i);
+        return { ...header, body: JSON.parse(body.toString()) };
+      };
+      return { ...f, play, audio, video, cancel, command };
+    }
+
+    it("opens by recording ID and stops, each command under its own flag in both header bytes", async () => {
+      const f = recorder();
+      const stream = await f.play();
+      expect(f.data.command).not.toHaveBeenCalled();
+      expect(f.command(0)).toEqual({ cmd: 1700, channel: 10, flag: 10, body: { commandType: 6001, data: open } });
+      const video = vi.fn(),
+        audio = vi.fn(),
+        stop = vi.fn();
+      stream.on("video", video).on("audio", audio).on("stop", stop);
+      f.video();
+      f.audio();
+      f.audio(255);
+      expect(video).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceTimestamp: recordedAt }));
+      expect(audio).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceTimestamp: recordedAt }));
+      stream.stop();
+      stream.stop();
+      expect(f.command(1)).toEqual({
+        cmd: 1700,
+        channel: 11,
+        flag: 11,
+        body: { commandType: 6001, data: { ...open, cmd: 3 } },
+      });
+      expect(f.agent.write).toHaveBeenCalledTimes(2);
+      expect(f.agent.close).not.toHaveBeenCalled();
+      await new Promise<void>((resolve) => process.nextTick(resolve));
+      expect(f.agent.close).toHaveBeenCalledOnce();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(f.signal.hangup).toHaveBeenCalledOnce();
+      f.router.close();
+    });
+
+    it("seeks by the whole second, without a file path or key", async () => {
+      const f = recorder();
+      const stream = await f.play({ startMs: recordedAt + 12999 });
+      expect(f.command(0).body.data).toEqual({
+        cmd: 0,
+        play_speed: 1,
+        play_type: 1,
+        record_id: 42,
+        begin_time: recordedAt / 1000 + 12,
+      });
+      stream.stop();
+      f.router.close();
+    });
+
+    it.each([{ recordId: 0 }, { recordId: 2 ** 53 }, { recordId: 2.5 }, { startMs: 0 }, { startMs: 1.2 }])(
+      "rejects an invalid request %o before reaching the station",
+      async (changes) => {
+        const f = recorder();
+        await expect(f.play(changes)).rejects.toThrow("Invalid recording request");
+        expect(f.priv1).not.toHaveBeenCalled();
+        f.router.close();
+      },
+    );
+
+    it.each(["abort", "relogin", "control close", "shutdown"])(
+      "ends both tracks on %s and releases once",
+      async (why) => {
+        const f = recorder();
+        const stream = await f.play();
+        const video = vi.fn(),
+          audio = vi.fn(),
+          stop = vi.fn();
+        stream.on("video", video).on("audio", audio).on("stop", stop);
+        f.video();
+        f.audio();
+        if (why === "abort") f.cancel.abort();
+        if (why === "relogin") f.signal.emit("login");
+        if (why === "control close") f.data.emit("close");
+        if (why === "shutdown") f.router.close();
+        f.audio();
+        f.video();
+        stream.stop();
+        expect(video).toHaveBeenCalledOnce();
+        expect(audio).toHaveBeenCalledOnce();
+        expect(stop).toHaveBeenCalledOnce();
+        expect(f.signal.hangup).toHaveBeenCalledOnce();
+        f.router.close();
+      },
+    );
+
+    it("ends without starting when aborted before the call connects", async () => {
+      const f = recorder();
+      f.agent.connected = false;
+      const stream = await f.play();
+      const stopped = vi.fn();
+      stream.on("stop", stopped);
+      f.cancel.abort();
+      f.agent.emit("connected");
+      const commands = f.agent.write.mock.calls.map((_, i) => f.command(i).body.data.cmd);
+      expect(commands).not.toContain(0);
+      expect(stopped).toHaveBeenCalledOnce();
+      expect(f.signal.hangup).toHaveBeenCalledOnce();
+      f.router.close();
+    });
+
+    it("places no call when aborted while the data channel connects", async () => {
+      const f = recorder();
+      f.data.connected = false;
+      const pending = f.play();
+      await vi.waitFor(() => expect(f.priv1).toHaveBeenCalled());
+      f.cancel.abort();
+      await expect(pending).rejects.toBe(f.cancel.signal.reason);
+      expect(f.pmIce).not.toHaveBeenCalled();
+      f.router.close();
+    });
+
+    it("places no call when aborted as the data channel is handed over", async () => {
+      const f = recorder();
+      Object.defineProperty(f.data, "connected", {
+        get: () => {
+          f.cancel.abort();
+          return true;
+        },
+      });
+      await expect(f.play()).rejects.toThrow(expect.objectContaining({ name: "AbortError" }));
+      expect(f.pmIce).not.toHaveBeenCalled();
+      f.router.close();
+    });
+  });
 
   it("starts a T9000 camera's view with its rtcLive 1350, the single-camera page filled, as a sealed ANKE command", async () => {
     const { router, agent } = layers();

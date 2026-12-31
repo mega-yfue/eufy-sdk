@@ -380,6 +380,38 @@ describe("RtcPmLiveStream", () => {
     expect(c.errors.map((e) => e.message)).toEqual(["rtc pm live: start not answered"]);
   });
 
+  it("keeps playback open on a zero before video and delivers recorded audio and video", async () => {
+    const agent = fakeAgent(true);
+    const s = new RtcPmLiveStream(agent, {
+      ...WAIT,
+      call: CALL,
+      gcm: true,
+      cmdGcm: true,
+      start: command("{}", 1700, 10),
+      stop: STOP,
+      playback: true,
+    });
+    const error = vi.fn(),
+      audio = vi.fn(),
+      video = vi.fn();
+    s.on("error", error).on("audio", audio).on("video", video).start();
+    agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0, 1700))));
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(error).not.toHaveBeenCalled();
+    const sourceTimestamp = Date.now();
+    const aac = Buffer.from("fff15080", "hex");
+    agent.emit("data", rtpPacket(99, Buffer.concat([seal(aac, 0), trailer()]), true, 111));
+    for (const p of keyframe(1)) agent.emit("data", p);
+    await vi.advanceTimersByTimeAsync(11000);
+    expect(audio).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ codec: "aac-lc", data: aac, sourceTimestamp }),
+    );
+    expect(video).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    s.stop();
+    agent.emit("close");
+  });
+
   it("checks a 1700 start's answer under 1700, with its flag in header byte 14", async () => {
     const { agent, s, errors } = stream(false, command("{}", 1700, 10));
     s.start();

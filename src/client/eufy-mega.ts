@@ -67,6 +67,7 @@ import {
   type DeviceUserDirectory,
   type Ff09SettingsReader,
   type MediaProvider,
+  type PlayRecordingOptions,
   type TuyaDpInbound,
 } from "../core/contracts.js";
 import { noopLogger } from "../core/logger.js";
@@ -88,7 +89,7 @@ import {
 } from "../model/index.js";
 import { isHomeBase, isTuyaVacuum, lockMqttWire } from "../model/device-family.js";
 import { cameraPowerTier } from "../model/capabilities/battery.js";
-import { liveFrames, rtcLiveFrames } from "../model/capabilities/bundle.js";
+import { liveFrames, newerThan, rtcLiveFrames } from "../model/capabilities/bundle.js";
 import { lensIds } from "../model/capabilities/camera.js";
 import {
   armedWithHouse,
@@ -1225,7 +1226,8 @@ export class EufyMega extends EventEmitter {
    * attached camera's when its `device_channel` resolves back to it on the station; `undefined` otherwise. Its view
    * starts and stops with the bundle's RTC player frames for its product under the station ({@link rtcLiveFrames}), its
    * lenses those its param 9240 lists ({@link lensIds}). A query goes where the device's `1350` or `1700` does, which
-   * is P2P for a T8223 or T8224 behind a station that lists sub-devices.
+   * is P2P for a T8223 or T8224 behind a station that lists sub-devices. An attached camera's recording plays over RTC
+   * on a T8N00 below firmware 4.4.5.0, where the app moves it to its P2P player.
    */
   private rtcMediaFor(sn: string): MediaProvider | undefined {
     const route = this.rtcRouteFor(sn, "live");
@@ -1240,11 +1242,16 @@ export class EufyMega extends EventEmitter {
       const v = (this.registry.list().find((d) => d.sn === serial)?.raw as Record<string, unknown>)?.main_sw_version;
       return typeof v === "string" ? v : "";
     };
-    const live = device
-      ? rtcLiveFrames(thingCode(device), route.stationSn, { own: firmware(sn), parent: firmware(route.stationSn) })
-      : undefined;
+    const parent = firmware(route.stationSn);
+    const live = device ? rtcLiveFrames(thingCode(device), route.stationSn, { own: firmware(sn), parent }) : undefined;
     return {
       ...this.rtc.mediaProviderFor({ ...route, cameraSn: sn, channel, live, ...(sensors && { sensors }) }),
+      ...(route.attached &&
+        route.stationSn.startsWith("T8N00") &&
+        parent &&
+        newerThan("4.4.5.0", parent) && {
+          playRecording: (opts: PlayRecordingOptions) => this.rtc.playRecording(route, opts),
+        }),
       p2pQuery: (subCmd, opts) => {
         const query = this.rtcRouteFor(sn, { cmd: 1350, sub: subCmd, channel });
         return query ? this.rtc.query(query, channel, subCmd, opts) : this.p2p.p2pQuery(sn, subCmd, opts);

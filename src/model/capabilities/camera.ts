@@ -506,6 +506,17 @@ export const CAMERA_MEMBERS = {
       }),
     "Continuous fragmented-MP4 (CMAF) recording.",
   ),
+  playRecording: provided(
+    "media",
+    (m, { ctx, read }) =>
+      isCameraCodec(ctx) &&
+      m.playRecording &&
+      (async (opts: Parameters<NonNullable<MediaProvider["playRecording"]>>[0]) => {
+        refuseWhenDisabled(ctx, read);
+        return m.playRecording!(opts);
+      }),
+    "Play a recorded event with video and audio.",
+  ),
   /** A T8530 is offered the download behind a HomeBase 3 alone. */
   downloadRecording: provided(
     "media",

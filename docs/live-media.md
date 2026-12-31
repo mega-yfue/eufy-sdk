@@ -378,6 +378,36 @@ collects its decode burst, and detaches before decoding. The JPEG decode uses ff
 convenience sink, resolved on `PATH` or configured with `ffmpegPath`. Raw frames remain available
 through `openReadable` and the event stream.
 
+## Play a recorded event on a T8N00
+
+Call `camera().playRecording({ recordId, startMs, signal })` on a camera attached to the recorder, with the
+numeric `record_id` of a row from `eufy.readStationHistory`. It is offered on a recorder below firmware 4.4.5.0. Two lenses can start a recording in the same second, so
+the time alone does not name one. The recorder picks the recording by its id alone, and the SDK does not check
+that it is this camera's, so take the id from a row that names the camera.
+
+<!-- typecheck: host row -->
+
+```ts
+const recording = await cam?.playRecording?.({ recordId: row.record_id });
+recording?.on("video", (frame) => console.log(frame.keyframe, frame.sourceTimestamp));
+recording?.on("error", (error) => console.error(error.message));
+setTimeout(() => recording?.stop(), 10_000);
+```
+
+Omit `startMs` to play from the start. A seek is an absolute Unix time in milliseconds inside the
+event, sent in whole seconds. Each frame carries the recorder's Unix millisecond timestamp, which a host
+can use to drop frames before the time it asked for. Video can begin before the first keyframe,
+so wait for one before decoding.
+A recording without audio yields video alone.
+
+The stream is already started. Call `stop()` when done, including when no more frames arrive, as a
+recorder can finish without a final marker. The `AbortSignal` cancels a pending open or stops playback.
+To seek again, stop the stream and open a new one with another `startMs`. A lost connection or a new
+login to the recorder also ends it. A device-list refresh does not. Playback never falls back to live video.
+
+A camera known to be off refuses playback. Who may play a recording, and whether to play one while
+a live view runs, is up to the host.
+
 ## Recordings stored on a HomeBase or a camera
 
 A HomeBase 2 (T8010) or HomeBase 3 (T8030) keeps each event recording of its attached cameras, and a standalone
