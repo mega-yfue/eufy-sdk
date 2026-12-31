@@ -88,8 +88,9 @@ export type Capability =
   | "mower"
   // SmartDrop parcel box: open the lid.
   | "smart_drop"
-  // A dog camera's treat launcher: time of the last toss.
+  // A dog camera's treat launcher: toss a treat, time of the last toss.
   | "treat"
+  | "nvr_recording"
   // eufy_life smart lighting (own secure-MQTT DP namespace) — the T8L0x line's on/off/brightness/
   // effect control. Distinct from the camera-floodlight `light` capability above.
   | "smart_light"
@@ -234,6 +235,8 @@ export interface PropertySpec {
     param?: number,
     other?: (param: number) => string | undefined,
   ) => boolean | number | string;
+  /** Whether a raw report, on the param it arrived on, carries no reading. Such a report is not stored, so the last value stands. */
+  skip?: (raw: string | number | boolean, param: number) => boolean;
   /**
    * This param carries a STRUCTURED PAYLOAD rather than a scalar — a base64 protobuf that the
    * capability's own getter reads a field out of, with the injected codec in scope.

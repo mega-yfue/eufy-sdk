@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { isDeepStrictEqual } from "node:util";
 import { inflateRawSync } from "node:zlib";
 import { frameCommand, thingRead, thingWrite, type BundleFrame } from "../bundle.js";
 import { byteCodec } from "./proto-bytes.js";
@@ -54,13 +53,19 @@ type Wires = Grouped<
 /** The shipped data whole: every product's part of the `.bin`, its frame indexes resolved, under its own keys. */
 const packed = readFileSync(new URL("../bundle-wires.generated.bin", import.meta.url));
 const data: { frames: BundleFrame[]; wires: Wires } = { frames: [], wires: {} };
+const seen = new Set<string>();
 for (const [offset, length] of Object.values((DATA as unknown as { at: Grouped<[number, number]> }).at)) {
   const part = JSON.parse(inflateRawSync(packed.subarray(offset, offset + length)).toString()) as {
     frames: BundleFrame[];
     wires: Wires;
   };
   // Each distinct frame once, as the data held them before it was cut per product.
-  for (const f of part.frames) if (!data.frames.some((g) => isDeepStrictEqual(f, g))) data.frames.push(f);
+  for (const f of part.frames) {
+    const key = JSON.stringify(f);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    data.frames.push(f);
+  }
   for (const [identifier, byProduct] of Object.entries(part.wires))
     for (const [products, entry] of Object.entries(byProduct)) {
       for (const values of Object.values(entry.write ?? {}))
@@ -94,6 +99,16 @@ const rows = Object.entries(IDENTIFIERS).flatMap(([identifier, type]) =>
     }),
   ),
 );
+
+/** Whether `got` passes `toEqual(want)`, so a table collects its wrong rows under the matcher's own equality. */
+const equal = (got: unknown, want: unknown) => {
+  try {
+    expect(got).toEqual(want);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const NOW = 1_700_000_000_000;
 beforeEach(() => vi.spyOn(Date, "now").mockReturnValue(NOW));
@@ -174,17 +189,21 @@ describe("every write of the shipped data, as the member identifiers send it", (
     expect(rows.length - sent.length).toBe(32);
     expect(sent.length - bundled.length).toBe(96);
   });
-  it.each(bundled.map((r) => [`${r.model}${r.variant} ${r.identifier} ${r.topology} ${r.value}`, r] as const))(
-    "%s",
-    (_, r) => {
+  it("sends every row as the app frames it", () => {
+    const wrong = bundled.flatMap((r) => {
       const ctx = contextOf(r);
       const value = r.type === "bool" ? r.value === "1" : /^-?\d+$/.test(r.value) ? Number(r.value) : r.value;
       // A cached field without a fallback, or of a param whose parser throws without it, its param unreported: the
       // app's frame needs the device record.
       const unfilled = /"\$param:[^"?]*"/.test(JSON.stringify(r.frame));
-      expect(thingWrite(r.identifier, r.value, ctx)).toEqual(unfilled ? undefined : expected(r.frame, value, ctx));
-    },
-  );
+      const got = thingWrite(r.identifier, r.value, ctx);
+      const want = unfilled ? undefined : expected(r.frame, value, ctx);
+      return equal(got, want)
+        ? []
+        : [{ row: `${r.model}${r.variant} ${r.identifier} ${r.topology} ${r.value}`, got, want }];
+    });
+    expect(wrong).toEqual([]);
+  });
 });
 
 /** Every mapped read of the shipped data: product, variant, topology, param, raw and the value it maps to. */
@@ -219,12 +238,15 @@ const reads = Object.entries(IDENTIFIERS).flatMap(([identifier, type]) =>
 );
 
 describe("every mapped read of the shipped data", () => {
-  it.each(reads.map((r) => [`${r.model}${r.variant} ${r.identifier} ${r.topology} ${r.param}=${r.raw}`, r] as const))(
-    "%s",
-    (_, r) => {
-      expect(thingRead(r.identifier, contextOf(r), (p) => (p === r.param ? r.raw : undefined))).toBe(r.ui);
-    },
-  );
+  it("maps every row as the app reads it", () => {
+    const wrong = reads.flatMap((r) => {
+      const got = thingRead(r.identifier, contextOf(r), (p) => (p === r.param ? r.raw : undefined));
+      return got === r.ui
+        ? []
+        : [{ row: `${r.model}${r.variant} ${r.identifier} ${r.topology} ${r.param}=${r.raw}`, got, want: r.ui }];
+    });
+    expect(wrong).toEqual([]);
+  });
 });
 
 describe("the shipped data", () => {

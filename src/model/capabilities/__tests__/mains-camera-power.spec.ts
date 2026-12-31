@@ -133,11 +133,12 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(tier(cam), "unreported").toBe("battery");
   });
 
-  it("keeps the level of a camera that lists battery_value but no battery flag", () => {
-    const things = described("T8203", "battery_value", "charging_status", "device_power_supply_mode");
-    expect(tier(things)).toBe("battery");
-    const record = { deviceType: 9, model: "T8203", params: { 1101: "90" }, things };
-    expect(Device.fromRecord("T8203P0000000001", record).getProperty("battery")?.value).toBe(90);
+  it.each(["T8202", "T8203"])("%s is wired without the battery flag, and keeps the level it lists", (model) => {
+    const things = described(model, ["battery_value", "100"], "charging_status", ["device_power_supply_mode", "1"]);
+    expect(tier(things)).toBe("wired");
+    expect(tier(things, { 6445: '{"power_source":1}' })).toBe("wired");
+    const record = { deviceType: 9, model, params: { 1101: "90" }, things };
+    expect(Device.fromRecord(`${model}P0000000001`, record).getProperty("battery")?.value).toBe(90);
   });
 
   it("keeps the cell reads wherever device_is_battery_device reads true, whatever the supply mode", () => {
@@ -151,6 +152,28 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(level("true", { 6445: '{"power_source":5}' }), "a wired doorbell").toBe(90);
     expect(level("true", { 6445: '{"power_source":3}' }), "on USB solar").toBe(90);
     expect(level("false")).toBeUndefined();
+  });
+
+  it("offers each Customize-Recording setting only where the description lists it", () => {
+    const record = (code: string, things?: ThingDescription) =>
+      Device.fromRecord(`${code}P0000000001`, {
+        deviceType: 9,
+        model: code,
+        params: { 1101: "90", 1249: "20", 1250: "10", 1251: "0" },
+        things,
+      });
+    const reads = (dev: Device) =>
+      ["recordDuration", "recordInterval", "recordAutoStop"].filter((n) => dev.getProperty(n) !== undefined);
+    // The S100 lists only motion_stop_end_early; on it 1250 carries another setting.
+    const s100 = described("T84A1", ["device_is_battery_device", "false"], "motion_stop_end_early");
+    expect(reads(record("T84A1", s100))).toEqual(["recordAutoStop"]);
+    const cell = described("T8170", "video_clip_length", "trigger_interval_time", "motion_stop_end_early");
+    expect(reads(record("T8170", cell))).toEqual(["recordDuration", "recordInterval", "recordAutoStop"]);
+    expect(reads(record("T8170")), "no description hides nothing").toEqual([
+      "recordDuration",
+      "recordInterval",
+      "recordAutoStop",
+    ]);
   });
 
   it("gives every media egress the wired tier, so no battery budget is armed", async () => {

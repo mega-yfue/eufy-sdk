@@ -95,6 +95,9 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
 [Under the hood](/architecture) for the model behind it.
 :::
 
+Devices marked **🚧 Support in progress** are pictured, but the SDK has no capability for them yet: no reading
+and no control.
+
 <div class="device-search">
   <input
     type="search"
@@ -290,6 +293,10 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>eufyCam E40 <span class="model">T8144</span></figcaption>
 </figure>
 <figure>
+  <img src="/devices/security/security-T8174.webp" alt="eufyCam E52 T8174" loading="lazy" />
+  <figcaption>eufyCam E52 <span class="model">T8174</span></figcaption>
+</figure>
+<figure>
   <img src="/devices/security/security-T8600.webp" alt="eufyCam E330 (Pro) T8600" loading="lazy" />
   <figcaption>eufyCam E330 (Pro) <span class="model">T8600</span></figcaption>
 </figure>
@@ -346,6 +353,14 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>Indoor Cam S350 <span class="model">T8416</span></figcaption>
 </figure>
 <figure>
+  <img src="/devices/security/security-T7200.webp" alt="Pet Dog Camera D605 T7200" loading="lazy" />
+  <figcaption>Pet Dog Camera D605 <span class="model">T7200</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T7100.webp" alt="PoE Bullet PTZ Cam E50 T7100" loading="lazy" />
+  <figcaption>PoE Bullet PTZ Cam E50 <span class="model">T7100</span></figcaption>
+</figure>
+<figure>
   <img src="/devices/security/security-T8E00.webp" alt="PoE Bullet PTZ Cam S4 T8E00" loading="lazy" />
   <figcaption>PoE Bullet PTZ Cam S4 <span class="model">T8E00</span></figcaption>
 </figure>
@@ -354,8 +369,12 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>PoE Cam E40 <span class="model">T8P00</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T81A0.webp" alt="Solar Wall Light Cam S120 T81A0" loading="lazy" />
-  <figcaption>Solar Wall Light Cam S120 <span class="model">T81A0</span></figcaption>
+  <img src="/devices/security/security-T8P10.webp" alt="PoE Cam E41 T8P10" loading="lazy" />
+  <figcaption>PoE Cam E41 <span class="model">T8P10</span></figcaption>
+</figure>
+<figure>
+  <img src="/devices/security/security-T84A0.webp" alt="Solar Wall Light Cam S120 T84A0" loading="lazy" />
+  <figcaption>Solar Wall Light Cam S120 <span class="model">T84A0 · T81A0</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T8401.webp" alt="Solo Indoor Cam C22 T8401" loading="lazy" />
@@ -398,6 +417,10 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>SoloCam E42 <span class="model">T8173</span></figcaption>
 </figure>
 <figure>
+  <img src="/devices/security/security-T8180.webp" alt="SoloCam E50 T8180" loading="lazy" />
+  <figcaption>SoloCam E50 <span class="model">T8180</span></figcaption>
+</figure>
+<figure>
   <img src="/devices/security/security-T8122.webp" alt="SoloCam L20 T8122 · T8123" loading="lazy" />
   <figcaption>SoloCam L20 <span class="model">T8122 · T8123</span></figcaption>
 </figure>
@@ -414,6 +437,10 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>SoloCam S340 <span class="model">T8170</span></figcaption>
 </figure>
 <figure>
+  <img src="/devices/security/security-T8L60.webp" alt="TrackLight Cam S1 T8L60" loading="lazy" />
+  <figcaption>TrackLight Cam S1 <span class="model">T8L60</span></figcaption>
+</figure>
+<figure>
   <img src="/devices/security/security-T86C1.webp" alt="Wall Light Cam S4 T86C1" loading="lazy" />
   <figcaption>Wall Light Cam S4 <span class="model">T86C1</span></figcaption>
 </figure>
@@ -422,8 +449,8 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
   <figcaption>Wall Light Cam S100 <span class="model">T84A1</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/security/security-T84A0.webp" alt="Wall Light Cam S120 T84A0" loading="lazy" />
-  <figcaption>Wall Light Cam S120 <span class="model">T84A0</span></figcaption>
+  <img src="/devices/security/security-T8404.webp" alt="Window Camera E10 T8404" loading="lazy" />
+  <figcaption>Window Camera E10 <span class="model">T8404</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T817L.webp" alt="Wired Cam C31 T817L" loading="lazy" />
@@ -560,11 +587,11 @@ from its reported capabilities. See [Devices & capabilities](/devices) for how r
 
 <figure>
   <img src="/devices/security/security-T87B2.webp" alt="SmartTrack Card T87B2" loading="lazy" />
-  <figcaption>SmartTrack Card <span class="model">T87B2</span></figcaption>
+  <figcaption>SmartTrack Card <span class="model">T87B2</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/security/security-T87B0.webp" alt="SmartTrack Link T87B0" loading="lazy" />
-  <figcaption>SmartTrack Link <span class="model">T87B0</span></figcaption>
+  <figcaption>SmartTrack Link <span class="model">T87B0</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 
 </div>
@@ -904,6 +931,10 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <img src="/devices/security/security-T8354.webp" alt="Baby Monitor E21 T8354" loading="lazy" />
   <figcaption>Baby Monitor E21 <span class="model">T8354</span></figcaption>
 </figure>
+<figure>
+  <img src="/devices/security/security-T8340.webp" alt="Smart Sock T8340" loading="lazy" />
+  <figcaption>Smart Sock <span class="model">T8340</span></figcaption>
+</figure>
 
 </div>
 
@@ -913,11 +944,11 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
 
 <figure>
   <img src="/devices/life/life-T6010.webp" alt="Bottle Washer S1 T6010" loading="lazy" />
-  <figcaption>Bottle Washer S1 <span class="model">T6010</span></figcaption>
+  <figcaption>Bottle Washer S1 <span class="model">T6010</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/life/life-T600P.webp" alt="Wearable Breast Pump S2 T600P" loading="lazy" />
-  <figcaption>Wearable Breast Pump S2 <span class="model">T600P</span></figcaption>
+  <figcaption>Wearable Breast Pump S2 <span class="model">T600P</span><span class="in-progress">🚧 Support in progress</span></figcaption>
 </figure>
 
 </div>
@@ -1059,5 +1090,9 @@ one model.
 .device-gallery figcaption .model {
   display: block; font-size: 11px; color: var(--vp-c-text-3);
   font-family: var(--vp-font-family-mono);
+}
+.device-gallery .in-progress {
+  display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 10px;
+  font-size: 11px; color: var(--vp-c-warning-1); background: var(--vp-c-warning-soft);
 }
 </style>

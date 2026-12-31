@@ -131,8 +131,24 @@ describe("battery capability module", () => {
       expect(published(MAINS), `a mains camera still publishes ${param}`).not.toContain(param);
       expect(published(MAINS, "T8114"), `not from the model: ${param}`).not.toContain(param);
     }
-    // The settings beside them stay, which is the whole reason the capability remains attached.
-    expect(published(MAINS)).toContain(BATTERY_PARAM.RECORD_DURATION);
+    // The settings its description lists stay, which is the whole reason the capability remains attached;
+    // one it does not list goes.
+    const autoStop = {
+      ...MAINS,
+      properties: {
+        ...MAINS.properties,
+        motion_stop_end_early: {
+          identifier: "motion_stop_end_early",
+          accessMode: "RW",
+          type: "bool",
+          members: [],
+          readConditions: [],
+          availableConditions: [],
+        },
+      },
+    } as ThingDescription;
+    expect(published(autoStop)).toContain(BATTERY_PARAM.RECORD_AUTO_STOP);
+    expect(published(MAINS)).not.toContain(BATTERY_PARAM.RECORD_DURATION);
     // A battery cam keeps every one of them, whatever its model.
     for (const param of CELL_PARAMS) expect(published(CELL, "T8410")).toContain(param);
   });
@@ -208,6 +224,24 @@ describe("battery capability module", () => {
     expect(cell.getProperty("battery")?.value).toBe(88);
     expect(cell.getProperty("solarIntensity")?.value).toBe(7);
     expect(Object.keys(cell.getProperties())).not.toContain("unknown_1101");
+  });
+
+  it.each([
+    ["90", "0", 90, 90],
+    ["0", "90", undefined, 90],
+  ])("reads a battery health of %s then %s, skipping the 0", (first, second, before, after) => {
+    const dev = Device.fromRecord("T0000P0000000000", {
+      deviceType: 30,
+      model: "T0000",
+      category: "eufy_security",
+      params: { 1101: "84", 1198: first },
+      things: CELL,
+    } as never);
+    dev.bindActions(evidenced({ paramIds: new Set([1101, 1198]), things: CELL }), { dispatch: async () => undefined });
+    expect(dev.battery?.()?.health).toBe(before);
+    expect(dev.applyParams({ 1198: second })).toEqual(before === after ? [] : ["batteryHealth"]);
+    expect(dev.battery?.()?.health).toBe(after);
+    expect(dev.getProperty("batteryHealth")?.value).toBe(after);
   });
 
   it("gates the READS only — detection and the cell alerts are untouched, deliberately", () => {
@@ -374,7 +408,15 @@ describe("battery capability module", () => {
    * function-valued half. The getter list is every one the schema publishes, and neither unexposed param.
    */
   it("the bound object exposes the fluent dev.battery() setters that dispatch the decrypted wires", async () => {
-    const ctx = evidenced({ channel: 6, things: MODES("T8140", "power_charge_mode", "battery_value") });
+    const things = MODES(
+      "T8140",
+      "power_charge_mode",
+      "battery_value",
+      "video_clip_length",
+      "trigger_interval_time",
+      "motion_stop_end_early",
+    );
+    const ctx = evidenced({ channel: 6, things });
     const { acts, sent } = bind<BatteryActions>("battery", ctx);
     const own = Object.getOwnPropertyDescriptors(acts);
     expect(
@@ -468,3 +510,22 @@ export const _surfaceAssertions = [
   _noPowerStats,
   _batteryLow,
 ];
+
+describe("battery health", () => {
+  const health = (params: Record<number, string>) =>
+    Device.fromRecord("T0000P0000000000", {
+      deviceType: 30,
+      model: "T0000",
+      category: "eufy_security",
+      params: { 1101: "88", ...params },
+      things: CELL,
+    } as never).getProperty("batteryHealth")?.value;
+
+  it("reads 1314 on a device that reports it and never 1198", () => {
+    expect(health({ 1314: "87" })).toBe(87);
+  });
+
+  it("keeps a 0 on 1314, which the app's v1 reader stores, where a 0 on 1198 is skipped", () => {
+    expect(health({ 1314: "0" })).toBe(0);
+  });
+});

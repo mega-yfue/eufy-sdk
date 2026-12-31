@@ -97,6 +97,15 @@ export function levelToPercent(identifier: string, level: number, ctx: Availabil
   return min === undefined || max === undefined ? level : Math.min(100, Math.round((level * 100) / max));
 }
 
+/** A member's `coerceFor` reading a level through {@link levelToPercent}; a value that is no number stays as it came. */
+export const coercePercent =
+  (identifier: string) =>
+  (ctx: AvailabilityContext) =>
+  (raw: unknown): number | string => {
+    const level = Number(raw);
+    return Number.isFinite(level) ? levelToPercent(identifier, level, ctx) : String(raw);
+  };
+
 /**
  * A one-line device descriptor for error messages — carries every identifier needed to reproduce or
  * triage from a log later (deviceType, model T-code, full serial, channel, codec), so a "capability

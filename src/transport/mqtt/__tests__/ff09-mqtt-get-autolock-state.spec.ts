@@ -134,13 +134,13 @@ describe("MqttCommandRouter.getAutoLockState (ff09-mqtt read-only GET)", () => {
 });
 
 describe("MqttCommandRouter.exchangeFf09", () => {
-  it("publishes the opcode with its fields after time and account id, and answers the decrypted reply", async () => {
+  it("publishes the opcode with its fields after time and account id under 1940, and answers the decrypted reply", async () => {
     const { router, fakeMqtt } = makeRouter(Buffer.from("00a1020007", "hex"));
     const req = {
       adminUserId: ADMIN,
       deviceSn: SN,
       commandCode: 0x24,
-      apiCommand: 6012,
+      apiCommand: 6002,
       fields: [Buffer.from("1357")],
     };
 
@@ -149,7 +149,7 @@ describe("MqttCommandRouter.exchangeFf09", () => {
     expect(reply.status).toBe(0);
     expect(reply.fields.get(0xa1)?.toString("hex")).toBe("0007");
     const { apiCommand, time, trans } = decodeEnvelope(vi.mocked(fakeMqtt.publish).mock.calls[0]![1]);
-    expect(apiCommand).toBe(6012);
+    expect(apiCommand).toBe(1940);
     expect(trans.payload.lock_payload.slice(14, 18)).toBe("4024");
     const plain = decryptFf09Frame({
       lockPayload: trans.payload.lock_payload,

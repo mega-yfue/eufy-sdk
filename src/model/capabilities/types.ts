@@ -557,7 +557,7 @@ export interface CapabilityModule {
    *
    * `ff09Settings` exists as its own boundary because `GET_SETTINGS` is a request/reply query
    * (decrypt + parse + pick P2P-vs-MQTT), and neither `CommandSink` (write-only, `Promise<void>`) nor
-   * `MediaProvider.p2pQuery` (P2P-only, raw passthrough, no decrypt) fits it. A further `ff09` setting
+   * `MediaProvider.p2pQuery` (raw passthrough, no decrypt) fits it. A further `ff09` setting
    * needing a live read is one more method on {@link Ff09SettingsReader}; a genuinely different wire
    * family is its own provider, not another parameter bolted on next to this one.
    */

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { ConsoleLogger, noopLogger, type Logger, type LogLevel } from "../logger.js";
 import { MegaHttpClient } from "../../transport/http/mega-client.js";
 import type { PersistedSession, SessionStore } from "../store.js";
@@ -70,6 +72,7 @@ describe("logger injection", () => {
     const session: PersistedSession = {
       userId: "u-0000",
       accountUserId: "u-0000",
+      account: createHash("sha256").update("a@b.co").digest("hex"),
       authToken: "tok",
       region: "eu-pr",
       openudid: "0000000000000000",

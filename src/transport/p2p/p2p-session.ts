@@ -79,6 +79,7 @@ import {
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
   fullTableQuery,
+  STORAGE_INFO_QUERY,
 } from "./database-wire.js";
 import { StationUnreachableError, type P2PCloseReason, type SessionFrame } from "../../core/contracts.js";
 
@@ -244,8 +245,6 @@ const CMD_SET_PAYLOAD = 1350;
 const RESULT_BODY_MAX = 132;
 /** CMD_NOTIFY_PAYLOAD (1351) — the station's unsolicited JSON notification. */
 const CMD_NOTIFY_PAYLOAD = 1351;
-/** The inner `cmd` a `CMD_STORAGE_INFO_HB3` request carries. */
-const STORAGE_INFO_QUERY = 11001;
 
 /** Serial prefixes the app's native `isStation` names: such a session takes the level-1 key at sign mode <= 0. */
 const LEVEL1_AT_SIGN0_PREFIXES = ["T8001", "T8002", "T8010", "T8030", "T8021", "T8025"];
