@@ -399,11 +399,14 @@ const oneTime = (starts: Buffer): KeypadWindow => ({
   ],
   singleUse: 1,
 });
-
-/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}. */
+/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}, read from the parts of the
+ * formatted day, never its text: a Node whose ICU data holds no `en-CA` day pattern formats the day in
+  * another order with other separators, and its text splits into no date at all. */
 function lockToday(tz: string | undefined): Buffer {
-  const [year = 0, month = 0, day = 0] = lockClock(tz, {}).format(Date.now()).split("-").map(Number);
-  return frameDate({ year, month, day });
+    const parts = lockClock(tz, {}).formatToParts(Date.now());
+    const field = (type: Intl.DateTimeFormatPartTypes) =>
+          Number(parts.find((part) => part.type === type)?.value ?? 0);
+    return frameDate({ year: field("year"), month: field("month"), day: field("day") });
 }
 
 /**
