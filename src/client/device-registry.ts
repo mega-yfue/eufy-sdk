@@ -113,6 +113,12 @@ interface PolledState {
   params: Record<number, string>;
 }
 
+const polledState = (device: EufyDevice): PolledState => ({
+  device,
+  lastSeenMs: device.lastSeenMs,
+  params: { ...device.params },
+});
+
 /** One `{param_type, param_value, update_time}` entry as the cloud delivers it, in either param list. */
 interface RawParam {
   param_type?: number;
@@ -275,7 +281,8 @@ export class DeviceRegistry {
    * Held separately from {@link devices} because that cache is refreshed by anything that needs a
    * device — a host's own `getDevices()`, a command sink resolving a serial before an on-demand P2P
    * open. Diffing the shared cache in place would let any of those silently absorb the delta, and the
-   * next poll would then see an unchanged account and emit nothing. `undefined` = never polled.
+   * next poll would then see an unchanged account and emit nothing. The first list fetched is the first baseline
+   * ({@link seedPollSnapshot}); `undefined` = no list yet.
    *
    * It holds the VALUES the diff reads, never the records themselves. Sharing the records lets anything that
    * updates one in place rewrite the baseline before the next pass can diff against it — and the realtime
@@ -404,6 +411,7 @@ export class DeviceRegistry {
         else if (partial) seen.set(prev.sn, prev);
       }
       this.devices = [...seen.values()];
+      this.seedPollSnapshot(partial);
       this.frameCapsCache.clear();
       this.deviceCapsCache.clear();
     }
@@ -435,8 +443,8 @@ export class DeviceRegistry {
    * incomplete, for the mirror-image reason: a device missing from a partial baseline is not new, and
    * announcing it would present a chunk of an existing account as freshly discovered.
    *
-   * The very first pass reports no additions at all — the whole account is the baseline, not a
-   * pairing burst. {@link getDevices} enumerates what exists.
+   * The first list fetched is the baseline, not a pairing burst, so a first pass reports only what changed
+   * since. {@link getDevices} enumerates what exists.
    *
    * The list and completeness come from the same publication. A concurrent refresh can publish after
    * the fetch resolves and before the poll resumes.
@@ -473,10 +481,22 @@ export class DeviceRegistry {
         ? []
         : [...base.devices.entries()].filter(([sn]) => !present.has(sn)).map(([, state]) => state.device);
     this.pollSnapshot = {
-      devices: new Map(devices.map((d) => [d.sn, { device: d, lastSeenMs: d.lastSeenMs, params: { ...d.params } }])),
+      devices: new Map(devices.map((d) => [d.sn, polledState(d)])),
       complete: !this.lastRefreshPartial,
     };
     return { params, added, removed, reported };
+  }
+
+  /**
+   * Take a published list as what the next poll diffs against, for every device no baseline holds yet: a
+   * {@link Device} built from that list has to see a change made before the first poll. A complete baseline is
+   * left alone, so a refresh between polls absorbs neither a change nor a pairing.
+   */
+  private seedPollSnapshot(partial: boolean): void {
+    if (this.pollSnapshot?.complete) return;
+    this.pollSnapshot ??= { devices: new Map(), complete: !partial };
+    for (const dev of this.devices)
+      if (!this.pollSnapshot.devices.has(dev.sn)) this.pollSnapshot.devices.set(dev.sn, polledState(dev));
   }
 
   /** Devices driven over eufy secure-MQTT — named positively (not "everything that isn't P2P"), so a

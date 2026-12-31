@@ -221,6 +221,7 @@ export class RecordingDownloadError extends Error {
  * camera that numbers none. `missingFrames` counts gaps in that numbering and numbered frames that yielded no usable
  * picture, including at either end; arrival order has no gaps to count. `durationMs`
  * spans the first to the last emitted picture by the camera's own timestamps; `fps` is derived from those stamps.
+ * A download given a {@link RecordingSink} answers an empty `video` and no `audio`: the streams went to the sink.
  */
 export interface RecordingDownload {
   video: Buffer;
@@ -230,6 +231,17 @@ export interface RecordingDownload {
   missingFrames: number;
   durationMs: number;
   fps: number;
+}
+
+/**
+ * Where a recording download hands its streams as they decode, in place of collecting them: `video` takes each
+ * Annex-B access unit in decode order, `audio` each AAC-LC frame in ADTS framing. Both are called synchronously,
+ * once per unit, and a call that throws ends the download with that error. A download that rejects has already
+ * handed the units decoded before it to the sink.
+ */
+export interface RecordingSink {
+  video(unit: Buffer): void;
+  audio(aac: Buffer): void;
 }
 
 /**
@@ -1080,8 +1092,10 @@ export interface MediaProvider {
    * path the station's `history_record_info` row names for it (`storage_path`): a HomeBase 3 with a drive
    * installed stores there rather than on internal storage, under the channel the camera had when it recorded. A
    * path that is not a camera folder's recording named `recording` rejects `invalid-recording`. Without it the
-   * station's internal storage is asked. One download runs at a time per station. Rejects with
-   * {@link RecordingDownloadError}. Optional, and absent on a camera whose station's recording download is
+   * station's internal storage is asked. One download runs at a time per station. Without `sink` the recording
+   * is collected whole and a transfer past 32 MiB rejects `incomplete`; with `sink` its streams go to the sink as
+   * they decode, nothing is collected and no size bound applies, `timeoutMs` still bounding the transfer. Rejects
+   * with {@link RecordingDownloadError}. Optional, and absent on a camera whose station's recording download is
    * unverified.
    */
   downloadRecording?(
@@ -1091,6 +1105,7 @@ export interface MediaProvider {
       cipherUserId?: string;
       storagePath?: string;
       timeoutMs?: number;
+      sink?: RecordingSink;
     } & AbortableCall,
   ): Promise<RecordingDownload>;
   /**
