@@ -1058,7 +1058,8 @@ export class P2PCommandRouter {
    * is looked up, and its absence rejects `key-unavailable` before anything is sent. A station in the clear
    * reads no cipher, and `opts.cipherId` is not read. On a station with {@link RecordingStation.keyframeHead} the
    * keyframe key comes from the station's reply ({@link recordingKeyframeKey}) under the station's serial and
-   * `p2p_did`, and a reply that names none rejects `key-unavailable`.
+   * `p2p_did`, and a reply that names none rejects `key-unavailable`. The request carries the
+   * station record's `admin_user_id`, else the user's own id.
    */
   private async startRecordingDownload(
     sn: string,
@@ -1066,8 +1067,6 @@ export class P2PCommandRouter {
     opts: RecordingDownloadOpts,
   ): Promise<{ recording: Promise<RecordingDownload>; drained: Promise<void> }> {
     const { session, parentSn, channel } = await this.resolveSession(sn, { signal: opts.signal });
-    // The station record's admin, not its member rule: a HomeBase 2 shared with the user (`member_type` 2) never
-    // answers a request quoting the user's own id (#924).
     const accountId = adminUserIdOf(this.recordFor(parentSn)?.raw) || this.deps.mega.auth?.userId || "";
     const path = station.path(channel, opts.recording, opts.storagePath);
     if (!path) {
