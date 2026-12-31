@@ -475,7 +475,6 @@ export class RecordingDecoder {
   private readonly assembler: AccessUnitAssembler;
   private readonly video: Buffer[] = [];
   private readonly audio: Buffer[] = [];
-  private decodedVideo = false;
   private codec: VideoCodec | undefined;
   private readonly numbers = new Set<number>();
   private readonly receivedNumbers = new Set<number>();
@@ -530,7 +529,6 @@ export class RecordingDecoder {
       for (const unit of units) {
         if (this.sink) this.sink.video(unit.data);
         else this.video.push(unit.data);
-        this.decodedVideo = true;
         if (unit.keyframe) this.codec ??= sniffAnnexbCodec(unit.data);
         this.numbers.add(this.sequence);
         const stamp = raw.readUIntLE(0x0e, 6);
@@ -549,7 +547,7 @@ export class RecordingDecoder {
 
   /** The recording decoded from the frames pushed so far. */
   finish(): RecordingDownload {
-    if (!this.decodedVideo) throw new RecordingDownloadError("undecodable", "no video frame of the recording decoded");
+    if (!this.numbers.size) throw new RecordingDownloadError("undecodable", "no video frame of the recording decoded");
     const ordered = [...this.numbers];
     const received = [...this.receivedNumbers];
     let missingFrames = this.receivedNumbers.size - this.numbers.size;
