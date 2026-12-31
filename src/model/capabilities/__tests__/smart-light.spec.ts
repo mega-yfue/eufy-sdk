@@ -393,6 +393,13 @@ describe("smart_light write path", () => {
     ]);
   });
 
+  it("setColorRgbcw keeps extra keys on its argument out of the command", async () => {
+    const { acts, sent } = colorSpy("T8L02", 10);
+    const color = { red: 0, green: 0, blue: 0, warmWhite: 1, coldWhite: 2 };
+    await acts.setColorRgbcw!({ ...color, kind: "aiot-dp", cmdCode: 1, extra: true } as RgbcwColor);
+    expect(sent).toEqual([{ kind: "mqtt-dp-color", mqttCmdCode: 17, cmdCode: 0x0206, ...color, segmentCount: 10 }]);
+  });
+
   it("setColor drops stray white keys so it never switches to the raw path", async () => {
     const { acts, sent } = colorSpy("T8L02", 10);
     await acts.setColor!({ red: 1, green: 2, blue: 3, warmWhite: 9 } as RgbColor);

@@ -233,7 +233,8 @@ function colorCommand(color: RgbColor | RgbcwColor, segmentCount: number): Comma
 
 /**
  * The checks every custom-colour write shares — a reported segment count, and each named channel an
- * integer in 0..255 — then the dispatch. Rejects without sending on any failure.
+ * integer in 0..255 — then the dispatch, carrying the named channels alone. Rejects without sending on
+ * any failure.
  */
 function dispatchColor(
   { sink, read }: MemberDeps,
@@ -251,14 +252,16 @@ function dispatchColor(
       new Error(`custom-colour write requires a reported integer segment count in 1..${MAX_COLOR_SEGMENTS}`),
     );
   }
-  const channels = color && channelNames.map((name) => (color as Partial<RgbcwColor>)[name]);
+  const channels =
+    color &&
+    (Object.fromEntries(channelNames.map((name) => [name, (color as RgbcwColor)[name]])) as unknown as typeof color);
   if (
     !channels ||
-    channels.some((channel) => !Number.isInteger(channel) || (channel as number) < 0 || (channel as number) > 255)
+    Object.values(channels).some((channel) => !Number.isInteger(channel) || channel < 0 || channel > 255)
   ) {
     return Promise.reject(new Error("custom-colour RGB channels, and any white channels, must be integers in 0..255"));
   }
-  return sink.dispatch(colorCommand(color, segmentCount));
+  return sink.dispatch(colorCommand(channels, segmentCount));
 }
 
 const RGB_CHANNELS = ["red", "green", "blue"] as const;
@@ -427,7 +430,7 @@ export const SMART_LIGHT_MEMBERS = {
   setColor: method(
     (deps) =>
       (color: RgbColor): Promise<void> =>
-        dispatchColor(deps, color && { red: color.red, green: color.green, blue: color.blue }, RGB_CHANNELS),
+        dispatchColor(deps, color, RGB_CHANNELS),
     "Set one plain RGB colour across all reported segments. Preserves configured brightness; completion acknowledges publication, not observed colour.",
   ),
 

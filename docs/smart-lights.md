@@ -60,8 +60,8 @@ await light.setColorRgbcw?.({ red: 0, green: 0, blue: 0, warmWhite: 255, coldWhi
 ```
 
 It sends the same command as `setColor`, with the same segment-count requirement, 0-255 integer
-validation, brightness behaviour and completion semantics. The warm die sits around 2650 K and the cold
-die around 6250 K.
+validation, brightness behaviour and completion semantics. By the calibration
+table, not a measurement, the warm die is about 2650 K and the cold die about 6250 K.
 
 ## Effects
 
