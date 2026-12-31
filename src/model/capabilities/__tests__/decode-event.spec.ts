@@ -92,9 +92,11 @@ describe("decodeEvent — unified inbound dispatch", () => {
     it.each([
       [{ f: "", i: "" }, "motion"],
       [{ i: "3107" }, "vehicleDetected"],
-      [{ event_type: 3107 }, "vehicleDetected"],
+      [{ event_type: 3107 }, "motion"],
+      [{ i: "1", event_type: 3107 }, "vehicleDetected"],
       [{ i: "3106" }, "petDetection"],
-      [{ event_type: 3106 }, "petDetection"],
+      [{ event_type: 3106 }, "motion"],
+      [{ i: "1", event_type: 3106 }, "petDetection"],
       [{ f: "Synthetic Name", i: "3107" }, "personDetected"],
       [{ i: "1" }, "personDetected"],
     ])("a security push carrying %o → %s alone", (payload, event) => {
