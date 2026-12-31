@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { PushClient } from "../push-client.js";
+import { PushClient, normalizePushEvent } from "../push-client.js";
 import type { PushEvent } from "../types.js";
 
 /**
@@ -46,5 +46,17 @@ describe("push envelope keeps device identity", () => {
     expect(event.eventType).toBe(3102);
     expect(event.thumbnailUrl).toBe("https://example.test/t.jpg");
     expect(event.thumbnailCandidate?.attribution).toEqual({ kind: "device", deviceSn: DEVICE });
+  });
+});
+
+describe("push event id", () => {
+  const idOf = (payload: Record<string, unknown>) => normalizePushEvent({ payload: { payload } } as never).eventType;
+
+  it("takes `a` when present, `event_type` only without it", () => {
+    expect(idOf({ a: 22, event_type: 1 })).toBe(22); // garage door closed by app, not id 1
+    expect(idOf({ a: 25, event_type: 1 })).toBe(25); // sensor low battery, not id 1
+    expect(idOf({ a: 1, event_type: 0 })).toBe(1);
+    expect(idOf({ event_type: 3101 })).toBe(3101);
+    expect(idOf({ a: 0, event_type: 3102 })).toBe(3102);
   });
 });
