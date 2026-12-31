@@ -227,7 +227,7 @@ export interface EufyMega {
 }
 
 /** Station models whose storage report {@link EufyMega.readStationStorage} reads. */
-const STORAGE_REPORT_MODELS: ReadonlySet<string> = new Set(["T8030"]);
+const STORAGE_REPORT_MODELS: ReadonlySet<string> = new Set(["T8030", "T8N00"]);
 
 /**
  * The package entry point — one client per Anker eufy account. Handles the {@link login} state machine
@@ -2159,16 +2159,21 @@ export class EufyMega extends EventEmitter {
   }
 
   /**
-   * A HomeBase 3's storage report, read over its P2P session.
+   * A station's storage report, read over P2P for a HomeBase 3 or RTC for a T8N00. An attached
+   * camera's serial resolves to its station.
    *
-   * Rejects on a serial not in the device list, on a station other than a T8030, on a record stating no
-   * `admin_user_id`, on a station that cannot be reached, on a report the station refuses, and on the
-   * reply not arriving in time.
+   * Rejects on an unknown or unsupported station, a missing account or route, a station that cannot
+   * be reached, a refused report or a reply that does not arrive in time.
    */
   async readStationStorage(stationSn: string, opts: StationReadOptions = {}): Promise<StationStorage> {
-    const { station, accountId } = await this.stationReadTarget("readStationStorage", stationSn);
+    const { station, accountId, route } = await this.stationReadTarget("readStationStorage", stationSn);
     const model = this.registry.list().find((d) => d.sn === station)?.model;
-    if (!model || !STORAGE_REPORT_MODELS.has(model)) throw new Error(`readStationStorage: ${station} is not a T8030`);
+    if (!model || !STORAGE_REPORT_MODELS.has(model))
+      throw new Error(`readStationStorage: ${station} is not a T8030 or T8N00`);
+    if (model === "T8N00") {
+      if (route?.stationSn !== station) throw new Error(`readStationStorage: no RTC route for ${station}`);
+      return parseStationStorage(await this.rtc.readStorageInfo(route, opts));
+    }
     await this.p2p.ensureStation(station, opts.signal);
     const session = this.p2p.getSessions().get(station);
     if (!session) throw new Error(`readStationStorage: no P2P session for ${station}`);

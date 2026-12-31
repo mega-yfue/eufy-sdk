@@ -1,9 +1,9 @@
 /**
- * Database wire — the ids and the whole-table query a station's on-station table and stored-image
+ * Database wire — the ids and the whole-table query a station's storage, table and stored-image
  * reads are built from.
  *
- * A HomeBase answers them over its P2P session and a T9000 over its RTC data channel, with the
- * same inner payloads, so both transports build their reads from this one module. The barrel does not
+ * On-station reads travel over P2P or the RTC data channel. Both transports build their reads
+ * from the shared command ids in this module. The barrel does not
  * re-export it: these are wire ids, not part of the package surface.
  *
  * @module p2p/database-wire
@@ -13,6 +13,8 @@
 export const CMD_DATABASE_IMAGE = 1308;
 /** CMD_DATABASE (1306) — query one on-station table; reply carries `{cmd:10000,count,data:[…]}`. */
 export const CMD_DATABASE = 1306;
+/** The inner `cmd` a `CMD_STORAGE_INFO_HB3` request carries. */
+export const STORAGE_INFO_QUERY = 11001;
 /**
  * Inner query cmds carried in a {@link CMD_DATABASE} payload. `FULL_TABLE` reads one table whole;
  * `COMBINATION_WITH_AI` is the AI event-history read that bundles the face roster.

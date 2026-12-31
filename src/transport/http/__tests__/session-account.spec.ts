@@ -40,10 +40,10 @@ const storedSession = (extra: Partial<PersistedSession> = {}): PersistedSession 
 
 const FRESH: LoginResult = { status: LoginStatus.Ok, session: { userId: "fresh", authToken: "fresh", raw: {} } };
 
-function client(saved: PersistedSession, email: string) {
+function client(saved: PersistedSession, email: string, openudid?: string) {
   const store = new MemorySessionStore();
   store.save(saved);
-  const mega = new MegaHttpClient({ email, password: "synthetic", store });
+  const mega = new MegaHttpClient({ email, password: "synthetic", store, openudid });
   const attemptLogin = vi.fn(async () => FRESH);
   (mega as unknown as { attemptLogin: typeof attemptLogin }).attemptLogin = attemptLogin;
   return { mega, attemptLogin };
@@ -77,6 +77,12 @@ describe("stored session account", () => {
     const saved = storedSession({ openudid: derivedOpenudid(EMAIL_A) });
     expect(client(saved, EMAIL_A).mega.auth?.authToken).toBe("synthetic-token");
     expect(client(saved, EMAIL_B).mega.auth).toBeUndefined();
+  });
+
+  it("restores a record that carries no account when its device identity is the configured one", () => {
+    const saved = storedSession();
+    expect(client(saved, EMAIL_B, "SYNTHETIC-UDID").mega.auth?.authToken).toBe("synthetic-token");
+    expect(client(saved, EMAIL_B, "OTHER-UDID").mega.auth).toBeUndefined();
   });
 
   it("persists the configured account with the session, without its email", () => {

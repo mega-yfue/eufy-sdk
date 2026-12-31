@@ -133,11 +133,12 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(tier(cam), "unreported").toBe("battery");
   });
 
-  it("keeps the level of a camera that lists battery_value but no battery flag", () => {
-    const things = described("T8203", "battery_value", "charging_status", "device_power_supply_mode");
-    expect(tier(things)).toBe("battery");
-    const record = { deviceType: 9, model: "T8203", params: { 1101: "90" }, things };
-    expect(Device.fromRecord("T8203P0000000001", record).getProperty("battery")?.value).toBe(90);
+  it.each(["T8202", "T8203"])("%s is wired without the battery flag, and keeps the level it lists", (model) => {
+    const things = described(model, ["battery_value", "100"], "charging_status", ["device_power_supply_mode", "1"]);
+    expect(tier(things)).toBe("wired");
+    expect(tier(things, { 6445: '{"power_source":1}' })).toBe("wired");
+    const record = { deviceType: 9, model, params: { 1101: "90" }, things };
+    expect(Device.fromRecord(`${model}P0000000001`, record).getProperty("battery")?.value).toBe(90);
   });
 
   it("keeps the cell reads wherever device_is_battery_device reads true, whatever the supply mode", () => {

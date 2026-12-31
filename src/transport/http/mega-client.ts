@@ -606,11 +606,11 @@ export class MegaHttpClient {
    * of another account's record still apply, being the install's and the products'; its session, certificate and
    * RTC signalling logins do not.
    *
-   * A record that names no account belongs to it only when its `openudid` is the one derived from the
-   * configured email.
+   * A record that names no account belongs to it only when its `openudid` is the configured one, or the one
+   * derived from the configured email when none is configured.
    */
   private isConfiguredAccount(saved: PersistedSession): boolean {
-    if (saved.account === undefined) return saved.openudid === defaultOpenudid(this.cfg.email);
+    if (saved.account === undefined) return saved.openudid === (this.cfg.openudid ?? defaultOpenudid(this.cfg.email));
     return saved.account === accountKey(this.cfg.email);
   }
 
