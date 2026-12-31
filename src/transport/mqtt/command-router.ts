@@ -728,8 +728,8 @@ export class MqttCommandRouter {
    * `head.cmd` one below, not a failure, carrying a frame whose command matches `cmdCode` in its low 11 bits
    * (`0x0A01` answers `0x0201`); its status byte fails nothing. A frame with the command's top bit set is one
    * package of a split answer, and only the last package (its first payload byte's two nibbles equal, the package
-   * index reaching the count) ends the wait. `true` for that answer, `false` for a failure, `undefined` when none
-   * comes.
+   * index reaching the count) ends the wait. `true` for that answer, a failure's `cmd_status`, `undefined` when
+   * none comes.
    */
   private async publishDp(
     dev: EufyDevice,
