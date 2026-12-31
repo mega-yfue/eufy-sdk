@@ -4,6 +4,7 @@ import { MqttCommandRouter } from "../command-router.js";
 import { CMD_TRANSFER_PAYLOAD, decryptFf09Frame, walkFf09Tlv } from "../../ff09.js";
 import { buildFf09ResponseFrame } from "../../__tests__/ff09-test-fixtures.js";
 import type { EufyDevice } from "../../../core/types.js";
+import { CommandResultError } from "../../../core/contracts.js";
 
 /**
  * A settings-bundle `mqtt-dp` write to a security lock goes out as the app's MQTT channel sends it: an `ff09`
@@ -123,17 +124,19 @@ describe("a bundle mqtt-dp write to a lock", () => {
   });
 
   /** The app's raw MQTT response: a reply is a failure on `cmd_status` 4 to 9, a success otherwise. */
-  it("answers done on a reply that is not a failure, and not on a failure or a timeout", async () => {
+  it("answers done on a reply that is not a failure, rejects a failure, and is not done on a timeout", async () => {
     const { router, mqtt } = lockRouter();
     const send = async (head?: Record<string, number>) => {
-      const p = router.dispatchCommand(SN, { ...write, retryCount: 0 });
+      const p = router.dispatchCommand(SN, { ...write, retryCount: 0 }).catch((error: unknown) => error);
       await vi.advanceTimersByTimeAsync(0);
       if (head) mqtt.emit("message", { topic: `cmd/eufy_security/T8531/${SN}/res`, raw: { head } });
       await vi.advanceTimersByTimeAsync(10_000);
       return p;
     };
     expect(await send({ cmd: 8, cmd_status: 3 })).toBe(true);
-    expect(await send({ cmd: 8, cmd_status: 5 })).toBe(false);
+    const refused = await send({ cmd: 8, cmd_status: 5 });
+    expect(refused).toBeInstanceOf(CommandResultError);
+    expect(refused).toMatchObject({ sn: SN, code: 5 });
     expect(await send()).toBe(false);
   });
 });
@@ -307,11 +310,11 @@ describe("a lock service write", () => {
     }
   });
 
-  it("is not done on a non-zero result, nor on an answer to another request's time, and is not sent again", async () => {
+  it("rejects a non-zero result, is not done on an answer to another request's time, and is not sent again", async () => {
     const { router, mqtt } = lockRouter();
     const write = { ...volume, preserve: undefined };
     answering(mqtt as any, lock(1));
-    await expect(router.dispatchCommand(SN, write)).resolves.toBe(false);
+    await expect(router.dispatchCommand(SN, write)).rejects.toMatchObject({ code: 1 });
     answering(mqtt as any, lock(0, 1));
     const p = router.dispatchCommand(SN, write);
     await vi.advanceTimersByTimeAsync(20_000);
