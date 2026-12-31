@@ -399,6 +399,7 @@ const oneTime = (starts: Buffer): KeypadWindow => ({
   ],
   singleUse: 1,
 });
+
 /** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}, read from the parts of the
  * formatted day, never its text: a Node whose ICU data holds no `en-CA` day pattern formats the day in
   * another order with other separators, and its text splits into no date at all. */
