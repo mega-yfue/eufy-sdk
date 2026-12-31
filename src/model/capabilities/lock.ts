@@ -402,7 +402,7 @@ const oneTime = (starts: Buffer): KeypadWindow => ({
 
 /** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}, read from the formatted
  * parts: the text's field order depends on the Node's ICU data. */
- nction lockToday(tz: string | undefined): Buffer {
+function lockToday(tz: string | undefined): Buffer {
   const parts = lockClock(tz, {}).formatToParts(Date.now());
   const field = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? 0);
   return frameDate({ year: field("year"), month: field("month"), day: field("day") });
