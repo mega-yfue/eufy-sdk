@@ -121,6 +121,20 @@ into `main` — they are for trying something out, not for staging a release.
 Dependabot is the one exemption from the branch rule; its target branch is static configuration and
 cannot follow whichever beta is open.
 
+### The version of a build from source
+
+The published version comes from the ref, not from `package.json`. The publish workflow takes the base
+version from the branch name (`beta-1.2.0` → `1.2.0-beta.N`, N continuing from the registry) and applies
+it on the runner only; nothing is committed back. So `package.json` never carries the `-beta.N` suffix: on
+a beta branch it holds the last stable version or, after the bump described under
+[Releasing](#releasing), the upcoming one, and a package built from git reports that version.
+
+To identify a build from git, report the branch and the commit (`git rev-parse --short HEAD`). A
+packager that needs a version string can use the branch's base with the commit as build metadata, e.g.
+`1.2.0-dev+abc1234`. Each merged pull request gets a "Released in `X.Y.Z-beta.N`." comment, which maps
+its commit to the first npm beta that carries it. For the exact commit a beta was built from, run
+`npm view @mega-yfue/eufy-sdk@<version> gitHead`.
+
 ## Releasing
 
 `npm run release` does one of two things, chosen by the branch. Cutting the stable release is

@@ -5,6 +5,7 @@ import { LiveStreamStartError, StationUnreachableError } from "../../../core/con
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RtcCallSdp } from "../call.js";
 import { buildDirectBinaryBody, buildStringBody } from "../../p2p/write-commands.js";
+import { mediaKeyOf } from "../../p2p/command-router.js";
 import { RtcCommandRouter, type RtcCommandRouterDeps, type RtcLiveRoute } from "../command-router.js";
 import type { RtcCommandCounter, RtcDataChannel } from "../data-channel.js";
 import type { IceAgent } from "../ice.js";
@@ -498,6 +499,34 @@ describe("RtcCommandRouter on the native layers", () => {
     expect(signal.hangup).toHaveBeenCalledWith("pm-call");
   });
 
+  it("records fMP4 fragments off the live view, its AAC audio muxed beside the video", async () => {
+    const { router, agent } = layers();
+    const recording = router.mediaProviderFor({ ...ROUTE, version: 4000 }).recordFragments!()[Symbol.asyncIterator]();
+    const first = recording.next();
+    await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+    const rtp = (seq: number, marker: boolean, ...payload: Buffer[]) =>
+      Buffer.concat([Buffer.from([0x80, marker ? 0xe3 : 0x63, 0, seq, 0, 0, 0x23, 0x28, 0, 0, 0, 1]), ...payload]);
+    const trailer = Buffer.alloc(9);
+    trailer.writeBigUInt64LE(BigInt(Date.now()));
+    trailer[8] = 3;
+    agent.emit("data", rtp(1, false, Buffer.from("6742c01eaabb", "hex")));
+    agent.emit("data", rtp(2, false, Buffer.from("68ce3c80", "hex")));
+    agent.emit("data", rtp(3, true, Buffer.from("658884001122", "hex"), trailer));
+    agent.emit(
+      "data",
+      Buffer.concat([
+        Buffer.from("806f0002000023280000000a", "hex"),
+        Buffer.from("fff16040013ffc0102", "hex"),
+        Buffer.from([3]),
+      ]),
+    );
+    const { value } = await first;
+    expect(value.init.includes("avc1")).toBe(true);
+    expect(value.init.includes("mp4a")).toBe(true);
+    await recording.return!();
+    router.close();
+  });
+
   it("keeps the data channel open during a live view and closes it afterward, unless a command used it", async () => {
     for (const commanded of [false, true]) {
       const { router, data, agent, priv1 } = layers();
@@ -849,7 +878,7 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
-  it("refuses a second camera on a watched station, and with sessionPerCamera gives it a PM call of its own", async () => {
+  it("refuses a second camera on a watched station, and with sessionPerCamera gives it a client of its own", async () => {
     const other: RtcLiveRoute = { ...ROUTE, cameraSn: "T8425P0000000002", channel: 4 };
     const single = layers();
     await single.router.mediaProviderFor(ROUTE).live();
@@ -858,11 +887,107 @@ describe("RtcCommandRouter on the native layers", () => {
     const a = await wall.router.mediaProviderFor(ROUTE).live();
     const b = await wall.router.mediaProviderFor(other).live();
     expect(wall.signal.call).toHaveBeenCalledTimes(2);
-    expect(wall.signal.start).toHaveBeenCalledOnce();
+    expect(wall.signal.start).toHaveBeenCalledTimes(2);
     a.stop();
     b.stop();
     single.router.close();
     wall.router.close();
+  });
+
+  describe("a client per camera with sessionPerCamera", () => {
+    const cameraOn = (n: number, live = NVR_LIVE): RtcLiveRoute => ({
+      ...ROUTE,
+      cameraSn: `T8425P000000000${n}`,
+      channel: 2 + n,
+      live,
+    });
+    /** A router whose every client is a fake of its own, in the order they were opened. */
+    const wall = (onFrame?: RtcCommandRouterDeps["onFrame"]) => {
+      const clients: (Pick<ReturnType<typeof layers>, "signal" | "data"> & { appId?: string })[] = [];
+      const cached: string[] = [];
+      const router = new RtcCommandRouter({
+        userId: () => "synthetic-user",
+        appId: "0123456789abcdef",
+        sessionPerCamera: true,
+        onFrame,
+        tokens: { get: (key) => void cached.push(key), set: () => undefined },
+        layers: {
+          signal: ({ appId }) => {
+            const { signal, data } = layers();
+            clients.push({ appId, signal, data });
+            return signal as unknown as RtcSignalClient;
+          },
+          priv1: (s) => clients.find((c) => (c.signal as unknown) === s)!.data as unknown as RtcDataChannel,
+          pmIce: layers().pmIce,
+        },
+      });
+      return { router, clients, cached };
+    };
+    const notify = (c: { data: EventEmitter }) => c.data.emit("notify", 1351, Buffer.from("{}\0"), head(1351, 3));
+
+    it("runs each camera's view on a login, app id and data channel of its own", async () => {
+      const { router, clients, cached } = wall();
+      router.keepWarm(cameraOn(1));
+      await router.mediaProviderFor(cameraOn(1)).live();
+      await router.mediaProviderFor(cameraOn(2)).live();
+      expect(clients.map((c) => c.signal.call.mock.calls.length)).toEqual([0, 1, 1]);
+      expect(new Set(clients.map((c) => c.appId)).size).toBe(3);
+      expect(clients[0]!.appId).toBe("0123456789abcdef");
+      expect(cached).toEqual([ROUTE.stationSn, mediaKeyOf(ROUTE.stationSn, 3), mediaKeyOf(ROUTE.stationSn, 4)]);
+      await vi.waitFor(() => expect(clients.map((c) => c.data.listenerCount("notify"))).toEqual([1, 1, 1]));
+      router.close();
+      expect(clients.map((c) => c.signal.close.mock.calls.length)).toEqual([1, 1, 1]);
+    });
+
+    it("hands a push on once, off the shared channel, or off one camera's when only those are connected", async () => {
+      const onFrame = vi.fn();
+      const { router, clients } = wall(onFrame);
+      await router.mediaProviderFor(cameraOn(1)).live();
+      await router.mediaProviderFor(cameraOn(2)).live();
+      await vi.waitFor(() => expect(clients.map((c) => c.data.listenerCount("notify"))).toEqual([1, 1]));
+      clients.forEach(notify);
+      expect(onFrame).toHaveBeenCalledOnce();
+      router.keepWarm(cameraOn(1));
+      await vi.waitFor(() => expect(clients[2]?.data.listenerCount("notify")).toBe(1));
+      clients.forEach(notify);
+      expect(onFrame).toHaveBeenCalledTimes(2);
+      router.close();
+    });
+
+    it("places a recording's PM call on the client it logged in, and closes that client with the recording", async () => {
+      const { router, clients } = wall();
+      const recording = router.mediaProviderFor(cameraOn(1)).recordFragments!();
+      await vi.waitFor(() => expect(clients.some((c) => c.signal.call.mock.calls.length)).toBe(true));
+      expect(clients).toHaveLength(1);
+      expect(clients[0]!.signal.close).not.toHaveBeenCalled();
+      recording.stop();
+      router.close();
+      expect(clients[0]!.signal.close).toHaveBeenCalledOnce();
+    });
+
+    it("closes a camera's client when its view stops, once the stop frame is out", async () => {
+      vi.useFakeTimers();
+      // A native 1004 without an `rtc_type` goes over the data channel, so the client has to outlive its answer.
+      const { router, clients } = wall();
+      const view = await router
+        .mediaProviderFor(cameraOn(1, { ...NVR_LIVE, stop: { ...SOLO_LIVE.stop, rtcSendRoute: 0 } }))
+        .live();
+      await vi.advanceTimersByTimeAsync(100);
+      const { data, signal } = clients[0]!;
+      let answer!: (reply: Buffer<ArrayBuffer>) => void;
+      data.command.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      view.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(data.command).toHaveBeenCalledOnce();
+      expect(signal.close).not.toHaveBeenCalled();
+      answer(Buffer.alloc(0));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(signal.close).toHaveBeenCalledOnce();
+      void router.mediaProviderFor(cameraOn(1)).live();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(clients.map((c) => c.signal.call.mock.calls.length)).toEqual([1, 1]);
+      router.close();
+    });
   });
 
   it("refuses a live view without the start JSON", async () => {

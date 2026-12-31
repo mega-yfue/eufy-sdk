@@ -378,6 +378,14 @@ describe("decodeEvent — detection sub-events and station events", () => {
     expect(alarm({ type: 16 })).toMatchObject({ phase: "stopped", type: 16 });
     expect(alarm({})).toMatchObject({ phase: "triggered" });
   });
+
+  it("ends the alarm on a keypad or hub stop, not only an app stop", () => {
+    const alarm = (type: number) =>
+      decodeEvent({ source: "push", eventType: 10, deviceSn: "T8000P0000000000", payload: { type } })[0].payload;
+
+    expect(alarm(15)).toMatchObject({ phase: "stopped", type: 15 });
+    expect(alarm(17)).toMatchObject({ phase: "stopped", type: 17 });
+  });
 });
 
 /**
