@@ -288,7 +288,7 @@ const PERMANENT: KeypadWindow = {
 };
 
 /**
- * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}), its days `YYYY-MM-DD`.
+ * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}).
  * Throws on a zone it maps to none.
  */
 function lockClock(tz: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
@@ -400,14 +400,12 @@ const oneTime = (starts: Buffer): KeypadWindow => ({
   singleUse: 1,
 });
 
-/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}, read from the parts of the
- * formatted day, never its text: a Node whose ICU data holds no `en-CA` day pattern formats the day in
-  * another order with other separators, and its text splits into no date at all. */
-function lockToday(tz: string | undefined): Buffer {
-    const parts = lockClock(tz, {}).formatToParts(Date.now());
-    const field = (type: Intl.DateTimeFormatPartTypes) =>
-          Number(parts.find((part) => part.type === type)?.value ?? 0);
-    return frameDate({ year: field("year"), month: field("month"), day: field("day") });
+/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}, read from the formatted
+ * parts: the text's field order depends on the Node's ICU data. */
+ nction lockToday(tz: string | undefined): Buffer {
+  const parts = lockClock(tz, {}).formatToParts(Date.now());
+  const field = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return frameDate({ year: field("year"), month: field("month"), day: field("day") });
 }
 
 /**
