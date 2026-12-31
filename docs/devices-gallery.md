@@ -657,8 +657,8 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
   <figcaption>RoboVac 3-in-1 E20 <span class="model">T2070</span></figcaption>
 </figure>
 <figure>
-  <img src="/devices/clean/clean-T2080.webp" alt="RoboVac S1 T2080" loading="lazy" />
-  <figcaption>RoboVac S1 <span class="model">T2080</span></figcaption>
+  <img src="/devices/clean/clean-T2080.webp" alt="RoboVac S1 Pro T2080" loading="lazy" />
+  <figcaption>RoboVac S1 Pro <span class="model">T2080 · T2080A</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/clean/clean-T2081.webp" alt="RoboVac S2 T2081" loading="lazy" />
@@ -847,10 +847,6 @@ The eufy **Clean** line — robot **vacuums** (the classic **RoboVac** and newer
 <figure>
   <img src="/devices/clean/clean-T2071.webp" alt="RoboVac S1 T2071" loading="lazy" />
   <figcaption>RoboVac S1 <span class="model">T2071</span></figcaption>
-</figure>
-<figure>
-  <img src="/devices/clean/clean-T2080A.webp" alt="RoboVac S1 Pro T2080A" loading="lazy" />
-  <figcaption>RoboVac S1 Pro <span class="model">T2080A</span></figcaption>
 </figure>
 <figure>
   <img src="/devices/clean/clean-T211AX.webp" alt="RoboVac Omni X12 Pro T211AX" loading="lazy" />
