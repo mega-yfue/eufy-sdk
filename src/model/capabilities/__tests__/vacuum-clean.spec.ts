@@ -1090,11 +1090,12 @@ describe("vacuum_clean — DP-based action routing", () => {
       [122, 2],
       [5, 3],
     ]);
-    for (const model of ["T2118", "T2150"])
+    expect(await send("T2150", "Charging")).toEqual(await send("T2250"));
+    for (const model of ["T2117", "T2118", "T2120", "T2123", "T2128", "T2130", "T2132"])
       expect(await send(model, "Charging")).toEqual([
         [5, "auto"],
         [2, false],
-        [2, true],
+        [5, "auto"],
         [101, true],
       ]);
   });
@@ -1109,6 +1110,7 @@ describe("vacuum_clean — DP-based action routing", () => {
     expect(start("T2150", "Charging")).toBeTypeOf("function");
     expect(start("T2150", "3")).toBeUndefined();
     expect(start("T2150")).toBeUndefined();
+    for (const model of ["T2192", "T2193", "T2194"]) expect(start(model, "Charging")).toBeUndefined();
     expect(start("T2150", "Charging", { codec: "mower" })).toBeUndefined();
   });
 
