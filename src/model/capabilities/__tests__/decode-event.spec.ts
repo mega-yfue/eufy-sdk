@@ -89,6 +89,18 @@ describe("decodeEvent — unified inbound dispatch", () => {
       expect(push(1).map((e) => e.event)).toEqual(["motion"]);
     });
 
+    it.each([
+      [{ f: "", i: "" }, "motion"],
+      [{ i: "3107" }, "vehicleDetected"],
+      [{ event_type: 3107 }, "vehicleDetected"],
+      [{ i: "3106" }, "petDetection"],
+      [{ event_type: 3106 }, "petDetection"],
+      [{ f: "Synthetic Name", i: "3107" }, "personDetected"],
+      [{ i: "1" }, "personDetected"],
+    ])("a security push carrying %o → %s alone", (payload, event) => {
+      expect(push(1, { payload }).map((e) => e.event)).toEqual([event]);
+    });
+
     it("battery threshold pushes → batteryAlert with a discriminating state", () => {
       expect(push(6)[0]).toMatchObject({ event: "batteryAlert", payload: { state: "low" } });
       expect(push(7)[0]).toMatchObject({ event: "batteryAlert", payload: { state: "hot" } });
@@ -294,6 +306,7 @@ describe("event index — contested ids", () => {
     for (const mod of Object.values(CAPABILITY_MODULES))
       for (const e of mod.events ?? []) {
         if (Array.isArray(e.match)) continue; // ranges are the coarse fallback, not exact claims
+        if (e.when) continue; // the body decides, so no two of these apply to one push
         const key = `${e.source}:${e.match}`;
         claims.set(key, [...(claims.get(key) ?? []), mod.capability]);
       }

@@ -17,6 +17,7 @@ describe("person_detection capability module", () => {
       "personDetected",
       "personDetected",
       "personDetected",
+      "personDetected",
       "strangerDetected",
     ]);
   });

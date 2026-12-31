@@ -375,7 +375,7 @@ export const STATION_PARAM_EVENTS: Readonly<Record<number, string>> = Object.fro
  * the mapping attached. The capability is what disambiguates a shared id.
  * @internal
  */
-export type EventHit = Pick<EventMapping, "payload" | "derive"> & {
+export type EventHit = Pick<EventMapping, "when" | "payload" | "derive"> & {
   emit: string;
   capability: Capability;
 };
@@ -402,7 +402,7 @@ export function buildEventIndex(modules: readonly CapabilityModule[]): Record<"p
   const idx: Record<"push" | "poll", EventIndex> = { push: mk(), poll: mk() };
   for (const m of modules) {
     for (const e of m.events ?? []) {
-      const hit = { emit: e.emit, capability: m.capability, payload: e.payload, derive: e.derive };
+      const hit = { emit: e.emit, capability: m.capability, when: e.when, payload: e.payload, derive: e.derive };
       if (Array.isArray(e.match)) idx[e.source].ranges.push({ lo: e.match[0], hi: e.match[1], ...hit });
       else {
         const at = idx[e.source].exact;
@@ -481,7 +481,8 @@ export function resolveHits(hits: EventHit[], capabilities?: ReadonlySet<Capabil
  */
 export function decodeEvent(signal: InboundSignal, capabilities?: ReadonlySet<Capability>): CapabilityEvent[] {
   if (signal.source === "push") {
-    return resolveHits(lookupEvents("push", signal.eventType), capabilities).map((hit) => ({
+    const applying = lookupEvents("push", signal.eventType).filter((hit) => hit.when?.(signal.payload ?? {}) ?? true);
+    return resolveHits(applying, capabilities).map((hit) => ({
       event: hit.emit,
       payload: {
         deviceSn: signal.deviceSn,

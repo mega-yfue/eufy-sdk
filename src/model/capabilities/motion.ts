@@ -5,6 +5,7 @@ import {
   HB3PairedDevicePushEvent,
   IndoorPushEvent,
   OutOfViewPushEvent,
+  securityPushIs,
 } from "../push-events.js";
 import { describeDevice, setJson, setJsonRaw, setPayload, setScalar } from "./access.js";
 import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
@@ -795,7 +796,7 @@ export const MOTION: CapabilityModule = {
    * Inbound FCM motion pushes → `"motion"`: 3101 is camera-family AI motion
    * (`DoorbellPushEvent`/`IndoorPushEvent.MOTION_DETECTION`), 14 is a standalone PIR motion sensor
    * (`CusPushEvent.MOTION_SENSOR_PIR`), and 1 is the detection push of cameras that send no 3xxx id
-   * (`CusPushEvent.SECURITY`): the app words it as motion when the push names nothing more specific.
+   * (`CusPushEvent.SECURITY`), which {@link securityPushIs} tells apart: a vehicle, an animal, a person or plain motion.
    *
    * Inbound detection pushes. Each kind gets its OWN event name rather than one `motion` event with a
    * discriminator: they are separate detections, the same shape the existing pet/package events follow.
@@ -805,7 +806,21 @@ export const MOTION: CapabilityModule = {
    */
   events: [
     { source: "push", match: DoorbellPushEvent.MOTION_DETECTION, emit: "motion" },
-    { source: "push", match: CusPushEvent.SECURITY, emit: "motion" },
+    { source: "push", match: CusPushEvent.SECURITY, when: securityPushIs("motion"), emit: "motion" },
+    {
+      source: "push",
+      match: CusPushEvent.SECURITY,
+      when: securityPushIs("animal"),
+      emit: "petDetection",
+      claim: CAMERA_AI_CLAIM,
+    },
+    {
+      source: "push",
+      match: CusPushEvent.SECURITY,
+      when: securityPushIs("vehicle"),
+      emit: "vehicleDetected",
+      claim: VEHICLE_CLAIM,
+    },
     { source: "push", match: CusPushEvent.MOTION_SENSOR_PIR, emit: "motion" },
     {
       source: "push",

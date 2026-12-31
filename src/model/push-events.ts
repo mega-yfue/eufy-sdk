@@ -166,6 +166,21 @@ export enum NotificationStyle {
   ALL = 3,
 }
 
+/**
+ * Whether a security push ({@link CusPushEvent.SECURITY}) is about `kind`, as the app words it: a name in `f` is
+ * someone arriving; `i` or `event_type` 3107 a vehicle and 3106 an animal; any other `i` someone spotted; neither
+ * `f` nor `i`, plain motion.
+ */
+export const securityPushIs =
+  (kind: "motion" | "vehicle" | "animal" | "person") =>
+  ({ f, i, event_type }: Record<string, unknown>): boolean => {
+    const names = (id: number) => Number(i) === id || Number(event_type) === id;
+    if (f) return kind === "person";
+    if (names(DoorbellPushEvent.VEHICLE_DETECTION)) return kind === "vehicle";
+    if (names(DoorbellPushEvent.PET_DETECTION)) return kind === "animal";
+    return kind === (i ? "person" : "motion");
+  };
+
 /** Resolve a 3xxx AI-detection event id to a human name (camera/doorbell). */
 export function detectionName(eventType: number): string {
   return (
