@@ -133,18 +133,12 @@ describe("mains-only camera power tier (T84A1 Wall Light Cam S100)", () => {
     expect(tier(cam), "unreported").toBe("battery");
   });
 
-  it("is wired and shows no level where the description lists battery_value but no battery flag", () => {
-    const things = described("T8203", ["battery_value", "100"], "charging_status", ["device_power_supply_mode", "1"]);
+  it.each(["T8202", "T8203"])("%s is wired without the battery flag, and keeps the level it lists", (model) => {
+    const things = described(model, ["battery_value", "100"], "charging_status", ["device_power_supply_mode", "1"]);
     expect(tier(things)).toBe("wired");
-    const record = { deviceType: 9, model: "T8203", params: { 1101: "100", 2111: "0" }, things };
-    const dev = Device.fromRecord("T8203P0000000001", record);
-    expect(dev.getProperty("battery")).toBeUndefined();
-    expect(dev.getProperty("charging")).toBeUndefined();
-  });
-
-  it("keeps the level of a device that lists battery_value but neither the flag nor a supply mode", () => {
-    const record = { model: "T90E0", params: { 1101: "90" }, things: described("T90E0", ["battery_value", "100"]) };
-    expect(Device.fromRecord("T90E0P0000000001", record).getProperty("battery")?.value).toBe(90);
+    expect(tier(things, { 6445: '{"power_source":1}' })).toBe("wired");
+    const record = { deviceType: 9, model, params: { 1101: "90" }, things };
+    expect(Device.fromRecord(`${model}P0000000001`, record).getProperty("battery")?.value).toBe(90);
   });
 
   it("keeps the cell reads wherever device_is_battery_device reads true, whatever the supply mode", () => {
