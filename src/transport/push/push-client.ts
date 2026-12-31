@@ -65,6 +65,9 @@ function payloadLevels(env: Record<string, unknown>): Record<string, unknown>[] 
  * The detail (`a`, `event_type`, `pic_url`, `cipher`) is read from the deepest level of
  * `payloadLevels`; identity (`device_sn`, `station_sn`) is gathered from every level, deepest
  * first, so a serial is found whichever level the push carries it on.
+ *
+ * The id follows the app's parser order: an `a` above 0 is the id and `event_type` only qualifies it;
+ * without one, `event_type` is the id.
  * @internal
  */
 export function normalizePushEvent(raw: RawPushMessage): PushEvent {
@@ -75,8 +78,6 @@ export function normalizePushEvent(raw: RawPushMessage): PushEvent {
   const deviceClaims = deepestFirst.map((l) => l.device_sn).filter(nonemptyString);
   const levelStations = deepestFirst.map((l) => l.station_sn).filter(nonemptyString);
   const stationClaims = nonemptyString(p.s) ? [...levelStations, p.s] : levelStations;
-  // As the app parses it: an `a` above 0 is the id and `event_type` only qualifies it; without one,
-  // `event_type` is the id.
   const eventType = (p.a ?? 0) > 0 ? p.a : p.event_type;
   const url = nonemptyString(p.pic_url) ? p.pic_url : nonemptyString(p.thumbnail) ? p.thumbnail : undefined;
   let thumbnailCandidate: ThumbnailCandidate | undefined;
