@@ -449,15 +449,24 @@ export class RtcCommandRouter {
         throw new Error(`record is not available for ${route.cameraSn} over RTC`);
       },
       ...(route.live?.talkStart && {
-        talkback: (opts) => this.openTalkback(route, this.openedKey(route) ?? keyOf(), opts ?? {}),
+        talkback: (opts) =>
+          this.openTalkback(
+            route,
+            opts?.view === undefined ? (this.joinableKey(route) ?? keyOf()) : keyOf(opts.view),
+            opts ?? {},
+          ),
       }),
     };
   }
 
-  /** The key of the camera's own client opened last, whichever view it streams or is still logging in for. */
-  private openedKey(route: RtcLiveRoute): string | undefined {
+  /**
+   * The key of the camera's own client a talkback without a view joins: the last one opened whose view has readers,
+   * else the last one opened, which may still be logging in.
+   */
+  private joinableKey(route: RtcLiveRoute): string | undefined {
     const camera = mediaKeyOf(route.stationSn, route.channel);
-    return [...this.stations.keys()].findLast((key) => key === camera || key.startsWith(`${camera}:`));
+    const own = [...this.stations.keys()].filter((key) => key === camera || key.startsWith(`${camera}:`));
+    return own.findLast((key) => this.lives.get(key)?.source.consumerCount) ?? own.at(-1);
   }
 
   /** A fragmented recording off the live view, whose client stays held until the recording has attached. */

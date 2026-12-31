@@ -68,7 +68,8 @@ export interface PersistedSession {
   things?: unknown[];
   /**
    * The RTC signalling login and server list of each station, as the vendor app caches them (`sp_webrtc[<sn>]`,
-   * `sp_webrtc_servers[<sn>]`), and of each camera's own client, under `<station sn>#live:<channel>`.
+   * `sp_webrtc_servers[<sn>]`), and of each camera's own client, under `<station sn>#live:<channel>`,
+   * with `:<view>` after it for one of its lenses.
    */
   rtc?: Record<string, RtcToken>;
 }

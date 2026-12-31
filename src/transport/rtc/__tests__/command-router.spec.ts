@@ -788,6 +788,7 @@ describe("RtcCommandRouter on the native layers", () => {
       setImmediate(() => showView(agent));
       const talk = await opening;
       (await first).stop();
+      if (!perCamera) await expect(media.live({ view: 0 })).rejects.toThrow("another view");
       expect(signal.call).toHaveBeenCalledOnce();
       await talk.stop();
       router.close();
@@ -904,6 +905,7 @@ describe("RtcCommandRouter on the native layers", () => {
     const wall = (onFrame?: RtcCommandRouterDeps["onFrame"]) => {
       const clients: (Pick<ReturnType<typeof layers>, "signal" | "data"> & { appId?: string })[] = [];
       const cached: string[] = [];
+      const { agent, pmIce } = layers();
       const router = new RtcCommandRouter({
         userId: () => "synthetic-user",
         appId: "0123456789abcdef",
@@ -917,10 +919,10 @@ describe("RtcCommandRouter on the native layers", () => {
             return signal as unknown as RtcSignalClient;
           },
           priv1: (s) => clients.find((c) => (c.signal as unknown) === s)!.data as unknown as RtcDataChannel,
-          pmIce: layers().pmIce,
+          pmIce,
         },
       });
-      return { router, clients, cached };
+      return { router, clients, cached, agent };
     };
     const notify = (c: { data: EventEmitter }) => c.data.emit("notify", 1351, Buffer.from("{}\0"), head(1351, 3));
 
@@ -950,6 +952,32 @@ describe("RtcCommandRouter on the native layers", () => {
       expect(clients).toHaveLength(3);
       expect(clients[1]!.signal.hangup).not.toHaveBeenCalled();
       again.stop();
+      router.close();
+    });
+
+    it.each([
+      ["the lens it names, watched before another one", [1, 0], undefined, 1, 0],
+      ["a client of its own for a lens nobody watches", [0], undefined, 1, 1],
+      ["the watched lens over a later one that lingers, without a view", [0, 1], 1, undefined, 0],
+    ])("talks on %s", async (_name, watched, stopped, view, client) => {
+      const { router, clients, agent } = wall();
+      const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const talkStop = { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const media = router.mediaProviderFor({
+        ...cameraOn(1, { ...NVR_LIVE!, talkStart, talkStop }),
+        sensors: [0, 1],
+      });
+      const open = [];
+      for (const lens of watched) open.push(await media.live({ view: lens }));
+      if (stopped !== undefined) open[stopped]!.stop();
+      const opening = media.talkback!({ view });
+      setImmediate(() => showView(agent));
+      const talk = await opening;
+      const talked = () =>
+        clients.flatMap((c, i) => (c.data.command.mock.calls.some(([cmd]) => (cmd as number) === 1005) ? [i] : []));
+      await vi.waitFor(() => expect(talked()).toEqual([client]));
+      expect(clients).toHaveLength(Math.max(watched.length, client + 1));
+      await talk.stop();
       router.close();
     });
 

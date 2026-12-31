@@ -23,7 +23,8 @@ start on the wire regardless of how many consumers attach.
 
 On a multi-lens camera over RTC, `view: 0` selects lens zero and omitting `view` can select the combined
 page. Behind a station each view runs on a client of its own, so two lenses of one camera stream side by side,
-each counting toward the live views the station serves at once. Talkback without a selector can join the active view.
+each counting toward the live views the station serves at once. Talkback without a selector can join the active view,
+and with one it runs on that lens.
 
 A standalone camera, or `sessionPerCamera: false`, serves one view at a time. While a view has readers, requesting
 a different view of that camera returns a busy error.
