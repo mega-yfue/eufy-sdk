@@ -595,15 +595,15 @@ describe("lock capability — keypad passcodes", () => {
       await s3.acts.addPasscode!("Guest", "13572468", { once: true });
       expect(vi.mocked(s3.ff09Settings.exchange!).mock.calls[0]![2][2]!.toString("hex")).toBe("ea070c14");
       expect(vi.mocked(s3.deviceUsers.savePassword).mock.calls[0]![2]).toBe(
-        JSON.stringify({ startDay: "EA070C14", endDay: "FFFFFFFF",  week: "FF", startTime: "0000", endTime: "FFFF" }),
+        JSON.stringify({ startDay: "EA070C14", endDay: "FFFFFFFF", week: "FF", startTime: "0000", endTime: "FFFF" }),
       );
     } finally {
       Intl.DateTimeFormat = RealDateTimeFormat;
       vi.useRealTimers();
     }
   });
-  
-    it("sends nothing for a repeated entry it cannot send, or an S3 One-Time code with no zone", async () => {
+
+  it("sends nothing for a repeated entry it cannot send, or an S3 One-Time code with no zone", async () => {
     const { acts, order } = keypad(answer(0, "000c"), NEW_YORK);
     for (const entry of [
       { starts: "2026-12-31", ends: "2026-12-01", days: ["monday"] },
