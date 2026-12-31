@@ -60,6 +60,7 @@ import {
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
   fullTableQuery,
+  STORAGE_INFO_QUERY,
 } from "../p2p/database-wire.js";
 import { openReadableFromConsumer } from "../p2p/readable-egress.js";
 import { SharedLiveSource, attachUnlessAborted, type Consumer } from "../p2p/shared-live-source.js";
@@ -324,6 +325,29 @@ export class RtcCommandRouter {
       if (body.data === "") return [];
       return Array.isArray(body.data) ? body.data : undefined;
     });
+  }
+
+  /**
+   * A station's storage report. The 1351 notify echoes the storage command and inner query, with no
+   * transaction id.
+   */
+  async readStorageInfo(route: RtcRoute, opts: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
+    opts.signal?.throwIfAborted();
+    const cmd = CommandType.CMD_STORAGE_INFO_HB3;
+    const payload = { cmd: STORAGE_INFO_QUERY, version: 0, mChannel: STATION_CHANNEL };
+    return this.read(
+      route,
+      [CommandType.CMD_NOTIFY_PAYLOAD],
+      () => this.dispatchCommand(route, { kind: "set-payload", cmd, payload, channel: STATION_CHANNEL }),
+      opts,
+      (raw, head) => {
+        const { json } = decodeFrame(route.stationSn, parseDataFrameHeader(head), raw, raw, P2PDataType.DATA);
+        const report = json?.payload as { cmd?: unknown; mIntRet?: unknown } | undefined;
+        if (json?.cmd !== cmd || report?.cmd !== STORAGE_INFO_QUERY) return undefined;
+        if (report.mIntRet !== 0) throw new Error("rtc: station refused the storage report");
+        return report;
+      },
+    );
   }
 
   /** Fetch one stored image by its on-station path: inner `{cmd: 1308, payload: [{file}]}`, answered `{file, content}`. */

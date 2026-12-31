@@ -1,5 +1,5 @@
 /**
- * A HomeBase 3's storage report, parsed from the payload of its `CMD_STORAGE_INFO_HB3` reply.
+ * A station's storage report, parsed from the payload of its `CMD_STORAGE_INFO_HB3` reply.
  *
  * @module model/station-storage
  */
