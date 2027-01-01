@@ -8,7 +8,7 @@
  * that requested it, and a re-run starts a new login, which issues a new one and invalidates the old.
  * A cached session (../.eufy-session.json) resolves straight to `ok`, so only the first run asks.
  *
- * Run with `node examples/01-login-list-devices.ts` (Node 24 strips types). Requires `npm run build`
+ * Run with `node examples/01-login-list-devices.ts` (Node strips types). Requires `npm run build`
  * first — the examples import the built lib from ../dist for real, typechecked types.
  */
 import { writeFileSync } from "node:fs";

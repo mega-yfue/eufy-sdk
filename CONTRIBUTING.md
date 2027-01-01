@@ -15,7 +15,7 @@ Contributions are provided under that same license (inbound = outbound).
 ## Setup
 
 ```bash
-nvm use                 # Node 24.24.0 (see .nvmrc) — required, not just recommended
+nvm use                 # Node 24.24.0 (see .nvmrc); the SDK runs on 22.20+, 24.5+ or 26
 npm install
 npm run build           # tsc → dist/ (ESM)
 npm test                # vitest (offline, synthetic fixtures)
@@ -41,7 +41,10 @@ npm run verify
 
 It chains, in CI order: `format:check` → `typecheck` → the guards → `build` → the `.d.ts` seal guard →
 an ESM load smoke test → `check:snippets` → `typecheck:examples` → `test`. A green `npm test` alone is
-**not** the bar. `.github/workflows/ci.yml` invokes the same script, so green `verify` means green CI.
+**not** the bar. `.github/workflows/ci.yml` invokes the same script, so green `verify` means green CI
+on the `.nvmrc` Node. CI also runs `build`, `check:esm` and `test` on 22.20.0 and 26.0.0, the floors of
+the other lines `engines` admits: the crypto specs there catch a Node whose `node:crypto` cannot open a
+camera's keyframe or seal a login, which a build alone never shows.
 
 Individual pieces if you need them: `npm run guard:decorrelation`, `npm run guard:lines`,
 `npm run guard:docrefs`, `npm run guard:consumer-agnostic`, `npm run guard:capability-ownership`,
