@@ -2008,6 +2008,20 @@ describe("Tuya clean-line activity, as the product's getStatus table builds it",
     expect(clean?.activity).toBe("paused");
   });
 
+  it.each(["T2278", "T2080A"])("%s: WorkStatus off DP 153, its bundle stating no table", (model) => {
+    const read = (state: number, ...rest: number[]) => {
+      const report = frame([...int(2, state), ...rest]);
+      const dev = Device.fromRecord("T8000P0000000000", { model, category: "eufy_home_tuya", params: { 153: report } });
+      const ctx = fakeCtx(model, "eufy_home_tuya", new Set([153]));
+      dev.bindActions(ctx, { dispatch: async () => undefined }, undefined, undefined, byteCodec);
+      return dev.vacuumClean?.()?.activity;
+    };
+    expect(read(3)).toBe("docked");
+    expect(read(5)).toBe("cleaning");
+    expect(read(5, ...sub(6, int(1, 1)))).toBe("paused");
+    expect(read(7)).toBe("returning");
+  });
+
   it("absent on a product without a bundle that reports DP 15 as a number", () => {
     expect(activity("T0000", { 15: "2" })).toBeUndefined();
   });

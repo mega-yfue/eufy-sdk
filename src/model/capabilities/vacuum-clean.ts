@@ -1624,6 +1624,10 @@ export function decodeVacuumActivity(raw: ParamValue | undefined, codec: RawDpCo
 const TUYA_STATE = "ecl_status_state";
 const TUYA_CLEANING_STATE = "ecl_status_cleaning_state";
 
+/** Whether the device is on the Tuya clean line and its product's bundle states an `ecl_status_state` table. */
+const hasTuyaStateTable = (ctx: AvailabilityContext): boolean =>
+  isTuyaVacuum(ctx) && !!bundleEntry(TUYA_STATE, ctx)?.read?.rules;
+
 /**
  * The Tuya clean line's {@link VacuumActivity}: the `WorkStatus.state` its bundle's `getStatus` table builds
  * from the reported DPs, through {@link WORK_STATE_ACTIVITY}, `CLEANING` with cleaning sub-state `1` (DP 122
@@ -1690,7 +1694,8 @@ export const VACUUM_CLEAN_MEMBERS = {
   /**
    * Stored as the raw structured payload; the activity is decoded out of it at read time. On the Tuya clean
    * line it is read once DP 15 is reported, on a product whose bundle states its `ecl_status_state` table
-   * ({@link decodeTuyaActivity}).
+   * ({@link decodeTuyaActivity}). A Tuya product without that table reports `WorkStatus` on DP 153, as the AIoT
+   * line does.
    */
   activity: {
     param: VACUUM_DP.WORK_STATUS,
@@ -1698,11 +1703,11 @@ export const VACUUM_CLEAN_MEMBERS = {
     readAliases: [
       {
         paramType: TUYA_VACUUM_DP.WORK_STATUS,
-        available: (ctx: AvailabilityContext) => isTuyaVacuum(ctx) && !!bundleEntry(TUYA_STATE, ctx)?.read?.rules,
+        available: hasTuyaStateTable,
       },
     ],
     decode: (raw, codec, ctx) =>
-      isTuyaVacuum(ctx) ? decodeTuyaActivity(ctx) : decodeVacuumActivity(raw as ParamValue | undefined, codec),
+      hasTuyaStateTable(ctx) ? decodeTuyaActivity(ctx) : decodeVacuumActivity(raw as ParamValue | undefined, codec),
     decodedKind: "enum",
     decodedValues: VACUUM_ACTIVITIES,
     description:
