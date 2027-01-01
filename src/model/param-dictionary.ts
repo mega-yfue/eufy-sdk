@@ -162,8 +162,8 @@ export const SECURITY_PARAMS: Record<number, ParamDef> = {
     type: "bool",
   },
   1151: {
-    name: "alarmMode",
-    type: "bool",
+    name: "armingWorkingMode",
+    type: "number",
   },
   1154: {
     name: "param1154",

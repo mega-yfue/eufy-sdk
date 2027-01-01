@@ -4,6 +4,7 @@ import { describeDevice, setJsonRaw, setPayload, setStationScalar } from "./acce
 import { thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { CapabilityModule, CapabilityStateReader, CommandContext, InboundSignal } from "./types.js";
+import { described } from "./thing-description.js";
 import { CusPushAlarmType, CusPushEvent } from "../push-events.js";
 import { observeCommand, reflectCommand, type Command } from "../../core/contracts.js";
 import type { EufyDevice } from "../../core/types.js";
@@ -36,7 +37,10 @@ export const ARMING_CMD = {
    * {@link armingModeCommand}, the `1350` envelope or the direct frame.
    */
   SET_ARMING: 1224,
-  /** The station's guard-mode notify: its first int32 is the mode it now holds, which the app lands on 1224. */
+  /**
+   * The guard mode in effect (app `GET_ALARM_MODE`): the read param 1151, and the station's guard-mode notify,
+   * whose first int32 the app lands on 1224.
+   */
   ALARM_MODE: 1151,
   /**
    * One guard mode's per-device action table (app `CMD_SET_ALL_ACTION`), which carries the alarm delays
@@ -422,6 +426,22 @@ export const ARMING_MEMBERS = {
       return cmd && applied(cmd, Number(v));
     },
     description: "Guard mode (param 1224 = GUARD_MODE): away/home/schedule/custom1/custom2/custom3/off/geo/disarmed.",
+  },
+
+  /**
+   * The guard mode in effect, on 1151, in the {@link ARMING_MODE_WIRE} labels: under `schedule` or `geo` on
+   * {@link ARMING_MEMBERS.mode}, the mode the schedule or the geofence applies. Read only, and absent where
+   * the product's description does not list `arming_working_mode`.
+   */
+  workingMode: {
+    param: ARMING_CMD.ALARM_MODE,
+    property: "armingWorkingMode",
+    type: "enum",
+    kind: "enum",
+    enumValues: ARMING_MODE_LABELS,
+    thing: ["arming_working_mode"],
+    available: described("arming_working_mode"),
+    description: "Guard mode in effect (param 1151 = GET_ALARM_MODE), the scheduled or geofenced one included.",
   },
 
   /**
