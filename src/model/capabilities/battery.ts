@@ -254,8 +254,7 @@ function notOnSensor<T extends Members>(members: T, sensorOnly: readonly (keyof 
   const gated = Object.entries(members).map(([name, m]) => {
     if (sensorOnly.includes(name)) return [name, m] as const;
     const own = (m as { available?: (ctx: AvailabilityContext) => boolean }).available;
-    const onCodec = name === "level" ? (ctx: AvailabilityContext) => notSensor(ctx) || sensorHasLevel(ctx) : notSensor;
-    const available = own ? (ctx: AvailabilityContext) => onCodec(ctx) && own(ctx) : onCodec;
+    const available = own ? (ctx: AvailabilityContext) => notSensor(ctx) && own(ctx) : notSensor;
     return [name, { ...(m as object), available }] as const;
   });
   return Object.fromEntries(gated) as T;
@@ -288,6 +287,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
+    available: (ctx: AvailabilityContext) => notSensor(ctx) || sensorHasLevel(ctx),
     readAvailable: (ctx) => !hasCapability(ctx, "lock") || readsStandardBattery(ctx),
     readAliases: [{ paramType: 6001, available: (ctx: AvailabilityContext) => hasCapability(ctx, "lock") }],
     description: "Battery level 0-100 (param 1101, alias 6001 on locks).",
@@ -516,7 +516,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
 } as const satisfies Members);
 
 /**
- * The published `battery` table: the full camera surface, minus every member but `batteryLow` on the
+ * The published `battery` table: the full camera surface, minus every member but `level` and `batteryLow` on the
  * `sensor` codec — a sensor has none of the camera power reads, so it exposes its low-battery flag, and its
  * level where the description makes 1101 one (see {@link notOnSensor}). Every getter, setter and description derives from this.
  *
@@ -524,7 +524,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
  * which the reference site does not carry.
  * @internal
  */
-export const BATTERY_MEMBERS = notOnSensor(CAMERA_BATTERY_MEMBERS, ["batteryLow"]);
+export const BATTERY_MEMBERS = notOnSensor(CAMERA_BATTERY_MEMBERS, ["level", "batteryLow"]);
 
 export const BATTERY: CapabilityModule = {
   capability: "battery",
