@@ -11,6 +11,10 @@ export interface DpColorSpec {
   red: number;
   green: number;
   blue: number;
+  /** Raw warm-white channel, 0..255. */
+  warmWhite?: number;
+  /** Raw cold-white channel, 0..255. */
+  coldWhite?: number;
   segmentCount: number;
 }
 
@@ -21,17 +25,23 @@ export interface DpColorSpec {
 const LOCAL_COLOR_ID = 20006;
 const MAX_SEGMENTS = 254;
 
-/** Serialize a validated semantic RGB intent into the complete confirmed `0xa3`-`0xb0` field run. */
+/**
+ * Serialize a validated semantic colour intent into the complete confirmed `0xa3`-`0xb0` field run. A spec
+ * carrying a white channel fills the colour block with its five channels unmixed, an absent one as 0; a
+ * spec carrying neither has both derived from its RGB by `rgbcwBlock`.
+ */
 export function dpColorFields(spec: DpColorSpec): DpField[] {
-  const channels = [spec.red, spec.green, spec.blue];
+  const rgb = [spec.red, spec.green, spec.blue];
+  const raw = spec.warmWhite !== undefined || spec.coldWhite !== undefined;
+  const channels = raw ? [...rgb, spec.warmWhite ?? 0, spec.coldWhite ?? 0] : rgb;
   if (channels.some((channel) => !Number.isInteger(channel) || channel < 0 || channel > 255)) {
-    throw new Error("custom-colour RGB channels must be integers in 0..255");
+    throw new Error("custom-colour RGB channels, and any white channels, must be integers in 0..255");
   }
   if (!Number.isInteger(spec.segmentCount) || spec.segmentCount < 1 || spec.segmentCount > MAX_SEGMENTS) {
     throw new Error(`custom-colour segment count must be an integer in 1..${MAX_SEGMENTS}`);
   }
 
-  const color = rgbcwBlock(Buffer.from(channels).toString("hex"));
+  const color = raw ? Buffer.from(channels) : rgbcwBlock(Buffer.from(rgb).toString("hex"));
   if (!color) throw new Error("custom-colour RGB channels could not be converted to RGBCW");
   const positions = Buffer.from([spec.segmentCount, ...Array.from({ length: spec.segmentCount }, (_, index) => index)]);
 

@@ -46,6 +46,23 @@ Completion means the secure-MQTT transport accepted the publish. It does not pro
 has converged, and there is deliberately no current-colour getter: the device's current reports do not
 identify authoritative RGB state.
 
+### Raw RGBCW (true white, colour temperature)
+
+Each T8L02 pixel has five LED dies: red, green, blue, warm white and cold white. `setColor` takes RGB
+and approximates how the app would spread it across all five, so an RGB white lights the blue die too.
+To drive each die directly, use `setColorRgbcw`:
+
+```ts
+// white dies only, a neutral mix — no RGB tint
+await light.setColorRgbcw?.({ red: 0, green: 0, blue: 0, warmWhite: 128, coldWhite: 128 });
+// warm white only
+await light.setColorRgbcw?.({ red: 0, green: 0, blue: 0, warmWhite: 255, coldWhite: 0 });
+```
+
+It sends the same command as `setColor`, with the same segment-count requirement, 0-255 integer
+validation, brightness behaviour and completion semantics. By the calibration
+table, not a measurement, the warm die is about 2650 K and the cold die about 6250 K.
+
 ## Effects
 
 An effect is chosen by its **catalogue id**. The catalogue is account/region-scoped (not tied to one
@@ -144,6 +161,8 @@ new value without fetching the device again.
 - **`setEffect` and `setColor` are on every T8L.** The eight T8L bundles build the same effect and colour
   frames. `setColor` requires a current reported `lightLength`, because
   the frame addresses every segment explicitly, and rejects before publication without one.
+- **`setColorRgbcw` is absent on the T8L00, T8L01 and T8L04.** Their colour frames carry the channels in
+  another layout.
 - **Current RGB is not reported.** A successful `setColor` is a publication acknowledgement, not a
   readable state update, so no `color` getter or synthetic event is exposed.
 - **AI scenes are list-only** (see above) — no id to apply.
