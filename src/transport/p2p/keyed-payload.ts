@@ -175,16 +175,17 @@ export function buildKeyedActuatePayload(
  * `payload.slState` the state reached. Answers `payload.code` when it is a number and `payload.slState` is
  * the state the command drives to: `"4"` engaged (locked) when `engage`, `"3"` released (unlocked) when
  * not, the values of the lock's state param 6000 as the device spells them. Answers `undefined` for any
- * other document, a report of the other state included: that one answers some other command.
+ * other document, a report of the other state included: that one answers some other command. So does a report whose
+ * `payload.trigger` is 0 (turned by hand) or 1 (a status query), which the app ignores while a command is pending.
  */
 export function keyedPayloadReportCode(
   json: { cmd?: number; payload?: unknown } | undefined,
   engage: boolean,
 ): number | undefined {
   if (json?.cmd !== CommandType.P2P_QUERY_STATUS_IN_LOCK) return undefined;
-  const payload = json.payload as { code?: unknown; slState?: unknown } | null | undefined;
+  const payload = json.payload as { code?: unknown; slState?: unknown; trigger?: unknown } | null | undefined;
   const slState = engage ? "4" : "3";
-  if (payload?.slState !== slState) return undefined;
+  if (payload?.slState !== slState || payload.trigger === 0 || payload.trigger === 1) return undefined;
   return typeof payload?.code === "number" ? payload.code : undefined;
 }
 

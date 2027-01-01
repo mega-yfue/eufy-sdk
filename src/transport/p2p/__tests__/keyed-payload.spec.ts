@@ -101,6 +101,9 @@ describe("keyed-payload envelope", () => {
     const release = false;
     expect(keyedPayloadReportCode(report({ code: 0, slBattery: "48", slState: "4", trigger: 2 }), engage)).toBe(0);
     expect(keyedPayloadReportCode(report({ code: 0, slState: "3" }), release)).toBe(0);
+    // A bolt turned by hand (0) or a status query (1) is not this command's answer.
+    expect(keyedPayloadReportCode(report({ code: 0, slState: "4", trigger: 0 }), engage)).toBeUndefined();
+    expect(keyedPayloadReportCode(report({ code: 0, slState: "4", trigger: 1 }), engage)).toBeUndefined();
     // A report of the other state answers some other command, and so does one that states no state.
     expect(keyedPayloadReportCode(report({ code: 0, slState: "4" }), release)).toBeUndefined();
     expect(keyedPayloadReportCode(report({ code: 0, slState: "3" }), engage)).toBeUndefined();

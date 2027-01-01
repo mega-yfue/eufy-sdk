@@ -15,8 +15,8 @@ import {
 /**
  * `sendKeyedPayloadActuate` (the `keyed-payload-actuate` intent handler behind `dev.lock()` on the classic
  * Wi-Fi lock): the sealed fields go out as a keyed `sendSetPayload` envelope on the device channel, and the
- * command settles on the first of the device's replies — the `SET_PAYLOAD` echo carrying the int32 result, or
- * the state report it sends once a command changed something. The fake session records every send and answers
+ * command settles on the state report the device sends once a command changed something, or on a `SET_PAYLOAD`
+ * echo refusing it. The fake session records every send and answers
  * each one from the test's script, the way the device does: by echo, by report, or by neither.
  */
 
@@ -30,6 +30,8 @@ const devicePrivateKeyHex = Buffer.alloc(32, 7).toString("hex");
 const CHANNEL = 1;
 /** The app's 20 s overtime for a lock command. */
 const REPLY_MS = 20_000;
+/** How long a 0 echo waits for the state report. */
+const REPORT_MS = 6_000;
 const FIRST_SEQ = 42;
 
 interface Inner {
@@ -53,6 +55,8 @@ interface Answer {
   report?: number;
   /** The `slState` the report states — by default the state the command drove to. */
   slState?: string;
+  /** What set the report off — by default 2, an app's command. */
+  trigger?: number;
   /** A sequence refusal's mark twin — a `CMD_DOORLOCK_P2P_SEQ` (1916) carrying `seq_num`. */
   mark?: number;
   channel?: number;
@@ -87,7 +91,12 @@ function reply(session: FakeSession, answer: Answer, slState = "4"): void {
       channel,
       json: {
         cmd: CommandType.P2P_QUERY_STATUS_IN_LOCK,
-        payload: { code: answer.report, slBattery: "48", slState: answer.slState ?? slState, trigger: 2 },
+        payload: {
+          code: answer.report,
+          slBattery: "48",
+          slState: answer.slState ?? slState,
+          trigger: answer.trigger ?? 2,
+        },
       },
     });
   }
@@ -162,7 +171,7 @@ describe("P2PCommandRouter.sendKeyedPayloadActuate (keyed-payload-actuate comman
     vi.useRealTimers();
   });
 
-  it("sends the sealed fields as a keyed SET_PAYLOAD envelope on the device channel, in the account's name, and settles on the echo", async () => {
+  it("sends the sealed fields as a keyed SET_PAYLOAD envelope on the device channel, in the account's name", async () => {
     const { sent, actuate, lastSequence } = harness(() => accepted, { nickName: "Front Door Admin" });
     await actuate(true);
 
@@ -194,17 +203,35 @@ describe("P2PCommandRouter.sendKeyedPayloadActuate (keyed-payload-actuate comman
   });
 
   it("reads only a report of the state it drives to: the other state's report is a previous command's, not this one's", async () => {
-    // lock() settled on its echo; its report lands about two seconds later, while unlock() is in flight
-    // with its own echo unread. That report states locked, so it is not the unlock's answer — the unlock
+    // lock()'s report lands after it gave up waiting, while unlock() is in flight with its own echo unread. That report states locked, so it is not the unlock's answer — the unlock
     // waits for its own, here an echo that rejects it.
     const { sent, actuate } = harness(() => [{ report: 0, slState: "4" }, { echo: -110 }]);
     await expect(actuate(false)).rejects.toThrow("code -110");
     expect(sent).toHaveLength(1);
   });
 
-  it("settles on the echo alone, at once — a command the device was already in the state of draws no report", async () => {
+  it("waits past a 0 echo for the state report, ignoring one of a bolt turned by hand", async () => {
+    const { session, sent, actuate } = harness(() => [{ echo: 0 }, { report: 0, trigger: 0 }]);
+    const settled = vi.fn();
+    const done = actuate(true).then(settled);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    reply(session, { report: 0 });
+    await done;
+    expect(settled).toHaveBeenCalledWith(true);
+  });
+
+  it("resolves unconfirmed on a 0 echo alone — a command the device was already in the state of draws no report", async () => {
+    vi.useFakeTimers();
     const { sent, actuate } = harness(() => [{ echo: 0 }]);
-    await expect(actuate(true)).resolves.toBe(true);
+    const settled = vi.fn();
+    const done = actuate(true).then(settled);
+    await vi.advanceTimersByTimeAsync(REPORT_MS - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(settled).toHaveBeenCalledWith(false);
     expect(sent).toHaveLength(1);
   });
 
@@ -268,7 +295,7 @@ describe("P2PCommandRouter.sendKeyedPayloadActuate (keyed-payload-actuate comman
     await first;
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.inner).toMatchObject({ slOperation: 0, seq_num: FIRST_SEQ + 1 });
-    reply(session, { echo: 0, report: 0 });
+    reply(session, { echo: 0, report: 0 }, "3");
     await second;
   });
 });
