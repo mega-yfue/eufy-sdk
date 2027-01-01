@@ -3,13 +3,8 @@ import { DeviceType } from "../device-types.js";
 import { describeDevice, setJsonRaw, setPayload, setStationScalar } from "./access.js";
 import { thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
-import type {
-  AvailabilityContext,
-  CapabilityModule,
-  CapabilityStateReader,
-  CommandContext,
-  InboundSignal,
-} from "./types.js";
+import type { CapabilityModule, CapabilityStateReader, CommandContext, InboundSignal } from "./types.js";
+import { described } from "./thing-description.js";
 import { CusPushAlarmType, CusPushEvent } from "../push-events.js";
 import { observeCommand, reflectCommand, type Command } from "../../core/contracts.js";
 import type { EufyDevice } from "../../core/types.js";
@@ -445,7 +440,7 @@ export const ARMING_MEMBERS = {
     kind: "enum",
     enumValues: ARMING_MODE_LABELS,
     thing: ["arming_working_mode"],
-    available: (ctx: AvailabilityContext) => !ctx.things || "arming_working_mode" in ctx.things.properties,
+    available: described("arming_working_mode"),
     description: "Guard mode in effect (param 1151 = GET_ALARM_MODE), the scheduled or geofenced one included.",
   },
 
