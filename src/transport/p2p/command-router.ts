@@ -917,8 +917,7 @@ export class P2PCommandRouter {
         await this.sendFf09Actuate(sn, cmd);
         return false;
       case "keyed-payload-actuate":
-        await this.sendKeyedPayloadActuate(sn, cmd);
-        return true;
+        return this.sendKeyedPayloadActuate(sn, cmd);
       case "doorlock-pass-through-actuate":
         await this.sendDoorlockPassThrough(sn, cmd);
         return false;
@@ -1973,11 +1972,14 @@ export class P2PCommandRouter {
    *
    * It goes once at the next {@link keyedSeq}, as the app's `ESLAnkerP2PService.q` sends it, and
    * {@link awaitKeyedReply} settles it on the replies: a non-zero code, a sequence refusal included, throws and
-   * nothing is resent. Commands run one at a time per device: the replies carry no correlation id, so one
+   * nothing is resent. Resolves `true` once the lock reported the state, `false` when it only took the command. Commands run one at a time per device: the replies carry no correlation id, so one
    * command's answer must never be read as another's.
    */
-  private sendKeyedPayloadActuate(sn: string, cmd: Extract<Command, { kind: "keyed-payload-actuate" }>): Promise<void> {
-    if (cmd.lockV12) return this.sendLockV12Actuate(sn, cmd);
+  private sendKeyedPayloadActuate(
+    sn: string,
+    cmd: Extract<Command, { kind: "keyed-payload-actuate" }>,
+  ): Promise<boolean> {
+    if (cmd.lockV12) return this.sendLockV12Actuate(sn, cmd).then(() => true);
     return this.serializeAnswered(sn, async () => {
       const devicePublicKey = await this.deps.mega.getDevicePublicKey(sn);
       const { session, channel, zmediaAccountId: accountId } = await this.resolveSession(sn);
@@ -1987,7 +1989,8 @@ export class P2PCommandRouter {
       const code = await this.awaitKeyedReply(sn, session, channel, cmd.engage, () =>
         session.sendSetPayload(CommandType.P2P_ON_OFF_LOCK, payload, { accountId, channel, key }),
       );
-      if (code !== 0) throw new Error(`keyed-payload command rejected by ${sn} with code ${code}`);
+      if (code) throw new Error(`keyed-payload command rejected by ${sn} with code ${code}`);
+      return code === 0;
     });
   }
 
@@ -2294,10 +2297,11 @@ export class P2PCommandRouter {
   }
 
   /**
-   * Send one keyed-payload command and read its result from the replies on its channel: the `SET_PAYLOAD` echo
-   * (a `commandResult`, an int32), or the `NOTIFY_PAYLOAD` `P2P_QUERY_STATUS_IN_LOCK` (1955) report of the state
-   * this command drives to, by `engage` ({@link keyedPayloadReportCode}); a report of the other state is a
-   * previous command's and is ignored. No reply within {@link KEYED_REPLY_MS} rejects.
+   * Send one keyed-payload command and read its result from the replies on its channel: the `NOTIFY_PAYLOAD`
+   * `P2P_QUERY_STATUS_IN_LOCK` (1955) report of the state this command drives to, by `engage`
+   * ({@link keyedPayloadReportCode}), or a non-zero `SET_PAYLOAD` echo (a `commandResult`, an int32). A 0 echo only
+   * says the lock took the command: it waits {@link KEYED_REPORT_MS} for the report and answers `undefined` without
+   * one, as for a command to the state the lock is already in. No reply within {@link KEYED_REPLY_MS} rejects.
    */
   private awaitKeyedReply(
     sn: string,
@@ -2305,14 +2309,18 @@ export class P2PCommandRouter {
     channel: number,
     engage: boolean,
     send: () => void,
-  ): Promise<number> {
-    return this.awaitReply(
+  ): Promise<number | undefined> {
+    return this.awaitReply<number | undefined>(
       session,
       P2PCommandRouter.KEYED_REPLY_MS,
       () => new Error(`keyed-payload command to ${sn} drew no reply`),
       send,
-      (done) => ({
-        result: (r) => r.channel === channel && done(r.code),
+      (done, expire) => ({
+        result: (r) => {
+          if (r.channel !== channel) return;
+          if (r.code !== 0) return done(r.code);
+          expire(P2PCommandRouter.KEYED_REPORT_MS, () => done(undefined));
+        },
         data: (f) => {
           if (f.channel !== channel || f.commandId !== CommandType.CMD_NOTIFY_PAYLOAD) return;
           const code = keyedPayloadReportCode(f.json, engage);
@@ -2324,6 +2332,13 @@ export class P2PCommandRouter {
 
   /** The app's overtime for a lock command (`ESLAnkerP2PService.s`, `ESLP2PService`, `ESLStationP2PService`, 20 s). */
   private static readonly KEYED_REPLY_MS = 20_000;
+
+  /**
+   * How long a keyed command waits for the state report after a 0 echo; the report follows in about two seconds.
+   * Shorter than the app's overtime, since a command to the state the lock is already in draws no report and the
+   * next command to the lock waits behind it.
+   */
+  private static readonly KEYED_REPORT_MS = 6_000;
 
   /**
    * **`ff09-actuate` intent** — build the `ff09` AES-128-CBC frame ({@link buildFf09Frame}, shared with the
