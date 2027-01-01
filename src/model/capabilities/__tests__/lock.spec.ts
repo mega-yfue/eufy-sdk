@@ -585,6 +585,25 @@ describe("lock capability — keypad passcodes", () => {
     }
   });
 
+  it("starts an S3 One-Time code today even when en-CA formats in another order", async () => {
+    const RealDateTimeFormat = Intl.DateTimeFormat;
+    Intl.DateTimeFormat = function (locales, options) {
+      return new RealDateTimeFormat(locales === "en-CA" ? "en-US" : locales, options);
+    } as typeof Intl.DateTimeFormat;
+    vi.useFakeTimers({ now: Date.parse("2026-12-21T03:00:00Z"), toFake: ["Date"] });
+    try {
+      const s3 = keypad(answer(0, "000c"), NEW_YORK, s3Ctx);
+      await s3.acts.addPasscode!("Guest", "13572468", { once: true });
+      expect(vi.mocked(s3.ff09Settings.exchange!).mock.calls[0]![2][2]!.toString("hex")).toBe("ea070c14");
+      expect(vi.mocked(s3.deviceUsers.savePassword).mock.calls[0]![2]).toBe(
+        JSON.stringify({ startDay: "EA070C14", endDay: "FFFFFFFF", week: "FF", startTime: "0000", endTime: "FFFF" }),
+      );
+    } finally {
+      Intl.DateTimeFormat = RealDateTimeFormat;
+      vi.useRealTimers();
+    }
+  });
+
   it("sends nothing for a repeated entry it cannot send, or an S3 One-Time code with no zone", async () => {
     const { acts, order } = keypad(answer(0, "000c"), NEW_YORK);
     for (const entry of [
