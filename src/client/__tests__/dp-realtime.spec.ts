@@ -25,3 +25,20 @@ describe("a realtime data-point report", () => {
     );
   });
 });
+
+/** The wires a robot without a bundle borrows hang on the work status it reports, a value only realtime carries. */
+describe("a Tuya robot without a settings bundle", () => {
+  it("announces its activity when its work status changes", () => {
+    const params = { 15: "Running" };
+    const dev = Device.fromRecord("T2150P0000000000", {
+      model: "T2150",
+      category: "eufy_home_tuya",
+      params: {},
+      dpParams: params,
+    });
+    dev.applyParams(params);
+    expect(dev.announcements(dev.applyParams({ 15: "Recharge" }))).toEqual([
+      expect.objectContaining({ property: "activity" }),
+    ]);
+  });
+});
