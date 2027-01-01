@@ -229,24 +229,33 @@ function cellGated<T extends Members>(members: T): T {
  * not a fuel gauge — the field reports a fixed 0/30/32/33 cluster across every unit, not a varying charge
  * — and the sensor has none of the rest of this surface (no charge source or solar, no camera
  * working/recording mode, no cell health/temperature). A sensor's real battery is a BOOLEAN low-power
- * flag on its own param (`entrySensorBatState` 1552 / `motionSensorBatState` 1601), never a percentage,
- * which is the one member it gets (`batteryLow`). Keyed on the CODEC, not a model list: no security
- * sensor fuel-gauges a cell, so the whole family is covered the moment it resolves. Fails open — a record
+ * flag on its own param (`entrySensorBatState` 1552 / `motionSensorBatState` 1601), which every
+ * sensor gets (`batteryLow`); the level only where {@link sensorHasLevel}. Keyed on the CODEC, not a model list, so
+ * the whole family is covered the moment it resolves. Fails open — a record
  * with no resolved codec still publishes, the same safe direction as {@link hasCell}.
  */
 const notSensor = (ctx: AvailabilityContext): boolean => ctx.codec !== "sensor";
 
 /**
+ * Whether a sensor's 1101 is its charge in percent. The app shows it as one where the description lists
+ * `battery_value`. A description that also lists `battery_low_threshold` is left out: its 1101 is the fixed
+ * sentinel of {@link notSensor}. No description yet means no percentage.
+ */
+const sensorHasLevel = (ctx: AvailabilityContext): boolean =>
+  !!ctx.things?.properties.battery_value && !ctx.things.properties.battery_low_threshold;
+
+/**
  * Withhold every battery member but `sensorOnly` on the `sensor` codec, composing with any gate a member
  * already carries (e.g. {@link hasCell}). A sensor
- * then exposes its low-battery flag and nothing else — rather than a bogus percentage plus a dozen
+ * then exposes its low-battery flag, and its level where {@link sensorHasLevel} — rather than a bogus percentage plus a dozen
  * `unknown` camera-power reads for params it never speaks.
  */
 function notOnSensor<T extends Members>(members: T, sensorOnly: readonly (keyof T)[]): T {
   const gated = Object.entries(members).map(([name, m]) => {
     if (sensorOnly.includes(name)) return [name, m] as const;
     const own = (m as { available?: (ctx: AvailabilityContext) => boolean }).available;
-    const available = own ? (ctx: AvailabilityContext) => notSensor(ctx) && own(ctx) : notSensor;
+    const onCodec = name === "level" ? (ctx: AvailabilityContext) => notSensor(ctx) || sensorHasLevel(ctx) : notSensor;
+    const available = own ? (ctx: AvailabilityContext) => onCodec(ctx) && own(ctx) : onCodec;
     return [name, { ...(m as object), available }] as const;
   });
   return Object.fromEntries(gated) as T;
@@ -508,8 +517,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
 
 /**
  * The published `battery` table: the full camera surface, minus every member but `batteryLow` on the
- * `sensor` codec — a sensor's 1101 is a non-cell sentinel and it has none of the camera power reads, so
- * it exposes its low-battery flag alone (see {@link notOnSensor}). Every getter, setter and description derives from this.
+ * `sensor` codec — a sensor has none of the camera power reads, so it exposes its low-battery flag, and its
+ * level where the description makes 1101 one (see {@link notOnSensor}). Every getter, setter and description derives from this.
  *
  * Exported but NOT published: each entry states its wire id and its gate,
  * which the reference site does not carry.
