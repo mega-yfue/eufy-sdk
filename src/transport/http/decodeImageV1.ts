@@ -13,20 +13,25 @@ export const V1_PREFIX = "eufysecurity";
 const md5 = (s: string) => createHash("md5").update(s, "utf-8").digest("hex");
 const sha256 = (s: string) => createHash("sha256").update(s, "utf-8").digest("hex");
 
-/** Derive the numeric id-suffix from the station `p2p_did` — a digit-mixing seed used by the key derivation. */
+/** The digits of a `p2p_did`'s number that make its id-suffix, by how many it has: 6 on a PPCS station, 9 on a WebRTC one. */
+const ID_SUFFIX_DIGITS: Readonly<Record<number, readonly [number, number, number, number]>> = {
+  6: [0, 1, 3, 5],
+  9: [0, 5, 6, 8],
+};
+
+/** The id-suffix of a `p2p_did` whose number has any other length. */
+const ID_SUFFIX_OTHER = 100;
+
+/**
+ * Derive the numeric id-suffix from the station `p2p_did` (`PREFIX-NUMBER-CHECK`): a digit-mixing seed used by the key
+ * derivation, the sum of four digits of its number, picked by the number's length, the third counted twice below 5.
+ */
 export function getIdSuffix(p2pDid: string): number {
-  let result = 0;
-  const match = p2pDid.match(/^[A-Z]+-(\d+)-[A-Z]+$/);
-  if (match?.length === 2) {
-    const num1 = Number.parseInt(match[1][0]);
-    const num2 = Number.parseInt(match[1][1]);
-    const num3 = Number.parseInt(match[1][3]);
-    const num4 = Number.parseInt(match[1][5]);
-    result = num1 + num2 + num3;
-    if (num3 < 5) result = result + num3;
-    result = result + num4;
-  }
-  return result;
+  const number = p2pDid.split("-")[1] ?? "";
+  const at = ID_SUFFIX_DIGITS[number.length];
+  if (!at || !/^\d+$/.test(number)) return ID_SUFFIX_OTHER;
+  const [a, b, c, d] = at.map((i) => Number(number[i])) as [number, number, number, number];
+  return a + b + c + (c < 5 ? c : 0) + d;
 }
 
 /** Derive the image "base code" from the camera serial + `p2p_did` — first input to {@link getImageKey}. */
