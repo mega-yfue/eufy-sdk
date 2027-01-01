@@ -610,6 +610,10 @@ export class P2PCommandRouter {
    * 1152 to the station as `setCommandWithInt(0, 0)` on channel 0, the group-A body whose string is read off the
    * int, so 136 zero bytes, sent through the session's sender like any command.
    *
+   * Both session keys are the station admin's: the cipher lookup and the sign-1 GCM key take the station record's
+   * `admin_user_id`, as esiotkit's `IUser.getUid` does, whatever the signed-in user's `member_type`; the user's own id
+   * only on a record stating none.
+   *
    * The `close` handler drops the session from the {@link SessionManager} and disposes any shared live
    * source riding this station (consumers get `stop`; a later attach rebuilds via the factory). The router
    * never reopens a session that ended: {@link P2PRouterDeps.onClose} reports it, and only the client knows whether
@@ -623,7 +627,7 @@ export class P2PCommandRouter {
     localAddress: string | undefined,
     key = stationSn,
   ): P2PSession {
-    const adminUserId = memberAccountId(raw, this.deps.mega.auth?.userId);
+    const adminUserId = adminUserIdOf(raw) || (this.deps.mega.auth?.userId ?? "");
     const session: P2PSession = new P2PSession({
       stationSn,
       p2pDid: did,

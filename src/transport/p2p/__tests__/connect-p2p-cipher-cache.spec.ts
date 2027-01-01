@@ -71,11 +71,11 @@ function makeDeps(
 }
 
 describe("P2PCommandRouter.ensureStation — the account a station is connected under", () => {
-  /** `IUser.getUid` is `AnkerAccountManager.e`: the admin only for a member record of the signed-in user. */
+  /** esiotkit's `IUser.getUid`: the record's admin whatever the member, the own id only without one. */
   it.each([
     ["a shared member's record, the owner", { member_user_id: "u1", member_type: 1 }, "0".repeat(40)],
-    ["a member_type 2 record, the user's own id", { member_user_id: "u1", member_type: 2 }, "u1"],
-    ["another user's member record, the user's own id", { member_user_id: "u2", member_type: 1 }, "u1"],
+    ["a member_type 2 record, the owner", { member_user_id: "u1", member_type: 2 }, "0".repeat(40)],
+    ["another user's member record, the owner", { member_user_id: "u2", member_type: 1 }, "0".repeat(40)],
     ["a record stating no admin, the user's own id", { admin_user_id: "", member_user_id: "u1" }, "u1"],
   ])("quotes for %s", async (_, member, expected) => {
     const getCiphers = vi.fn().mockResolvedValue([{ cipher_id: 97, ecc_private_key: "cafebabe" }]);
