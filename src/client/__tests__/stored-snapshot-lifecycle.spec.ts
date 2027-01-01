@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PersistedSession, SessionStore } from "../../core/store.js";
 import type { EufyDevice } from "../../core/types.js";
@@ -16,6 +18,7 @@ function session(userId = "synthetic-user"): PersistedSession {
   return {
     userId,
     accountUserId: userId,
+    account: createHash("sha256").update("user@example.invalid").digest("hex"),
     authToken: "synthetic-token",
     region: "us-pr",
     openudid: "0000000000000000",

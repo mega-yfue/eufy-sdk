@@ -1,10 +1,11 @@
-import { SIREN, SIREN_PARAM, SirenVolume, HubAlarmTone, type SirenActions } from "../siren.js";
+import { SIREN, SIREN_MEMBERS, SIREN_PARAM, SirenVolume, HubAlarmTone, type SirenActions } from "../siren.js";
 import { DeviceType } from "../../device-types.js";
 import { bind } from "./bind.js";
 import { parseThingsList } from "../thing-description.js";
 import { buildActions, detectCapabilities } from "../index.js";
 import type { CommandContext } from "../types.js";
-import type { Command } from "../../../core/contracts.js";
+import { propertiesOf } from "../members.js";
+import { commandReflection, type Command } from "../../../core/contracts.js";
 
 /** The bound `dev.siren()` object — every write is a member, derived in the barrel. */
 const sirenOf = (c: CommandContext) => bind<SirenActions>("siren", c);
@@ -40,13 +41,14 @@ describe("siren capability module", () => {
       "sirenVolume",
       "alarmDuration",
       "doNotDisturb",
+      "alarmVolume",
       "hubAlarmTone",
     ]);
   });
 
   it("pins the exact ids a real siren reports — a fabricated id must fail here", () => {
     const ids = SIREN.properties.map((p) => p.paramType);
-    expect(ids).toEqual([61008, 1825, 61006, 1828, 1281]);
+    expect(ids).toEqual([61008, 1825, 61006, 1828, 1235, 1281]);
     expect(ids).not.toContain(1300); // old guessed switch
     expect(ids).not.toContain(1230); // old guessed volume
     expect([
@@ -168,6 +170,25 @@ describe("siren capability module", () => {
       expect(sent).toEqual([]);
     });
 
+    it("reads and sends the volume levels the product's description lists, by their wire value", async () => {
+      const members = [
+        { value: "0", desc: "Low", associatedValue: "0" },
+        { value: "1", desc: "High", associatedValue: "5" },
+      ];
+      const property = { identifier: "audio_alert_volume", data_type: { type: "ienum", specs: { eunmList: members } } };
+      const things = parseThingsList({
+        things_list: [{ profile: { product_code: "T8970" }, properties: [property] }],
+      }).T8970!;
+      const siren = { ...ctx(), model: "T8970", serial: "T897000000000000", things };
+      const volume = propertiesOf(SIREN_MEMBERS, siren).find((p) => p.name === "sirenVolume");
+      expect(volume?.enumValues).toEqual({ 0: "Low", 5: "High" });
+      const { acts, sent } = sirenOf(siren);
+      await acts.setVolume!(5);
+      expect(sent[0]).toMatchObject({ payload: { volume: 5 } });
+      await expect(acts.setVolume!(3)).rejects.toThrow(/0\/5/);
+      expect(sent).toHaveLength(1);
+    });
+
     it("keeps its own value sets for volume, duration and tone, whatever the description lists", async () => {
       const listing = parseThingsList({
         things_list: [
@@ -256,28 +277,40 @@ describe("siren capability module", () => {
     it.each([
       ["T9000", 10, { 0: 1, 50: 5, 76: 8, 100: 10 }],
       ["T8030", 26, { 0: 1, 50: 13, 100: 26 }],
-    ])("sends a %s its alarm volume as a level on the 1..%i its description lists", async (model, max, levels) => {
-      const specs = { min: 1, max, step: 1 };
-      const things = parseThingsList({
-        things_list: [
-          {
-            profile: { product_code: model },
-            properties: [{ identifier: "alarm_volume_value", data_type: { type: "int", specs } }],
-          },
-        ],
-      })[model]!;
-      const { acts, sent } = sirenOf({
-        channel: 0,
-        codec: "station",
-        deviceType: model === "T9000" ? DeviceType.STATION_9000 : DeviceType.HB3,
-        model,
-        capabilities: new Set(["siren"] as const),
-        paramIds: new Set([1281]),
-        things,
-      });
-      for (const percent of Object.keys(levels)) await acts.setAlarmVolume!(Number(percent));
-      expect(sent.map((c) => (c as { value: number }).value)).toEqual(Object.values(levels));
-    });
+    ])(
+      "sends and reads a %s its alarm volume as a level on the 1..%i its description lists",
+      async (model, max, levels) => {
+        const specs = { min: 1, max, step: 1 };
+        const things = parseThingsList({
+          things_list: [
+            {
+              profile: { product_code: model },
+              properties: [{ identifier: "alarm_volume_value", data_type: { type: "int", specs } }],
+            },
+          ],
+        })[model]!;
+        const { acts, sent } = sirenOf({
+          channel: 0,
+          codec: "station",
+          deviceType: model === "T9000" ? DeviceType.STATION_9000 : DeviceType.HB3,
+          model,
+          capabilities: new Set(["siren"] as const),
+          paramIds: new Set([1281]),
+          things,
+        });
+        for (const percent of Object.keys(levels)) await acts.setAlarmVolume!(Number(percent));
+        expect(sent.map((c) => (c as { value: number }).value)).toEqual(Object.values(levels));
+        expect(sent.map(commandReflection)).toEqual(
+          Object.values(levels).map((level) => ({ param: 1235, raw: String(level) })),
+        );
+        const spec = propertiesOf(SIREN.members!, {
+          codec: "station",
+          deviceType: model === "T9000" ? DeviceType.STATION_9000 : DeviceType.HB3,
+          things,
+        }).find((p) => p.name === "alarmVolume")!;
+        expect(spec.decode!(String(max / 2), 1235)).toBe(50);
+      },
+    );
 
     it("previews a hub's alarm as the app's volume setting does, 2 s under the raw nick_name; none on a HomeBase 3", async () => {
       const hub = (model: string, nick: { nickName?: string } = { nickName: "someone" }): CommandContext => ({

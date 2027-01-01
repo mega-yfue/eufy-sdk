@@ -10,9 +10,8 @@ export default defineConfig({
     include: ["src/**/*.spec.ts", "scripts/**/*.spec.ts"],
     clearMocks: true,
     fakeTimers: { fakeNodeBuiltins: true },
-    // Cap parallelism the same way the old jest config did: each worker holds a full transform
-    // pipeline; unbounded workers on a high-core/low-memory-cgroup box (CI, sandbox) sum past the
-    // memory ceiling and the kernel SIGKILLs the run.
-    maxWorkers: "50%",
+    pool: "threads",
+    // A fixed cap: each worker holds its own heap, and a high-core/low-memory box would SIGKILL the run.
+    maxWorkers: 4,
   },
 });

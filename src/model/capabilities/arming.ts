@@ -521,10 +521,19 @@ export const ARMING_MEMBERS = {
   ),
 } as const satisfies Members;
 
-/** `"stopped"` when the push's `type` is a stop code, otherwise `"triggered"`. */
+/** The alarm types the app ends an alarm on: hub, device, keypad, app and hub-button stops. */
+const ALARM_STOP_TYPES: ReadonlySet<unknown> = new Set([
+  CusPushAlarmType.HUB_STOP,
+  CusPushAlarmType.DEV_STOP,
+  CusPushAlarmType.HUB_STOP_BY_KEYPAD,
+  CusPushAlarmType.HUB_STOP_BY_APP,
+  CusPushAlarmType.HUB_STOP_BY_HUB,
+]);
+
+/** `"stopped"` when the push's `type` is an alarm stop, otherwise `"triggered"`. */
 function decodeAlarmPhase(signal: InboundSignal): Record<string, unknown> {
   const type = signal.source === "push" ? signal.payload?.["type"] : undefined;
-  return type === CusPushAlarmType.HUB_STOP_BY_APP ? { phase: "stopped" } : {};
+  return ALARM_STOP_TYPES.has(type) ? { phase: "stopped" } : {};
 }
 
 /**

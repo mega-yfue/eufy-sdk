@@ -44,6 +44,8 @@ export interface PersistedSession {
   region: RegionShard;
   /** The `countryCode` the session was logged in with; a different configured one logs in again. */
   countryCode?: string;
+  /** SHA-256 of the login email, trimmed and lower-cased; a different configured account logs in again. */
+  account?: string;
   /** `estimate_domain`'s `product_domains.eufy_security`, the app's Security category host. */
   securityDomain?: string;
   /** `estimate_domain`'s `product_domains.eufy_home`, the app's Home category host. */
@@ -64,7 +66,10 @@ export interface PersistedSession {
   savedAt: number;
   /** The last thing description of each product, as `get_things_list` returned it. */
   things?: unknown[];
-  /** The RTC signalling login and server list of each station, as the vendor app caches them (`sp_webrtc[<sn>]`, `sp_webrtc_servers[<sn>]`). */
+  /**
+   * The RTC signalling login and server list of each station, as the vendor app caches them (`sp_webrtc[<sn>]`,
+   * `sp_webrtc_servers[<sn>]`), and of each camera's own client, under `<station sn>#live:<channel>`.
+   */
   rtc?: Record<string, RtcToken>;
 }
 

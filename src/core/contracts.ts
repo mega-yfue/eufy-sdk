@@ -221,6 +221,7 @@ export class RecordingDownloadError extends Error {
  * camera that numbers none. `missingFrames` counts gaps in that numbering and numbered frames that yielded no usable
  * picture, including at either end; arrival order has no gaps to count. `durationMs`
  * spans the first to the last emitted picture by the camera's own timestamps; `fps` is derived from those stamps.
+ * A download given a {@link RecordingSink} answers an empty `video` and no `audio`: the streams went to the sink.
  */
 export interface RecordingDownload {
   video: Buffer;
@@ -230,6 +231,17 @@ export interface RecordingDownload {
   missingFrames: number;
   durationMs: number;
   fps: number;
+}
+
+/**
+ * Where a recording download hands its streams as they decode, in place of collecting them: `video` takes each
+ * Annex-B access unit in decode order, `audio` each AAC-LC frame in ADTS framing. Both are called synchronously,
+ * once per unit, and a call that throws ends the download with that error. A download that rejects has already
+ * handed the units decoded before it to the sink.
+ */
+export interface RecordingSink {
+  video(unit: Buffer): void;
+  audio(aac: Buffer): void;
 }
 
 /**
@@ -416,9 +428,10 @@ export type Command =
      * `keyed-payload-actuate` — a `SET_PAYLOAD` envelope whose inner JSON is sealed with a fresh AES key
      * that the envelope itself carries, wrapped for the device's own public key. P2P-only; the router
      * resolves the device key. `adminUserId` is the inner `userId`, left out as the app's Gson does on a member
-     * stating none.
+     * stating none. `lockV12` seals the T8501/T8503's on/off TLV in its `ff09` frame instead, sent as
+     * `CMD_SET_PAYLOAD_LOCKV12` (1930).
      */
-    | ({ kind: "keyed-payload-actuate" } & Omit<Ff09Identity, "adminUserId"> & { adminUserId?: string })
+    | ({ kind: "keyed-payload-actuate" } & Omit<Ff09Identity, "adminUserId"> & { adminUserId?: string; lockV12?: true })
     /**
      * `doorlock-pass-through-actuate` — a lock/unlock the device's station relays to the lock it is paired to,
      * sealed under a key derived from the lock's member and the station serial. P2P-only; the router resolves
@@ -712,8 +725,9 @@ export interface ReceivedVideoFrame {
 }
 
 /**
- * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame as a
- * byte in the `CMD_AUDIO_FRAME` header — unlike video, nothing is sniffed. These are the three values
+ * Elementary-stream audio codec of a {@link LiveAudioFrame}. Over P2P the station declares it per frame, unlike
+ * video nothing is sniffed: the P2P frame header picks the frame's layout, and in it either that header or the
+ * codec byte of the `CMD_AUDIO_FRAME` header names the codec. These are the three values
  * the v6 app accepts (`AudioReader.setAudioSpecificConfig`: 0 → `mp4a.40.2`, 2 → G.711 A-law,
  * 7 → `mp4a.40.39`); it fails the stream on anything else. Over RTC the app's decoder reads the frame: an ADTS sync
  * is `aac-lc`, anything else `aac-eld`.
@@ -741,7 +755,7 @@ export type LiveAudioFrame =
       /** One ADTS frame for `aac-lc`, raw A-law samples for `g711a`. */
       data: Buffer;
       config?: undefined;
-      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it. */
       sourceTimestamp?: number;
     }
   | {
@@ -751,7 +765,7 @@ export type LiveAudioFrame =
       data: Buffer;
       /** AudioSpecificConfig (ISO/IEC 14496-3) that decodes `data`. */
       config: Buffer;
-      /** The device's clock in Unix ms, the video's clock, when the transport carries it (P2P). */
+      /** The device's clock in Unix ms, the video's clock, when the transport carries it. */
       sourceTimestamp?: number;
     };
 
@@ -949,6 +963,21 @@ export interface SharedSourceHints {
   view?: number;
 }
 
+/** A voice clip a device can play, held on the device or in the cloud. */
+export interface VoiceClip {
+  /** The clip's `voice_id`. */
+  voiceId: number;
+  /** Human-readable label, e.g. "Please leave it at the door". */
+  name: string;
+  /**
+   * On-device audio path, e.g. `/system/snd//QuickReply_1.snd` or `/user/quick_respone_diy//QuickReply_5.aac`, or the
+   * cloud's link for a clip the cloud lists; empty when the source names neither.
+   */
+  path: string;
+  /** `false` = predefined/eufy-shipped (`/system/snd/`, or the cloud's `voice_type` 0); `true` = user-recorded. */
+  custom: boolean;
+}
+
 /**
  * The **media / device-query boundary** — the second transport, for operations that RETURN data (a
  * still, a live stream, a recording, a P2P request/reply query). The client implements it (P2P media
@@ -1061,10 +1090,13 @@ export interface MediaProvider {
    * `cipherUserId` the account its archive row states for it (`account`), without which the camera's own account
    * is asked; neither is read on a station that stores its recordings in the clear. `storagePath` is the full
    * path the station's `history_record_info` row names for it (`storage_path`): a HomeBase 3 with a drive
-   * installed stores there rather than on internal storage, and a path that does not name this camera's
-   * recording rejects `invalid-recording`. Without it the station's internal storage is asked. One download runs
-   * at a time per station. Rejects with {@link RecordingDownloadError}. Optional, and absent on a camera whose
-   * station's recording download is unverified.
+   * installed stores there rather than on internal storage, under the channel the camera had when it recorded. A
+   * path that is not a camera folder's recording named `recording` rejects `invalid-recording`. Without it the
+   * station's internal storage is asked. One download runs at a time per station. Without `sink` the recording
+   * is collected whole and a transfer past 32 MiB rejects `incomplete`; with `sink` its streams go to the sink as
+   * they decode, nothing is collected and no size bound applies, `timeoutMs` still bounding the transfer. Rejects
+   * with {@link RecordingDownloadError}. Optional, and absent on a camera whose station's recording download is
+   * unverified.
    */
   downloadRecording?(
     opts: {
@@ -1073,8 +1105,14 @@ export interface MediaProvider {
       cipherUserId?: string;
       storagePath?: string;
       timeoutMs?: number;
+      sink?: RecordingSink;
     } & AbortableCall,
   ): Promise<RecordingDownload>;
+  /**
+   * The voice clips the cloud keeps for this device. A cloud read: the device is neither reached nor woken.
+   * @internal
+   */
+  voiceClips?(): Promise<VoiceClip[]>;
   /**
    * Generic P2P request/reply query: send a `SET_PAYLOAD` sub-command and resolve with the reply
    * frame's `payload` (the reply whose `cmd` echoes `subCmd`). Transport-only — the caller owns the
@@ -1089,13 +1127,14 @@ export interface MediaProvider {
    * Generic control-payload request/reply query: send a `CONTROL_PAYLOAD` (1700) `{commandType,data}`
    * and resolve with the correlated notify (`1351`) frame's `payload`. Distinct from {@link p2pQuery}'s
    * `SET_PAYLOAD` (1350) envelope — some queries ride the 1700 wrapper with a 1351 reply instead.
-   * Transport-only; the caller owns the command id, request data, and reply shape.
+   * Transport-only; the caller owns the command id, request data, and reply shape. `match` narrows which reply
+   * answers it, as the app's notify condition does for concurrent reads of one command.
    * @internal
    */
   p2pControlQuery?(
     param: number,
     data: Record<string, unknown>,
-    opts?: { timeoutMs?: number },
+    opts?: { timeoutMs?: number; match?: (payload: Record<string, unknown>) => boolean },
   ): Promise<Record<string, unknown>>;
 }
 
@@ -1221,10 +1260,15 @@ export interface AutoLockSnapshot {
   scheduleEndTime: [number, number];
 }
 
-/** A decrypted `ff09` reply: the device's status byte (`0` accepts) and its TLV fields by tag, numbered from `0xa1`. */
+/**
+ * A decrypted `ff09` reply: the device's status byte (`0` accepts a write) and its TLV fields by tag, numbered from
+ * `0xa1`. A reply that lists records repeats their tags: `run` is every field in wire order, `fields` the last of
+ * each tag.
+ */
 export interface Ff09Reply {
   status: number;
   fields: ReadonlyMap<number, Buffer>;
+  run: DpInboundFrame["fields"];
 }
 
 /**
@@ -1246,7 +1290,8 @@ export interface Ff09SettingsReader {
   getAutoLockState(): Promise<AutoLockSnapshot>;
   /**
    * Send one `ff09` command, `[A1 time][A2 account id]` then `fields` from `A3`, and answer its decrypted reply;
-   * a refusal resolves with its status. Over the device's own transport, P2P or secure MQTT.
+   * a refusal resolves with its status. Over the device's own transport, P2P under `apiCommand` or secure MQTT
+   * under 1940.
    */
   exchange?(commandCode: number, apiCommand: number, fields: readonly Buffer[]): Promise<Ff09Reply>;
 }

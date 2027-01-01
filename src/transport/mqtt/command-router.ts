@@ -689,12 +689,13 @@ export class MqttCommandRouter {
 
   /**
    * The `Ff09SettingsReader.exchange` implementation: one {@link buildFf09CommandFrame} frame, its reply matched by
-   * keyTime ({@link awaitFf09Reply}) and answered decrypted.
+   * keyTime ({@link awaitFf09Reply}) and answered decrypted. Sent under 1940 whatever `apiCommand` the P2P frame
+   * carries, as the app's MQTT channel sends it.
    */
   async exchangeFf09(sn: string, req: Ff09CommandFrameInput): Promise<Ff09Reply> {
     const dev = await this.pnDeviceFor(sn);
     const mqtt = await this.secureMqtt("eufy_security");
-    const trans = toFf09Trans(buildFf09CommandFrame(req), req.apiCommand);
+    const trans = toFf09Trans(buildFf09CommandFrame(req));
     const what = `ff09 0x${req.commandCode.toString(16)}`;
     const reply = await this.awaitFf09Reply(mqtt, ff09MqttTopic(dev.model, sn), sn, req, trans, what);
     return parseFf09SettingsResponse(

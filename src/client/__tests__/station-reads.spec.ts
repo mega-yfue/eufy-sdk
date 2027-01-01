@@ -3,16 +3,19 @@ import { DeviceType } from "../../model/device-types.js";
 import { EufyMega } from "../eufy-mega.js";
 
 /**
- * `readStationTable`, `readStationImage` and `readStationStorage` resolve which station, which transport
- * and which account id, and hand the read to that transport, which owns assembling the reply and is
- * specced with it. These cover the facade's half: a station on an RTC route reads over its data channel,
- * a table on any other station over its P2P session, an image only on an RTC route, a storage report only
- * on a T8030, and all refuse a station they cannot name.
+ * `readStationTable`, `readStationHistory`, `readStationImage` and `readStationStorage` resolve which
+ * station, which transport and which account id, and hand the read to that transport, which owns assembling
+ * the reply and is specced with it. These cover the facade's half: a station on an RTC route reads over its
+ * data channel, a table on any other station over its P2P session, an image only on an RTC route, a storage
+ * report on a T8030 or T8N00, a day of history only on a station whose description reads it with cmd 10011,
+ * and all refuse a station they cannot name.
  */
 const HUB = "T8010P0000000000";
 const T9000 = "T9000P0000000001";
 const CAMERA = "T8000P0000000002";
 const HB3 = "T8030P0000000003";
+const NVR = "T8N00P0000000000";
+const NVR_CAMERA = "T8E00-test";
 const HDD = {
   disk_size_1024: 953869,
   video_size: 899752,
@@ -28,16 +31,23 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 /** The record inputs the native RTC route needs, synthetic. */
 const RTC_INPUTS = { p2p_did: "SYNTH-000000-AAAAA", p2p_license: "SYNLIC", signaling_servers: ["https://192.0.2.7"] };
 
-function harness(opts: { signedOut?: true; session?: null; member?: Record<string, unknown> | null } = {}) {
+function harness(
+  opts: { noRtc?: true; signedOut?: true; session?: null; member?: Record<string, unknown> | null } = {},
+) {
   const eufy = new EufyMega({ email: "t@example.com", password: "x", autoRealtime: false, pollMs: 0 });
   const auth = opts.signedOut ? undefined : { userId: "MEMBER-0000", authToken: "t" };
   Object.defineProperty((eufy as unknown as { mega: object }).mega, "auth", { get: () => auth });
   const readDatabase = vi.fn().mockResolvedValue(ROWS);
   const readStorageInfo = vi.fn().mockResolvedValue(STORAGE);
-  const session = opts.session === null ? null : { readDatabase, readStorageInfo };
+  const readRecordDay = vi.fn().mockResolvedValue(ROWS);
+  const session = opts.session === null ? null : { readDatabase, readStorageInfo, readRecordDay };
   const internals = eufy as unknown as {
-    registry: { list: () => unknown[]; thingsOf: (sn: string) => unknown };
-    rtc: { readTable: unknown; readImage: unknown };
+    registry: {
+      list: () => unknown[];
+      thingsOf: (sn: string) => unknown;
+      thingDefault: (sn: string, identifier: string) => string | undefined;
+    };
+    rtc: { readTable: unknown; readImage: unknown; readStorageInfo: () => Promise<unknown> };
     p2p: {
       stationKeyOf: (sn: string) => string;
       ensureStation: (sn: string, signal?: AbortSignal) => Promise<void>;
@@ -53,21 +63,30 @@ function harness(opts: { signedOut?: true; session?: null; member?: Record<strin
     { sn: HUB, model: "T8010", raw: { device_type: DeviceType.STATION, ...member } },
     { sn: T9000, model: "T9000", raw: { device_type: DeviceType.STATION_9000, ...member, ...RTC_INPUTS } },
     { sn: CAMERA, model: "T8425", stationSn: T9000, raw: { parent_sn: T9000, device_channel: 2 } },
+    { sn: NVR, model: "T8N00", raw: { device_type: DeviceType.NVR_S4_MAX, ...member, ...RTC_INPUTS } },
+    { sn: NVR_CAMERA, model: "T8E00", stationSn: NVR, raw: { parent_sn: NVR, device_channel: 0 } },
     { sn: HB3, model: "T8030", raw: { device_type: DeviceType.HB3, ...member } },
   ]);
   vi.spyOn(internals.registry, "thingsOf").mockImplementation((sn) =>
-    sn === T9000 ? { properties: { is_connect_webrtc: { defaultValue: "2" } } } : undefined,
+    sn === T9000 || (sn === NVR && !opts.noRtc)
+      ? { properties: { is_connect_webrtc: { defaultValue: "2" } } }
+      : undefined,
+  );
+  // The product descriptions name inner cmd 10011 for the HomeBase 3 and the T9000, not for the HomeBase 2.
+  vi.spyOn(internals.registry, "thingDefault").mockImplementation((sn, identifier) =>
+    identifier === "query_event_list_cmd" && (sn === HB3 || sn === T9000) ? "10011" : undefined,
   );
   const rtcTable = vi
     .spyOn(internals.rtc as { readTable: () => Promise<unknown[]> }, "readTable")
     .mockResolvedValue(ROWS);
   const rtcImage = vi.spyOn(internals.rtc as { readImage: () => Promise<Buffer> }, "readImage").mockResolvedValue(JPEG);
+  const rtcStorage = vi.spyOn(internals.rtc, "readStorageInfo").mockResolvedValue(STORAGE);
   internals.p2p = {
-    stationKeyOf: (sn: string) => (sn === CAMERA ? T9000 : sn),
+    stationKeyOf: (sn: string) => (sn === CAMERA ? T9000 : sn === NVR_CAMERA ? NVR : sn),
     ensureStation: async () => undefined,
     getSessions: () => new Map(session ? [HUB, HB3].map((sn) => [sn, session]) : []),
   };
-  return { eufy, readDatabase, readStorageInfo, rtcTable, rtcImage };
+  return { eufy, readDatabase, readStorageInfo, readRecordDay, rtcTable, rtcImage, rtcStorage };
 }
 
 describe("readStationTable", () => {
@@ -122,6 +141,25 @@ describe("readStationTable", () => {
   });
 });
 
+describe("readStationHistory", () => {
+  it("reads a day over the P2P session of a station whose description names cmd 10011", async () => {
+    const { eufy, readRecordDay } = harness();
+    const { signal } = new AbortController();
+    expect(await eufy.readStationHistory(HB3, "20260410", { signal })).toEqual(ROWS);
+    expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", signal });
+  });
+
+  it("refuses an RTC station, a station whose description does not name cmd 10011, and one with no session", async () => {
+    const { eufy, readRecordDay, rtcTable } = harness();
+    await expect(eufy.readStationHistory(T9000, "20260410")).rejects.toThrow(/is an RTC station/);
+    await expect(eufy.readStationHistory(HUB, "20260410")).rejects.toThrow(/does not read its history with cmd 10011/);
+    const { eufy: sessionless } = harness({ session: null });
+    await expect(sessionless.readStationHistory(HB3, "20260410")).rejects.toThrow(/no P2P session/);
+    expect(readRecordDay).not.toHaveBeenCalled();
+    expect(rtcTable).not.toHaveBeenCalled();
+  });
+});
+
 describe("readStationImage", () => {
   it("fetches a T9000's stored image over its control channel", async () => {
     const { eufy, rtcImage } = harness();
@@ -161,7 +199,30 @@ describe("readStationStorage", () => {
     expect(readStorageInfo).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", timeoutMs: 500 });
   });
 
-  it("refuses a station other than a T8030 and one with no session", async () => {
+  it.each([NVR, NVR_CAMERA])("reads the T8N00 storage for %s on the recorder route", async (sn) => {
+    const { eufy, rtcStorage, readStorageInfo } = harness();
+    const opts = { timeoutMs: 500, signal: new AbortController().signal };
+    expect(await eufy.readStationStorage(sn, opts)).toMatchObject({
+      drive: { sizeMiB: HDD.disk_size_1024, videoUsedMiB: HDD.video_used },
+      driveStatus: 1,
+    });
+    expect(rtcStorage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ stationSn: NVR, adminUserId: "ADMIN-0000", attached: false }),
+      opts,
+    );
+    expect(readStorageInfo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a T8N00 with no RTC route and other RTC station models", async () => {
+    const { eufy, rtcStorage, readStorageInfo } = harness({ noRtc: true });
+    await expect(eufy.readStationStorage(NVR)).rejects.toThrow("no RTC route");
+    await expect(eufy.readStationStorage(NVR_CAMERA)).rejects.toThrow(`no RTC route for ${NVR}`);
+    await expect(eufy.readStationStorage(T9000)).rejects.toThrow("is not a T8030 or T8N00");
+    expect(rtcStorage).not.toHaveBeenCalled();
+    expect(readStorageInfo).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unsupported station and a HomeBase with no session", async () => {
     const { eufy, readStorageInfo } = harness();
     await expect(eufy.readStationStorage(HUB)).rejects.toThrow(/is not a T8030/);
     const { eufy: sessionless } = harness({ session: null });

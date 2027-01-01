@@ -554,28 +554,39 @@ export function decryptFf09Frame(input: {
 export function parseFf09SettingsResponse(plain: Buffer): Ff09Reply {
   if (plain.length < 1) throw new Error("ff09: settings response too short (missing status byte)");
   const status = plain[0]!;
-  const fields = walkFf09Tlv(plain, 1, plain.length);
-  return { status, fields };
+  const run = ff09TlvRun(plain, 1, plain.length);
+  return { status, fields: byTag(run), run };
+}
+
+/** A TLV run's fields by tag, the last of a repeated one. */
+const byTag = (run: Ff09Reply["run"]) => new Map(run.map(({ tag, value }) => [tag, value]));
+
+/**
+ * Walk a bounded `tag|len|value` TLV region into a `tag → bytes` map, the last of a repeated tag: see
+ * {@link ff09TlvRun}.
+ */
+export function walkFf09Tlv(buf: Buffer, start: number, end: number): Map<number, Buffer> {
+  return byTag(ff09TlvRun(buf, start, end));
 }
 
 /**
- * Walk a bounded `tag|len|value` TLV region into a `tag → bytes` map. Stops at a `0x00` tag (only ever
+ * Every field of a bounded `tag|len|value` TLV region, in wire order. Stops at a `0x00` tag (only ever
  * trailing zero-padding, never a real field — real tags start at `0xa1`) and refuses a field whose
  * declared length would overrun `end`, so a corrupt length can't read past the region (e.g. into a
- * trailing checksum). Shared by {@link parseFf09SettingsResponse} and the Solix param decoder.
+ * trailing checksum).
  */
-export function walkFf09Tlv(buf: Buffer, start: number, end: number): Map<number, Buffer> {
-  const fields = new Map<number, Buffer>();
+function ff09TlvRun(buf: Buffer, start: number, end: number): { tag: number; value: Buffer }[] {
+  const run: { tag: number; value: Buffer }[] = [];
   let i = start;
   while (i + 2 <= end) {
     const tag = buf[i]!;
     if (tag === 0) break;
     const len = buf[i + 1]!;
     if (i + 2 + len > end) break;
-    fields.set(tag, buf.subarray(i + 2, i + 2 + len));
+    run.push({ tag, value: buf.subarray(i + 2, i + 2 + len) });
     i += 2 + len;
   }
-  return fields;
+  return run;
 }
 
 /** Read a little-endian u16 out of a TLV field buffer (throws on a missing/short field — a caller-side bug, not a wire ambiguity). */

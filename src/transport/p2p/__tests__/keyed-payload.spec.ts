@@ -59,7 +59,7 @@ describe("keyed-payload envelope", () => {
 
   it("seals the key into the pinned blob: compressed pub ‖ nonce ‖ sealed key ‖ hmac, 129 bytes", () => {
     const aesKeyHex = spellAesKey(rnd.aesKey);
-    const blob = buildKeyBlob(aesKeyHex, devicePublicKeyHex, rnd);
+    const blob = buildKeyBlob(Buffer.from(aesKeyHex, "utf8"), devicePublicKeyHex, rnd);
     expect(blob).toBe(PINNED_KEY_BLOB);
     expect(Buffer.from(blob, "hex")).toHaveLength(129);
     expect(Buffer.from(blob, "hex").subarray(33, 49)).toEqual(rnd.nonce);

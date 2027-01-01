@@ -1258,6 +1258,42 @@ describe("the regenerated data's forms", () => {
   });
 });
 
+test("the live quality selector can fall back to the app tier and use the table's default", async () => {
+  vi.resetModules();
+  const read = (select: string) => ({
+    order: "2730",
+    quality: { param: 2730, select, map: { "0": "0", "2": "8", "4": "10", "6": "14", default: "8" } },
+  });
+  vi.doMock("../bundle-wires.generated.json", () => ({
+    default: {
+      wires: {
+        live_streaming_resolution: {
+          T0001: { read: { standalone: read("cur_mode_or_app"), nvr: read("cur_mode") } },
+        },
+      },
+    },
+  }));
+  try {
+    const { thingRead, bundleEntry } = await import("../bundle.js");
+    const id = "live_streaming_resolution";
+    const c = ctx("T0001", { things: things({ [id]: ["0", "8", "10", "14"] }) });
+    const tier = (config: object) => thingRead(id, c, () => JSON.stringify(config));
+    const raw = JSON.stringify({ app_video_quality: 4, web_video_quality_0: 2 });
+    expect(thingRead(id, c, () => Buffer.from(raw).toString("base64"))).toBe("10");
+    expect(tier({ app_video_quality: 6 })).toBe("14");
+    expect(tier({ app_video_quality: 3 })).toBe("8");
+    expect(tier({ app_video_quality: 4, cur_mode: 1, mode_0: { quality: 0 } })).toBe("0");
+    expect(tier({ app_video_quality: "4" })).toBe("10");
+    expect(tier({ app_video_quality: "3" })).toBe("8");
+    expect(qualityOf({ app_video_quality: "4x" }, "cur_mode_or_app")).toBeUndefined();
+    expect(qualityOf({ web_video_quality_0: 2 }, "cur_mode_or_app")).toBeUndefined();
+    const nvr = { ...c, stationSerial: "T8N00P0000000000" };
+    expect(bundleEntry(id, nvr)?.read?.quality?.select).toBe("cur_mode");
+  } finally {
+    vi.doUnmock("../bundle-wires.generated.json");
+  }
+});
+
 test("names a shared frame by its index, and reads a quality config through its decoder", async () => {
   vi.resetModules();
   vi.doMock("../bundle-wires.generated.json", () => ({

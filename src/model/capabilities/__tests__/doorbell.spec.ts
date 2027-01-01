@@ -4,6 +4,8 @@ import { parseThingsList } from "../thing-description.js";
 import { resolveDevice } from "../../registry.js";
 import { bind } from "./bind.js";
 import type { CommandContext } from "../types.js";
+import { commandReflection } from "../../../core/contracts.js";
+import { Device } from "../../device.js";
 
 const switches = ["device_chime_hb_alert_switch", "device_indoor_chime_switch", "video_quality_wdr_switch"];
 const describedAs = (model: string) =>
@@ -98,6 +100,36 @@ describe("doorbell capability module", () => {
         channel: 2,
         mValue3: 0,
       });
+    });
+
+    it.each([
+      [0, 26, { 0: 0, 12: 3, 50: 13, 100: 26 }],
+      [1, 26, { 0: 1, 12: 3, 50: 13, 100: 26 }],
+    ])("dingdongVolume is a percentage of the described %i..%i, written and read as its level", (min, max, levels) => {
+      const things = parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: "T8214" },
+            properties: [
+              { identifier: "notification_ring_onoff" },
+              { identifier: "device_chime_hb_ring_volume", data_type: { type: "int", specs: { min, max, step: 1 } } },
+            ],
+          },
+        ],
+      }).T8214!;
+      const dev = Device.fromRecord("T8214P0000000000", {
+        category: "eufy_security",
+        model: "T8214",
+        deviceType: 94,
+        things,
+      });
+      for (const [percent, level] of Object.entries(levels)) {
+        const cmd = buildCommand("dingdongVolume", Number(percent), ctx(2, { things }))!;
+        expect(cmd).toMatchObject({ payload: { dingdong_volume: level } });
+        expect(commandReflection(cmd)).toEqual({ param: DOORBELL_CMD.DINGDONG_VOLUME, raw: String(level) });
+        dev.applyParams({ 1717: String(level) });
+        expect(dev.getProperty("dingdongVolume")?.value).toBe(Math.round((level * 100) / max));
+      }
     });
 
     it("dingdongVolume on ctx.channel (not hardcoded)", () => {

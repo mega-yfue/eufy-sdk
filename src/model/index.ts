@@ -115,6 +115,7 @@ export {
   IndoorPushEvent,
   HB3PairedDevicePushEvent,
   LockPushEvent,
+  OutOfViewPushEvent,
   SmartDropPushEvent,
   NotificationStyle,
   detectionName,

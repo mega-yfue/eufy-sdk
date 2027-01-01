@@ -46,7 +46,7 @@ type Router = InstanceType<typeof P2PCommandRouter>;
 const STATION_SN = "T8010P0000000000";
 const CAM_A = "T8114P0000000000";
 const CAM_B = "T8210P0000000002";
-const SOLO = "T8170P0000000000";
+const SOLO = "T81A0P0000000000";
 const ACCOUNT_ID = "0000000000000000000000000000000000000000";
 const DID = "XXXXXXX-000000-XXXXX";
 
@@ -235,23 +235,20 @@ describe("cameras behind one station with sessionPerCamera", () => {
   });
 });
 
-/** The app reconnects every session whose 1044 reports it ended, except a station on its connect blacklist. */
+/** A battery station ends its session to sleep, so a reopen is the client's call, made on the station's power tier. */
 describe("a station session that ends on its own", () => {
-  it("is opened again at once, unless it never connected or its serial is on the app's list", async () => {
+  it("stays closed, reported to the client, until the next call opens it", async () => {
     const r = router();
     const manager = (r as unknown as { manager: { get(key: string): FakeSession | undefined } }).manager;
-    for (const sn of [STATION_SN, SOLO]) {
-      await r.prewarm(sn);
-      manager.get(sn)!.emit("connect");
-      manager.get(sn)!.emit("close");
-    }
-    await vi.waitFor(() => expect(built).toHaveLength(3));
-    const reopened = manager.get(STATION_SN)!;
-    expect(built.indexOf(reopened)).toBeGreaterThan(0);
-    expect(manager.get(SOLO)).toBeUndefined();
-
-    reopened.emit("close");
+    await r.prewarm(SOLO);
+    manager.get(SOLO)!.emit("connect");
+    manager.get(SOLO)!.emit("close", "peer-closed");
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(built).toHaveLength(3);
+    expect(built).toHaveLength(1);
+    expect(manager.get(SOLO)).toBeUndefined();
+    expect(events).toEqual([`connect:${SOLO}`, `close:${SOLO}:peer-closed`]);
+
+    await r.prewarm(SOLO);
+    expect(built).toHaveLength(2);
   });
 });
