@@ -20,7 +20,13 @@
  */
 import { randomBytes } from "node:crypto";
 import type { EufyDevice } from "../../core/types.js";
-import type { Command, AutoLockSnapshot, DpInboundFrame, Ff09Reply } from "../../core/contracts.js";
+import {
+  CommandResultError,
+  type Command,
+  type AutoLockSnapshot,
+  type DpInboundFrame,
+  type Ff09Reply,
+} from "../../core/contracts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { adminUserIdOf } from "../../core/member.js";
 import type { MegaHttpClient } from "../http/mega-client.js";
@@ -316,7 +322,8 @@ export class MqttCommandRouter {
    * and `mqtt-dp`/`mqtt-dp-color`/`mqtt-dp-preset` (`eufy_life` lights) kinds reach here (the facade fans everything else to the P2P router); any
    * other kind is a routing bug, so fail loud rather than resolve as a silent success. Answers `true` where the app
    * counts the write done: an answer that is not a failure ({@link MqttCommandRouter.answer}), or a publish that asks
-   * no ack; `false` for a timeout, a failure, or a publish whose ack is not read.
+   * no ack; `false` for a timeout or a publish whose ack is not read. A failure answer rejects with
+   * {@link CommandResultError}.
    */
   async dispatchCommand(sn: string, cmd: Command): Promise<boolean> {
     switch (cmd.kind) {
@@ -448,18 +455,18 @@ export class MqttCommandRouter {
   }
 
   /**
-   * `sn`'s answer to `mqttCmdCode` as the app's raw MQTT response reads it: `true` for success, `false` for a
-   * `head.cmd_status` from 4 to 9 (a failure), `undefined` for a message that is not the answer.
+   * `sn`'s answer to `mqttCmdCode` as the app's raw MQTT response reads it: `true` for success, the
+   * `head.cmd_status` from 4 to 9 for a failure, `undefined` for a message that is not the answer.
    */
   private static answer(
     m: { topic?: string; raw?: unknown },
     sn: string,
     mqttCmdCode: number,
     leg = "res",
-  ): boolean | undefined {
+  ): true | number | undefined {
     if (!MqttCommandRouter.isReply(m, sn, mqttCmdCode, leg)) return undefined;
     const status = (m.raw as { head?: { cmd_status?: unknown } }).head?.cmd_status;
-    return !(typeof status === "number" && status >= 4 && status <= 9);
+    return typeof status === "number" && status >= 4 && status <= 9 ? status : true;
   }
 
   /**
@@ -546,7 +553,7 @@ export class MqttCommandRouter {
           `delivery-to-device; unclear whether the device ever saw it`,
       );
     }
-    return reply === true;
+    return settle(sn, 9, reply, MqttCommandRouter.FF09_ACK_TIMEOUT_MS);
   }
 
   /**
@@ -615,7 +622,7 @@ export class MqttCommandRouter {
           `${MqttCommandRouter.FF09_ACK_TIMEOUT_MS}ms — broker accepted the publish, device receipt unclear`,
       );
     }
-    return setReply === true;
+    return settle(sn, 9, setReply, MqttCommandRouter.FF09_ACK_TIMEOUT_MS);
   }
 
   /**
@@ -721,15 +728,15 @@ export class MqttCommandRouter {
    * `head.cmd` one below, not a failure, carrying a frame whose command matches `cmdCode` in its low 11 bits
    * (`0x0A01` answers `0x0201`); its status byte fails nothing. A frame with the command's top bit set is one
    * package of a split answer, and only the last package (its first payload byte's two nibbles equal, the package
-   * index reaching the count) ends the wait. `true` for that answer, `false` for a failure, `undefined` when none
-   * comes.
+   * index reaching the count) ends the wait. `true` for that answer, a failure's `cmd_status`, `undefined` when
+   * none comes.
    */
   private async publishDp(
     dev: EufyDevice,
     mqttCmdCode: number,
     cmdCode: number,
     fields: ReadonlyArray<{ tag: number; value: Buffer }>,
-  ): Promise<boolean | undefined> {
+  ): Promise<true | number | undefined> {
     const frame = buildDpFrame(cmdCode, this.deps.mega.auth?.userId ?? "", fields);
     const mqtt = await this.secureMqtt(mqttScopeFor(dev));
     return this.request(
@@ -739,7 +746,7 @@ export class MqttCommandRouter {
         buildDpEnvelope({ clientId: mqtt.id, accountId: publishAccountId(dev), deviceSn: dev.sn, mqttCmdCode, frame }),
       (m) => {
         const answered = MqttCommandRouter.answer(m, dev.sn, mqttCmdCode, "app/res");
-        if (answered === false) return false;
+        if (typeof answered === "number") return answered;
         const reply = answered ? parseDpMessage(m.raw) : undefined;
         if (!reply || (reply.cmd & 0x7ff) !== cmdCode) return undefined;
         const part = reply.fields[0]?.tag ?? 0;
@@ -758,7 +765,7 @@ export class MqttCommandRouter {
     if (dev.category !== "eufy_life") return this.dispatchLockDp(sn, cmd);
     const reply = await this.publishDp(dev, cmd.mqttCmdCode, cmd.cmdCode, cmd.fields);
     this.deps.onCommandAck({ sn, kind: "mqtt-dp", cmdCode: cmd.cmdCode, acked: reply !== undefined });
-    return reply === true;
+    return settle(sn, cmd.mqttCmdCode, reply, MqttCommandRouter.LIGHT_REPLY_TIMEOUT_MS);
   }
 
   /**
@@ -798,7 +805,7 @@ export class MqttCommandRouter {
       true,
     );
     this.deps.onCommandAck({ sn, kind: "mqtt-dp", cmdCode: cmd.cmdCode, acked: reply !== undefined });
-    return reply === true;
+    return settle(sn, cmd.mqttCmdCode, reply, (cmd.timeoutS ?? 5) * 1000);
   }
 
   /**
@@ -828,7 +835,7 @@ export class MqttCommandRouter {
       timeoutMs,
     );
     this.deps.onCommandAck({ sn: dev.sn, kind: "mqtt-dp", cmdCode: cmd.cmdCode, acked: answer !== undefined });
-    return answer?.[0] === 0;
+    return settle(dev.sn, cmd.apiCommand ?? CMD_TRANSFER_PAYLOAD, answer && (answer[0] === 0 || answer[0]!), timeoutMs);
   }
 
   /** The lock's settings read through its own MQTT settings service: opcode 53 under apiCommand 6016; throws on no answer. */
@@ -913,7 +920,12 @@ export class MqttCommandRouter {
         (cmd.timeoutS ?? 5) * 1000,
       );
       this.deps.onCommandAck({ sn, kind: "mqtt-json", cmd: cmd.cmd, acked: result !== undefined });
-      return result === 0;
+      return settle(
+        sn,
+        cmd.mqttCmdCode,
+        result === undefined ? undefined : result === 0 || result,
+        (cmd.timeoutS ?? 5) * 1000,
+      );
     }
     const trans: MqttJsonTrans = { cmd: cmd.cmd, account_id: "", payload: cmd.payload, mValue3: 0, mChannel: 0 };
     const envelope = () =>
@@ -940,7 +952,7 @@ export class MqttCommandRouter {
       cmd.retryCount,
     );
     this.deps.onCommandAck({ sn, kind: "mqtt-json", cmd: cmd.cmd, acked: reply !== undefined });
-    return reply === true;
+    return settle(sn, cmd.mqttCmdCode, reply, (cmd.timeoutS ?? 5) * 1000);
   }
 
   /** Serialize and send one semantic RGB DP action without changing configured brightness. */
@@ -948,7 +960,7 @@ export class MqttCommandRouter {
     const dev = await this.pnDeviceFor(sn);
     const reply = await this.publishDp(dev, cmd.mqttCmdCode, cmd.cmdCode, dpColorFields(cmd));
     this.deps.onCommandAck({ sn, kind: "mqtt-dp-color", cmdCode: cmd.cmdCode, acked: reply !== undefined });
-    return reply === true;
+    return settle(sn, cmd.mqttCmdCode, reply, MqttCommandRouter.LIGHT_REPLY_TIMEOUT_MS);
   }
 
   /**
@@ -987,8 +999,17 @@ export class MqttCommandRouter {
       replies.push(await this.publishDp(dev, cmd.mqttCmdCode, cmd.companionCmdCode, dpLevelFields(spec.brightness)));
     }
     this.deps.onCommandAck({ sn, kind: "mqtt-dp-preset", presetId: cmd.presetId, acked: !replies.includes(undefined) });
-    return replies.every((r) => r === true);
+    return replies.map((r) => settle(sn, cmd.mqttCmdCode, r, MqttCommandRouter.LIGHT_REPLY_TIMEOUT_MS)).every(Boolean);
   }
+}
+
+/**
+ * A write's answer as the app counts it: `true` done, a failure code rejected with {@link CommandResultError}, no
+ * answer `false` (sent, receipt unknown).
+ */
+function settle(sn: string, commandId: number, answer: true | number | undefined, timeoutMs: number): boolean {
+  if (typeof answer === "number") throw new CommandResultError(sn, commandId, answer, timeoutMs);
+  return answer === true;
 }
 
 /** The product numbers `snToPn` returns as given. */

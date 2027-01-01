@@ -178,7 +178,7 @@ export class TuyaCommandRouter {
    * Logs in lazily on first call. The eufy SN must have been registered via {@link registerDevice}
    * before dispatch — the facade does this when the device list is loaded.
    *
-   * Answers the reply envelope's `success`.
+   * Answers `true` on the reply envelope's `success`; a refused publish rejects naming the envelope's error.
    */
   async dispatchCommand(sn: string, cmd: Command): Promise<boolean> {
     if (cmd.kind !== "aiot-dp") {
@@ -193,6 +193,10 @@ export class TuyaCommandRouter {
       );
     }
     const reply = await this.client!.publishDps(ids.devId, ids.gwId, { [cmd.dp]: cmd.value });
-    return reply.success === true;
+    if (reply.success !== true)
+      throw new Error(
+        `tuya dp.publish for ${sn} DP ${cmd.dp} refused: ${reply.errorCode ?? reply.errorMsg ?? "unknown"}`,
+      );
+    return true;
   }
 }
