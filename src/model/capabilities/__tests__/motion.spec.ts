@@ -1,6 +1,7 @@
 import {
   MOTION,
   MOTION_CMD,
+  MOTION_MEMBERS,
   AiDetectType,
   encodeAiDetectType,
   decodeAiDetectType,
@@ -11,7 +12,8 @@ import type { MotionActions } from "../motion.js";
 import type { CommandContext } from "../types.js";
 import type { Command } from "../../../core/contracts.js";
 import { buildActions, buildCommand, describeCapabilities } from "../index.js";
-import { parseThingsList } from "../thing-description.js";
+import { parseThingsList, resolveThing } from "../thing-description.js";
+import { propertiesOf } from "../members.js";
 import { Device } from "../../device.js";
 import { resolveDevice } from "../../registry.js";
 
@@ -43,6 +45,7 @@ describe("motion capability module", () => {
       "motionDetection",
       "motionSensitivity",
       "aiDetectType",
+      "motionDetectionType",
       "soloSensitivity",
       "indoorSensitivity",
       "pirSensitivityRaw",
@@ -52,6 +55,68 @@ describe("motion capability module", () => {
       "humanOnlyAtNight",
       "loiteringDetection",
     ]);
+  });
+
+  describe("motionDetectionType (1252), as the product's bundle writes it", () => {
+    const description = (options: Record<string, string>, identifier = "detection_type_set") => ({
+      profile: { product_code: "T8142" },
+      properties: [
+        {
+          identifier,
+          access_mode: "RW",
+          data_type: {
+            type: "enum",
+            specs: { eunmList: Object.entries(options).map(([value, desc]) => ({ value, desc })) },
+          },
+        },
+      ],
+    });
+    const TWO_WAY = description({ 5: "Human Only", 6: "All Motions" });
+    const camera = (stationSn: string | undefined, params: Record<number, string>, thing = TWO_WAY) => {
+      const sent: Command[] = [];
+      const things = parseThingsList({ things_list: [thing] }).T8142!;
+      const dev = Device.fromRecord("T8142P0000000000", { model: "T8142", params, parentSn: stationSn, things });
+      const c: CommandContext = {
+        ...ctx(Object.keys(params).map(Number), 1),
+        model: "T8142",
+        things: resolveThing(things, {}),
+        stationSerial: stationSn,
+        homeBaseAttached: stationSn !== undefined,
+      };
+      dev.bindActions(c, { dispatch: async (cmd) => void sent.push(cmd) });
+      return { dev, sent, c };
+    };
+    const HB2 = "T8010P0000000000";
+
+    it("reads humans only and all motions apart", () => {
+      expect(camera(HB2, { 1252: "0" }).dev.getProperty("motionDetectionType")?.value).toBe(5);
+      const { dev } = camera(HB2, { 1252: "2" });
+      expect(dev.getProperty("motionDetectionType")?.value).toBe(6);
+      dev.applyParams({ 1252: 0 });
+      expect(dev.getProperty("motionDetectionType")?.value).toBe(5);
+    });
+
+    it("offers the app's two options and writes their wire values", () => {
+      const { c } = camera(HB2, { 1252: "0" });
+      const property = propertiesOf(MOTION_MEMBERS, c).find((p) => p.name === "motionDetectionType");
+      expect(property?.enumValues).toEqual({ 5: "Human Only", 6: "All Motions" });
+      expect(intent("motionDetectionType", 5, c)).toMatchObject({ cmd: 1252, value: 0, channel: 1 });
+      expect(intent("motionDetectionType", 6, c)).toMatchObject({ cmd: 1252, value: 2, channel: 1 });
+      expect(() => intent("motionDetectionType", 2, c)).toThrow(/must be one of 5\/6/);
+    });
+
+    it("is absent without a description, and on a product whose bundle writes another param", () => {
+      const offered = (c: CommandContext) =>
+        propertiesOf(MOTION_MEMBERS, c).some((p) => p.name === "motionDetectionType" && p.writable);
+      const { c } = camera(HB2, { 1252: "0" });
+      expect(offered(c)).toBe(true);
+      expect(offered({ ...c, things: undefined })).toBe(false);
+      const standalone = { stationSerial: undefined, homeBaseAttached: false };
+      expect(offered({ ...c, ...standalone })).toBe(true);
+      const other = { ...standalone, model: "T8124R", things: { ...c.things!, productCode: "T8124R" } };
+      expect(intent("motionDetectionType", 6, { ...c, ...other }), "1298 there").toBeUndefined();
+      expect(offered({ ...c, ...other })).toBe(false);
+    });
   });
 
   describe("detection sub-switches (1719 / 2706)", () => {
