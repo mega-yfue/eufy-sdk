@@ -71,6 +71,7 @@ import { decodeFrame } from "./frame.js";
 import { renderFrame, setPayloadJson } from "./write-commands.js";
 import { onHostSubnet } from "./lan-ip.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
+import { requestReceiveBuffer } from "../receive-buffer.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import {
   CMD_DATABASE,
@@ -103,15 +104,6 @@ const LOOKUP_RETRY_MS = 1_000;
 const RELAY_AFTER_ACK_MS = 250;
 /** RLY_PKT copies sent per RLY_TO, as the vendor client sends them. */
 const RELAY_PACKET_COPIES = 4;
-/**
- * The receive buffer a session's socket asks the OS for.
- *
- * A station sends a keyframe as one burst, up to 161 video datagrams of 1074 bytes within 10 ms. The Linux
- * default buffer of 212992 bytes drops part of such a burst before the socket is read, and the frames those
- * datagrams belong to arrive incomplete. 4 MiB queues many
- * such bursts, so a keyframe survives the event loop being busy elsewhere for a moment.
- */
-const RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024;
 /**
  * How long a station is given to answer a lookup before the connection gives up on it and closes.
  *
@@ -737,31 +729,10 @@ export class P2PSession extends EventEmitter {
     return this.closed;
   }
 
-  /**
-   * Ask the OS for {@link RECEIVE_BUFFER_BYTES} on a bound socket, and log once per session when it grants
-   * less (debug) or refuses (warn).
-   *
-   * The request is made here rather than through `createSocket`'s `recvBufferSize`: Node applies that option
-   * inside the bind callback, where a refusal is thrown out of reach of this session and ends the process.
-   */
+  /** {@link requestReceiveBuffer} on a bound socket, reporting a lower grant or a refusal once per session. */
   private requestReceiveBuffer(socket: dgram.Socket): void {
-    let granted: number;
-    try {
-      socket.setRecvBufferSize(RECEIVE_BUFFER_BYTES);
-      granted = socket.getRecvBufferSize();
-    } catch {
-      granted = 0;
-    }
-    if (granted >= RECEIVE_BUFFER_BYTES || this.receiveBufferReported) return;
-    this.receiveBufferReported = true;
-    const [level, outcome] =
-      granted > 0 ? (["debug", ` (granted ${granted})`] as const) : (["warn", " (request refused)"] as const);
-    this.logger[level](
-      `[p2p] ${this.cfg.stationSn} UDP receive buffer below the ${RECEIVE_BUFFER_BYTES} bytes requested` +
-        outcome +
-        `; live video can lose keyframes. Raise the OS limit (net.core.rmem_max on Linux, ` +
-        `kern.ipc.maxsockbuf on BSD) to at least ${RECEIVE_BUFFER_BYTES}.`,
-    );
+    const logger = this.receiveBufferReported ? noopLogger : this.logger;
+    if (!requestReceiveBuffer(socket, `[p2p] ${this.cfg.stationSn}`, logger)) this.receiveBufferReported = true;
   }
 
   /**
