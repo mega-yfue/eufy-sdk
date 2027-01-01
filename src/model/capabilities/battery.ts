@@ -225,13 +225,13 @@ function cellGated<T extends Members>(members: T): T {
 
 /**
  * False once the device resolved to the `sensor` codec. A contact / motion / entry sensor proves
- * `battery` from the level param (1101) just like a camera, but on a sensor 1101 is a NON-CELL sentinel,
- * not a fuel gauge — the field reports a fixed 0/30/32/33 cluster across every unit, not a varying charge
- * — and the sensor has none of the rest of this surface (no charge source or solar, no camera
- * working/recording mode, no cell health/temperature). A sensor's real battery is a BOOLEAN low-power
- * flag on its own param (`entrySensorBatState` 1552 / `motionSensorBatState` 1601), which every
- * sensor gets (`batteryLow`); the level only where {@link sensorHasLevel}. Keyed on the CODEC, not a model list, so
- * the whole family is covered the moment it resolves. Fails open — a record
+ * `battery` from the level param (1101) just like a camera, but where its description lists
+ * `battery_low_threshold` or no `battery_value`, 1101 is a fixed NON-CELL sentinel, not a varying charge
+ * (see {@link sensorHasLevel}). A sensor also has none of the rest of this surface (no charge source or
+ * solar, no camera working/recording mode, no cell health/temperature). Every sensor gets its BOOLEAN
+ * low-power flag from its own param (`entrySensorBatState` 1552 / `motionSensorBatState` 1601,
+ * `batteryLow`). Keyed on the CODEC, not a model list, so the whole family is covered the moment it
+ * resolves. Fails open — a record
  * with no resolved codec still publishes, the same safe direction as {@link hasCell}.
  */
 const notSensor = (ctx: AvailabilityContext): boolean => ctx.codec !== "sensor";
