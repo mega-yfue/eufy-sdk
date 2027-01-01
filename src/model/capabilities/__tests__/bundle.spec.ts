@@ -1198,6 +1198,15 @@ describe("the regenerated data's forms", () => {
     expect(read({ count: 1, schedules: { loop: 0 } })).toBe('{"count":1,"schedules":{"loop":0}}');
   });
 
+  it("reads a vacuum data point past the varint length the bundle skips: 167 at total.cleanCount", () => {
+    const read = (hex: string) =>
+      thingRead("ecl_clean_statistics_total_clean_count", ctx("T2070"), (p) =>
+        p === 167 ? Buffer.from(hex, "hex").toString("base64") : undefined,
+      );
+    expect(read("04" + "1202" + "1807")).toBe("7");
+    expect(read("00"), "no total, none read").toBeUndefined();
+  });
+
   it("reads a mower data point as its message's toObject: 160 at passwd.value, 180 whole", () => {
     const read = (id: string, param: number, hex: string) =>
       thingRead(id, ctx("T2880"), (p) => (p === param ? Buffer.from(hex, "hex").toString("base64") : undefined));

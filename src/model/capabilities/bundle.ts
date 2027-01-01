@@ -128,7 +128,14 @@ interface BundleRead {
    * `path` (`.`-joined keys, `k=v` the list element whose `k` is `v`; none the whole report, an object as JSON),
    * then `map`, else as is.
    */
-  field?: { param: number; path?: string; message?: Messages; map?: Readonly<Record<string, string>> };
+  field?: {
+    param: number;
+    path?: string;
+    message?: Messages;
+    /** The protobuf follows a varint length the bundle skips unchecked (`hexStringToUint8Array(hex, true)`), as a vacuum data point holds it. */
+    delimited?: true;
+    map?: Readonly<Record<string, string>>;
+  };
   /** A base64 report read as its UTF-8 text ({@link textOf}), through the named `transform` ({@link TRANSFORMS}). */
   text?: { param: number; asIs?: true; transform?: string };
   /** A `getStatus` state table: the value of the last `[value, condition]` whose condition holds (`holds`). */
@@ -897,8 +904,11 @@ const valueOn = (read: BundleRead, param: number, raw: string, other: RawOf = ()
   if (q !== undefined) return keyed(read.quality!.map[q] ?? read.quality!.map.default);
   if (read.text?.param === param) return textOf(read.text, raw);
   if (read.field?.param === param) {
-    const { path, message } = read.field;
-    const from = message ? toObject(message, Buffer.from(raw === "AA==" ? "" : raw, "base64")) : decoded(raw);
+    const { path, message, delimited } = read.field;
+    const bytes = Buffer.from(raw === "AA==" ? "" : raw, "base64");
+    const from = message
+      ? toObject(message, delimited ? bytes.subarray(varintAt(bytes, 0)?.[1] ?? 0) : bytes)
+      : decoded(raw);
     const v = (path?.split(".") ?? []).reduce<unknown>((o, k) => {
       const [key, is] = k.split("=");
       return is !== undefined && Array.isArray(o) ? o.find((e) => objectOf(e)?.[key!] === is) : objectOf(o)?.[k];
