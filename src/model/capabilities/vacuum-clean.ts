@@ -1713,8 +1713,8 @@ export const VACUUM_CLEAN_MEMBERS = {
     description:
       "High-level activity from WorkStatus (DP 153 work status, Raw protobuf). Reads the state field, " +
       "then the sub-messages that separate cleaning from paused and from a mop cycle on the dock. On the " +
-      "Tuya clean line, the WorkStatus state and cleaning sub-state the product's bundle builds from DP 15, " +
-      "5, 106, 122 and the others its getStatus table names.",
+      "Tuya clean line, where the product's bundle states its ecl_status_state table, the WorkStatus state " +
+      "and cleaning sub-state that bundle builds from DP 15, 5, 106, 122 and the others its getStatus table names.",
   },
   /**
    * The robot's own speaker loudness — its spoken prompts and chimes, nothing to do with suction noise.
