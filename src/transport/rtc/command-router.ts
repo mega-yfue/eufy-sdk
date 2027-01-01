@@ -2,7 +2,7 @@
  * RTC command router: drives a station the vendor app connects natively over the app's own RTC client.
  *
  * One {@link RtcSignalClient} per station, logged in on first use and kept, as the app keeps one client per hub, and
- * one more per camera being watched with {@link RtcCommandRouterDeps.sessionPerCamera}.
+ * one more per camera view being watched with {@link RtcCommandRouterDeps.sessionPerCamera}.
  * Commands ride the PRIV1 call's KCP data channel ({@link priv1}), placed on the first command; a live view places a
  * PM call of its own ({@link pmIce}, {@link RtcPmLiveStream}). Both seal under the station's one
  * {@link RtcCommandCounter}.
@@ -22,7 +22,8 @@
  * One live view per station, as the app plays one: a second camera is refused while the first one's view has consumers.
  * With {@link RtcCommandRouterDeps.sessionPerCamera} each attached camera's view runs on a client of its own instead,
  * filed under {@link mediaKeyOf} as the P2P router files a camera's own connection, with its own login, app id and data
- * channel, closed when the view ends. A station can end a client's running view when that client starts another.
+ * channel, closed when the view ends. A station can end a client's running view when that client starts another. Each
+ * lens of a camera and its lens page count as views of their own there, so they stream side by side.
  */
 import { createECDH, createHash, randomInt } from "node:crypto";
 import { once } from "node:events";
@@ -132,7 +133,7 @@ export interface RtcCommandRouterDeps {
   onFrame?: (stationSn: string, frame: P2PFrame) => void;
   /** The native layers, replaceable in a spec. */
   layers?: { signal?: (o: RtcSignalOptions) => RtcSignalClient; priv1?: typeof priv1; pmIce?: typeof pmIce };
-  /** Camera wall: one live view per camera rather than per station, each on a client of its own. */
+  /** Camera wall: one live view per camera and lens rather than per station, each on a client of its own. */
   sessionPerCamera?: boolean;
 }
 
@@ -449,28 +450,47 @@ export class RtcCommandRouter {
 
   /** Live view, a readable feed, fragmented recording and a live still of a camera over a PM call. A bounded clip has no wire here. */
   mediaProviderFor(route: RtcLiveRoute): MediaProvider {
-    const own = this.deps.sessionPerCamera && route.attached;
-    const key = own ? mediaKeyOf(route.stationSn, route.channel) : route.stationSn;
+    const keyOf = (view?: number) =>
+      this.deps.sessionPerCamera && route.attached ? mediaKeyOf(route.stationSn, route.channel, view) : route.stationSn;
     return {
       live: (opts) =>
-        this.withLiveSource(route, key, opts ?? {}, (source) => attachUnlessAborted(source, opts?.signal)),
+        this.withLiveSource(route, keyOf(opts?.view), opts ?? {}, (source) =>
+          attachUnlessAborted(source, opts?.signal),
+        ),
       openReadable: (opts) =>
-        this.withLiveSource(route, key, opts ?? {}, (source) =>
+        this.withLiveSource(route, keyOf(opts?.view), opts ?? {}, (source) =>
           openReadableFromConsumer(attachUnlessAborted(source, opts?.signal), opts),
         ),
       snapshotLive: (opts) =>
-        this.withLiveSource(route, key, opts ?? {}, (source) =>
+        this.withLiveSource(route, keyOf(opts?.view), opts ?? {}, (source) =>
           captureSnapshotFromShared(source, { ...opts, logger: this.deps.logger, ffmpegPath: this.deps.ffmpegPath }),
         ).catch((e: unknown) => {
           if (!(e instanceof StationStreamBusyError)) throw e;
           throw new LiveSnapshotUnavailableError("source-failed", e.message, { cause: e });
         }),
-      recordFragments: (opts) => this.recordFragments(route, key, opts ?? {}),
+      recordFragments: (opts) => this.recordFragments(route, keyOf(opts?.view), opts ?? {}),
       record: async () => {
         throw new Error(`record is not available for ${route.cameraSn} over RTC`);
       },
-      ...(route.live?.talkStart && { talkback: (opts) => this.openTalkback(route, key, opts ?? {}) }),
+      ...(route.live?.talkStart && {
+        talkback: (opts) =>
+          this.openTalkback(
+            route,
+            opts?.view === undefined ? (this.joinableKey(route) ?? keyOf()) : keyOf(opts.view),
+            opts ?? {},
+          ),
+      }),
     };
+  }
+
+  /**
+   * The key of the camera's own client a talkback without a view joins: the last one opened whose view has readers,
+   * else the last one opened, which may still be logging in.
+   */
+  private joinableKey(route: RtcLiveRoute): string | undefined {
+    const camera = mediaKeyOf(route.stationSn, route.channel);
+    const own = [...this.stations.keys()].filter((key) => key === camera || key.startsWith(`${camera}:`));
+    return own.findLast((key) => this.lives.get(key)?.source.consumerCount) ?? own.at(-1);
   }
 
   /** A fragmented recording off the live view, whose client stays held until the recording has attached. */
