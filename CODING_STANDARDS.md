@@ -40,7 +40,7 @@ pull request.
 
 - **TypeScript** (strict), `module`/`moduleResolution` **nodenext**, `"type": "module"` → **ESM emit**
   (explicit `.js` import specifiers), target ES2024, `dist/` output. No framework.
-- **Node.js ≥ 24.5.0** required (see `.nvmrc`), not just recommended.
+- **Node.js 22.20+, 24.5+ or 26** required (`engines`), not just recommended. Development runs the `.nvmrc` version.
 - Runtime deps: **mqtt, protobufjs** — that's all. HTTP is native `fetch`, hashing and ciphers
   are `node:crypto`, 64-bit integers are `BigInt`, the RTC transport's ICE/SRTP/KCP are `node:dgram` and
   `node:crypto`.
