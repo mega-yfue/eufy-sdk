@@ -1,12 +1,13 @@
 /**
- * V1 `eufysecurity:` push-thumbnail decoder.
+ * V1 `eufysecurity:` and v2 `v2_eufysecurity:` push-thumbnail decoder.
  *
- * Wire format: `eufysecurity:<SERIAL(16)>:<CODE(10)>:<DATA>`. V1 encrypts the first 256 bytes of
- * `DATA` with AES-128-ECB and leaves the remaining JPEG bytes in plaintext. The key is derived from
- * the camera serial, station `p2p_did`, and per-image code.
+ * Wire formats: `eufysecurity:<SERIAL(16)>:<CODE(10)>:<DATA>`, and
+ * `v2_eufysecurity:<SERIAL(16)>:<CODE(10)>:<NONCE(12)>:<TAG(16)>:<DATA>`. Both encrypt the first 256 bytes
+ * of `DATA` and leave the remaining JPEG bytes in plaintext, under a key derived from the camera serial,
+ * station `p2p_did`, and per-image code: v1 with AES-128-ECB and the first 16 characters of
+ * {@link getImageKey}, v2 with AES-256-GCM, all 32 characters and the AAD `eufy security`.
  */
 import { createDecipheriv, createHash } from "node:crypto";
-import { decodeImageV2, isV2Image } from "./decodeImageV2.js";
 
 export const V1_PREFIX = "eufysecurity";
 
@@ -49,24 +50,19 @@ export function getImageSeed(p2pDid: string, code: string): string {
   return md5(`${prefix}${nCode}`).toUpperCase();
 }
 
-/** Derive the AES-128-ECB key for a v1 thumbnail: SHA-256 over the base code + seed, rotated by a hash byte. */
+/** Derive the image key, 32 hex characters: SHA-256 over the base code + seed, rotated by a hash byte. */
 export function getImageKey(serialNumber: string, p2pDid: string, code: string): string {
   const baseCode = getImageBaseCode(serialNumber, p2pDid);
   const seed = getImageSeed(p2pDid, code);
   const hashBytes = [...Buffer.from(sha256(`01${baseCode}${seed}`), "hex")];
-  const startByte = hashBytes[10];
   for (let i = 0; i < 32; i++) {
     const byte = hashBytes[i];
-    let fixed_byte = startByte;
-    if (i < 31) fixed_byte = hashBytes[i + 1];
-    if (i === 31 || (i & 1) !== 0) {
-      hashBytes[10] = fixed_byte;
-      if (126 < byte || 126 < hashBytes[10]) {
-        if (byte < hashBytes[10] || byte - hashBytes[10] === 0) hashBytes[i] = hashBytes[10] - byte;
-        else hashBytes[i] = byte - hashBytes[10];
-      }
-    } else if (byte < 125 || fixed_byte < 125) {
-      hashBytes[i] = fixed_byte + byte;
+    // The last step pairs with byte 10 as step 10 left it, a byte.
+    const next = i < 31 ? hashBytes[i + 1] : hashBytes[10] & 0xff;
+    if ((i & 1) !== 0) {
+      if (126 < byte || 126 < next) hashBytes[i] = Math.abs(byte - next);
+    } else if (byte < 125 || next < 125) {
+      hashBytes[i] = next + byte;
     }
   }
   return Buffer.from(hashBytes.slice(16)).toString("hex").toUpperCase();
@@ -101,9 +97,33 @@ export function decodeImageV1(data: Buffer, p2pDid: string): Buffer | null {
   return otherData;
 }
 
-/** Decode a recognized v1 (device-key) or v2 (keyless) wrapper; leave other media unchanged. */
+const V2_PREFIX = "v2_eufysecurity:";
+
+/** True if the blob is a `v2_eufysecurity:` image. */
+export function isV2Image(data: Buffer): boolean {
+  return data.subarray(0, V2_PREFIX.length).toString("latin1") === V2_PREFIX;
+}
+
+/**
+ * Decode a v2 `v2_eufysecurity:` blob to a plain JPEG buffer using the station's `p2p_did`, or null if the blob
+ * isn't v2. Throws when the GCM tag does not verify, the image is then sealed under another key.
+ */
+export function decodeImageV2(data: Buffer, p2pDid: string): Buffer | null {
+  if (!isV2Image(data)) return null;
+  const serialNumber = data.subarray(16, 32).toString("latin1");
+  const code = data.subarray(33, 43).toString("latin1");
+  const otherData = Buffer.from(data.subarray(74));
+  const key = Buffer.from(getImageKey(serialNumber, p2pDid, code), "utf-8");
+  const cipher = createDecipheriv("aes-256-gcm", key, data.subarray(44, 56), { authTagLength: 16 });
+  cipher.setAAD(Buffer.from("eufy security"));
+  cipher.setAuthTag(data.subarray(57, 73));
+  const decrypted = Buffer.concat([cipher.update(otherData.subarray(0, 256)), cipher.final()]);
+  decrypted.copy(otherData, 0);
+  return otherData;
+}
+
+/** Decode a recognized v1 or v2 wrapper with the station's `p2p_did`; leave other media unchanged. */
 export function normalizePushImage(data: Buffer, p2pDid?: string): Buffer {
-  if (isV2Image(data)) return decodeImageV2(data) ?? data;
-  if (!p2pDid || !isV1Image(data)) return data;
-  return decodeImageV1(data, p2pDid) ?? data;
+  if (!p2pDid) return data;
+  return (isV2Image(data) ? decodeImageV2(data, p2pDid) : decodeImageV1(data, p2pDid)) ?? data;
 }

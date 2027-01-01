@@ -1,5 +1,13 @@
 import { createCipheriv } from "node:crypto";
-import { decodeImageV1, isV1Image, getIdSuffix, getImageKey, normalizePushImage, V1_PREFIX } from "../decodeImageV1.js";
+import {
+  decodeImageV1,
+  decodeImageV2,
+  isV1Image,
+  getIdSuffix,
+  getImageKey,
+  normalizePushImage,
+  V1_PREFIX,
+} from "../decodeImageV1.js";
 
 /** A synthetic v1 wrapper with the production-verified framing and key derivation. */
 const SERIAL = "T8010P1234567890";
@@ -47,15 +55,34 @@ describe("decodeImageV1 (legacy eufysecurity)", () => {
 
   it("normalizes v1 and leaves unsupported media unchanged", () => {
     const blob = makeV1Blob(original);
-    const unsupported = Buffer.from("v2_eufysecurity:x");
+    const unsupported = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
 
     expect(normalizePushImage(blob, P2P_DID)).toEqual(original);
     expect(normalizePushImage(blob)).toBe(blob);
     expect(normalizePushImage(unsupported, P2P_DID)).toBe(unsupported);
   });
 
-  it("key derivation is deterministic for the same inputs", () => {
-    expect(getImageKey(SERIAL, P2P_DID, CODE)).toBe(getImageKey(SERIAL, P2P_DID, CODE));
+  it("derives all 32 key characters, the last step pairing with byte 10 as step 10 left it", () => {
+    expect(getImageKey(SERIAL, P2P_DID, CODE)).toBe("3F27BEB02C420A1C9299A749F350C1C1");
+  });
+
+  it("opens a v2 blob with AES-256-GCM over the first 256 data bytes, and refuses a wrong key", () => {
+    const key = Buffer.from(getImageKey(SERIAL, P2P_DID, CODE), "utf-8");
+    const nonce = Buffer.alloc(12, 7);
+    const cipher = createCipheriv("aes-256-gcm", key, nonce).setAAD(Buffer.from("eufy security"));
+    const head = Buffer.concat([cipher.update(original.subarray(0, 256)), cipher.final()]);
+    const frame = `v2_eufysecurity:${SERIAL}:${CODE}:`;
+    const blob = Buffer.concat([
+      Buffer.from(frame),
+      nonce,
+      Buffer.from(":"),
+      cipher.getAuthTag(),
+      Buffer.from(":"),
+      head,
+      original.subarray(256),
+    ]);
+    expect(normalizePushImage(blob, P2P_DID)).toEqual(original);
+    expect(() => decodeImageV2(blob, "ABCDEF-654321-ABCDE")).toThrow();
   });
 
   it.each([
