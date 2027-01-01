@@ -34,6 +34,9 @@ const AUDIO_PT = 111;
 const TALK_PT = 103;
 /** How many audio payloads {@link RtcPmLiveStream} describes at debug per stream. */
 const AUDIO_LOG_PACKETS = 20;
+/** How often a T8N00 is told the bandwidth it can send at, and its RTCP REMB: 156250 << 6 (10 Mbit/s), SSRC 0. */
+const REMB_MS = 200;
+const REMB = Buffer.from("8fce0005000000000000000052454d42011a625a00000000", "hex");
 /** How far in ms a live-stream trailer timestamp may lie ahead of the clock: 100 years of 365.25 days. */
 const TRAILER_AHEAD = 3155760000000n;
 
@@ -234,6 +237,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private talkSeq?: number;
   private talkTs?: number;
   private connectTimer?: NodeJS.Timeout;
+  private rembTimer?: NodeJS.Timeout;
   private readonly onConnected = () => {
     clearTimeout(this.connectTimer);
     const waitedMs = Date.now() - this.startedAt;
@@ -308,7 +312,22 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     this.emit("stop");
   }
 
+  /**
+   * Report the bandwidth to a T8N00 until the view ends, as a WebRTC receiver does. Without it the recorder sends
+   * the first packets of its first keyframe and drops the rest, and the picture waits for the next keyframe.
+   */
+  private reportBandwidth(): void {
+    clearInterval(this.rembTimer);
+    if (!this.opts.stationSn.startsWith("T8N00")) return;
+    const report = Buffer.from(REMB);
+    report.writeUInt32BE(this.call.audio >>> 0, 4);
+    const send = () => (this.running && !this.closed ? this.agent.write(report) : clearInterval(this.rembTimer));
+    this.rembTimer = setInterval(send, REMB_MS);
+    send();
+  }
+
   private async sendStart(): Promise<void> {
+    this.reportBandwidth();
     if ((await this.command(this.startCommand!)) || !this.running) return;
     const why = this.refusal === undefined ? "not answered" : `refused (${this.refusal})`;
     this.fail(new Error(`rtc pm live: start ${why}`));

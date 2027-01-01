@@ -160,6 +160,43 @@ describe("RtcPmLiveStream", () => {
     return { agent, s, errors, frames };
   }
 
+  it("reports 10 Mbit/s to a T8N00 from its connection until the view ends", () => {
+    const agent = fakeAgent();
+    const opts = {
+      ...WAIT,
+      stationSn: "T8N00P0000000000",
+      call: CALL,
+      gcm: true,
+      cmdGcm: true,
+      start: START,
+      stop: STOP,
+    };
+    const s = new RtcPmLiveStream(agent, opts);
+    const reports = () => agent.write.mock.calls.flatMap(([p]) => (p[1] === 206 ? [p.toString("hex")] : []));
+    s.start();
+    vi.advanceTimersByTime(1000);
+    expect(reports()).toEqual([]);
+    agent.connected = true;
+    agent.emit("connected");
+    // REMB (RFC 4585 PSFB, FMT 15) from the audio SSRC: one SSRC entry of 0, 156250 << 6 bit/s.
+    const remb = "8fce0005" + "11223344" + "00000000" + "52454d42" + "011a625a" + "00000000";
+    expect(reports()).toEqual([remb]);
+    expect(agent.write.mock.calls[0]![0][1]).toBe(206);
+    vi.advanceTimersByTime(600);
+    expect(reports()).toEqual([remb, remb, remb, remb]);
+    s.stop();
+    vi.advanceTimersByTime(1000);
+    expect(reports()).toHaveLength(4);
+  });
+
+  it("reports no bandwidth to another station", () => {
+    const { agent, s } = stream();
+    s.start();
+    agent.emit("connected");
+    vi.advanceTimersByTime(600);
+    expect(agent.write.mock.calls.some(([p]) => p[1] === 206)).toBe(false);
+  });
+
   it("sends the start once ICE connects, as a plain RTCP APP `ANKE` frame of a sealed 1350", () => {
     const { agent, s } = stream();
     s.start();
