@@ -126,6 +126,8 @@ export interface EventMapping {
   match: number | [number, number];
   /** The semantic SDK event name to emit (e.g. `"motion"`, `"doorbellPress"`, `"lockState"`). */
   emit: string;
+  /** For a push id whose meaning the rest of the body decides: the mapping applies only where this holds. */
+  when?(body: Record<string, unknown>): boolean;
   /**
    * Static fields folded into the emitted event payload — lets several ids emit the same event
    * name with a discriminator (e.g. battery pushes 6/7/11 all → `batteryAlert` with
@@ -557,7 +559,7 @@ export interface CapabilityModule {
    *
    * `ff09Settings` exists as its own boundary because `GET_SETTINGS` is a request/reply query
    * (decrypt + parse + pick P2P-vs-MQTT), and neither `CommandSink` (write-only, `Promise<void>`) nor
-   * `MediaProvider.p2pQuery` (P2P-only, raw passthrough, no decrypt) fits it. A further `ff09` setting
+   * `MediaProvider.p2pQuery` (raw passthrough, no decrypt) fits it. A further `ff09` setting
    * needing a live read is one more method on {@link Ff09SettingsReader}; a genuinely different wire
    * family is its own provider, not another parameter bolted on next to this one.
    */

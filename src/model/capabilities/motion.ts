@@ -1,6 +1,14 @@
 import { asBool } from "../../core/util.js";
-import { CusPushEvent, DoorbellPushEvent, HB3PairedDevicePushEvent, IndoorPushEvent } from "../push-events.js";
+import {
+  CusPushEvent,
+  DoorbellPushEvent,
+  HB3PairedDevicePushEvent,
+  IndoorPushEvent,
+  OutOfViewPushEvent,
+  securityPushIs,
+} from "../push-events.js";
 import { describeDevice, setJson, setJsonRaw, setPayload, setScalar } from "./access.js";
+import { bundled, bundleEntry } from "./bundle.js";
 import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import { DeviceType } from "../device-types.js";
 import type {
@@ -14,7 +22,7 @@ import type {
   InboundSignal,
 } from "./types.js";
 import type { ParamValue } from "../types.js";
-import type { Command } from "../../core/contracts.js";
+import { reflectCommand, type Command } from "../../core/contracts.js";
 
 /**
  * The P2P **feature-command ids** this motion capability drives. Capability-owned wire vocabulary
@@ -86,6 +94,11 @@ export const MOTION_CMD = {
    */
   AI_DETECT_TYPE: 1298,
   /**
+   * Humans only or all motions, one value for the camera (app `CMD_DEV_PUSHMSG_MODE`): `0` and `2` on the wire.
+   * The coarse counterpart of {@link AI_DETECT_TYPE}, for a camera whose settings bundle has no per-type choice.
+   */
+  DETECTION_TYPE: 1252,
+  /**
    * Notification **snooze** — temporarily silence motion/detection notifications for N seconds. A
    * **bare JSON frame, NOT a `1350`/`1700`
    * envelope** — outer P2P cmd IS `1271` itself, plaintext exactly `{account_id,...}` (see
@@ -154,6 +167,11 @@ export const AiDetectType = {
   humanDetection: 0x2,
   vehicle: 0x4,
   pet: 0x8,
+  /**
+   * Motion the camera does not classify: the app's "All motions" detection type sets it, "Humans only" clears it.
+   * The product bundles' `detection_type_set` reads it as its own option, beside human, vehicle and pet.
+   */
+  otherMotions: 0x8000,
 } as const;
 
 /**
@@ -334,6 +352,7 @@ export interface AiDetectFlags {
   humanDetection?: boolean;
   vehicle?: boolean;
   pet?: boolean;
+  otherMotions?: boolean;
 }
 
 /** Encode named detection types → the `ai_detect_type` bitmask (always includes the enabled base). */
@@ -343,6 +362,7 @@ export function encodeAiDetectType(flags: AiDetectFlags): number {
   if (flags.humanDetection) v |= AiDetectType.humanDetection;
   if (flags.vehicle) v |= AiDetectType.vehicle;
   if (flags.pet) v |= AiDetectType.pet;
+  if (flags.otherMotions) v |= AiDetectType.otherMotions;
   return v;
 }
 
@@ -353,6 +373,7 @@ export function decodeAiDetectType(value: number): AiDetectFlags {
     humanDetection: !!(value & AiDetectType.humanDetection),
     vehicle: !!(value & AiDetectType.vehicle),
     pet: !!(value & AiDetectType.pet),
+    otherMotions: !!(value & AiDetectType.otherMotions),
   };
 }
 
@@ -488,6 +509,18 @@ export function decodeRadarWdSwitch(raw: unknown): boolean | undefined {
   return asBool(s);
 }
 
+/** `detection_type_set` as each product's settings bundle writes and reads it. */
+const DETECTION_TYPE = bundled(["detection_type_set"], MOTION_CMD.DETECTION_TYPE, true);
+
+/**
+ * Where the product's bundle writes `detection_type_set` on {@link MOTION_CMD.DETECTION_TYPE}. The same
+ * identifier is the per-type choice of {@link MOTION_CMD.AI_DETECT_TYPE} on another station or product.
+ */
+function writesDetectionType(ctx: AvailabilityContext): boolean {
+  const frames = Object.values(bundleEntry("detection_type_set", ctx)?.write ?? {});
+  return DETECTION_TYPE.available(ctx) && frames.every((f) => f.cmd === MOTION_CMD.DETECTION_TYPE);
+}
+
 /**
  * `motion` — PIR / motion detection. `motionDetection` (1011), `motionSensitivity` (see
  * `MOTION_CMD.MOTION_SENSITIVITY`), and `snoozeTime` (see `MOTION_CMD.SNOOZE_TIME`) are
@@ -553,24 +586,45 @@ export const MOTION_MEMBERS = {
    * value (1) — NOT this bitmask, so 1298 is the read/write id.
    *
    * The value arrives in two shapes, both read by the app's 1298 parser: a bare bitmask, or a JSON
-   * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}).
+   * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}). A successful
+   * write leaves the bare bitmask on 1298, as the app records it.
+   *
+   * Offered once the device reports 1298.
    */
   aiDetectType: {
     param: MOTION_CMD.AI_DETECT_TYPE,
     type: "string",
+    available: (ctx: AvailabilityContext) => ctx.paramIds?.has(MOTION_CMD.AI_DETECT_TYPE) === true,
     decode: decodeAiDetectTypeParam,
     decodedKind: "bitfield",
     description:
       "AI detection type bitmask — which classes trigger detection: " +
       "0x30000 = enabled base, bit0 = human recognition, bit1 = human detection, bit2 = " +
-      "vehicle, bit3 = pet (see AiDetectType / encodeAiDetectType). Write: " +
+      "vehicle, bit3 = pet, 0x8000 = all other motions (see AiDetectType / encodeAiDetectType). Write: " +
       "1350 SET_PAYLOAD, {ai_detect_type, channel}.",
     write: (v, ctx) => {
       requireFamily("aiDetectType", ctx, "camera");
       const n = Number(v);
       if (!Number.isInteger(n) || n < 0) return undefined;
-      return setPayload(MOTION_CMD.AI_DETECT_TYPE, { ai_detect_type: n, channel: ctx.channel }, ctx, 0, 0);
+      return reflectCommand(
+        setPayload(MOTION_CMD.AI_DETECT_TYPE, { ai_detect_type: n, channel: ctx.channel }, ctx, 0, 0),
+        { param: MOTION_CMD.AI_DETECT_TYPE, raw: String(n) },
+      );
     },
+  },
+  /**
+   * Which motions count, as the app's own value: humans only, or all motions. Read and written on 1252 alone, so
+   * the bundle's other params for the identifier stay with {@link MOTION_MEMBERS.aiDetectType}.
+   */
+  motionDetectionType: {
+    type: "enum",
+    kind: "scalar",
+    ...DETECTION_TYPE,
+    available: writesDetectionType,
+    readAliases: [],
+    description:
+      "Which motions trigger a detection, humans only or all motions, as the app's own value for the product " +
+      "(its description names each), written and read as the product's settings bundle does (param 1252).",
   },
   /**
    * The raw sensitivity a solo camera REPORTS — and only reports: its scale writes to
@@ -777,7 +831,8 @@ export const MOTION: CapabilityModule = {
   /**
    * Inbound FCM motion pushes → `"motion"`: 3101 is camera-family AI motion
    * (`DoorbellPushEvent`/`IndoorPushEvent.MOTION_DETECTION`), 14 is a standalone PIR motion sensor
-   * (`CusPushEvent.MOTION_SENSOR_PIR`).
+   * (`CusPushEvent.MOTION_SENSOR_PIR`), and 1 is the detection push of cameras that send no 3xxx id
+   * (`CusPushEvent.SECURITY`), which {@link securityPushIs} tells apart: a vehicle, an animal, a person or plain motion.
    *
    * Inbound detection pushes. Each kind gets its OWN event name rather than one `motion` event with a
    * discriminator: they are separate detections, the same shape the existing pet/package events follow.
@@ -787,9 +842,35 @@ export const MOTION: CapabilityModule = {
    */
   events: [
     { source: "push", match: DoorbellPushEvent.MOTION_DETECTION, emit: "motion" },
+    { source: "push", match: CusPushEvent.SECURITY, when: securityPushIs("motion"), emit: "motion" },
+    {
+      source: "push",
+      match: CusPushEvent.SECURITY,
+      when: securityPushIs("animal"),
+      emit: "petDetection",
+      claim: CAMERA_AI_CLAIM,
+    },
+    {
+      source: "push",
+      match: CusPushEvent.SECURITY,
+      when: securityPushIs("vehicle"),
+      emit: "vehicleDetected",
+      claim: VEHICLE_CLAIM,
+    },
     { source: "push", match: CusPushEvent.MOTION_SENSOR_PIR, emit: "motion" },
+    {
+      source: "push",
+      match: [OutOfViewPushEvent.OUT_OF_VIEW_MOTION_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_MOTION_RIGHT],
+      emit: "motion",
+    },
     { source: "push", match: IndoorPushEvent.PET_DETECTION, emit: "petDetection", claim: CAMERA_AI_CLAIM },
     { source: "push", match: DoorbellPushEvent.VEHICLE_DETECTION, emit: "vehicleDetected", claim: VEHICLE_CLAIM },
+    {
+      source: "push",
+      match: [OutOfViewPushEvent.OUT_OF_VIEW_VEHICLE_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_VEHICLE_RIGHT],
+      emit: "vehicleDetected",
+      claim: VEHICLE_CLAIM,
+    },
     { source: "push", match: HB3PairedDevicePushEvent.DOG_DETECTION, emit: "dogDetected", claim: DOG_CLAIM },
     {
       source: "push",

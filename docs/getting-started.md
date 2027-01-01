@@ -10,8 +10,8 @@ your own account.
 
 ## Requirements
 
-- **Node.js ≥ 24.5.0** — the client uses `node --env-file` and native fetch-era APIs, and needs the
-  OpenSSL 3.5.1 that 24.5.0 bundles to decode E2E camera video. See `.nvmrc`.
+- **Node.js 22.20+, 24.5+ or 26** — the client uses `node --env-file` and native fetch-era APIs, and
+  decoding E2E camera video needs an OpenSSL with implicit RSA rejection, which those releases bundle.
 - **Runtime dependencies — two:** `mqtt` and `protobufjs`. Everything else is Node built-ins (`fetch`,
   `node:crypto`, `BigInt`). A v2 push thumbnail is reconstructed synchronously, so it blocks the Node.js
   event loop while it runs — but no frame is decoded or re-encoded: the frame geometry and the contrast
@@ -74,8 +74,8 @@ Notes:
 - **Captcha** triggers after repeated failed logins on an untrusted device; the result carries a PNG
   `image` data URL. Solve and call `solveCaptcha(answer)`.
 - **Persistence:** with a `store`, the token + session key are saved and reused — later runs skip
-  straight to ready (no re-login / 2FA). A stored session is reused only under the `countryCode` it
-  was logged in with; a changed `countryCode` logs in again.
+  straight to ready (no re-login / 2FA). A stored session is reused only under the `email` and
+  `countryCode` it was logged in with; a change to either logs in again.
 - **A rejected token recovers itself.** A stored session can be invalidated while you are not using it —
   it expires, or another login on the same account displaces it. `login()` resolving `ok` from the store
   says a session was _restored_, not that the cloud still honours it; the first call that uses it finds

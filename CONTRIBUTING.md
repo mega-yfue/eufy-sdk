@@ -15,7 +15,7 @@ Contributions are provided under that same license (inbound = outbound).
 ## Setup
 
 ```bash
-nvm use                 # Node 24.24.0 (see .nvmrc) — required, not just recommended
+nvm use                 # Node 24.24.0 (see .nvmrc); the SDK runs on 22.20+, 24.5+ or 26
 npm install
 npm run build           # tsc → dist/ (ESM)
 npm test                # vitest (offline, synthetic fixtures)
@@ -41,7 +41,10 @@ npm run verify
 
 It chains, in CI order: `format:check` → `typecheck` → the guards → `build` → the `.d.ts` seal guard →
 an ESM load smoke test → `check:snippets` → `typecheck:examples` → `test`. A green `npm test` alone is
-**not** the bar. `.github/workflows/ci.yml` invokes the same script, so green `verify` means green CI.
+**not** the bar. `.github/workflows/ci.yml` invokes the same script, so green `verify` means green CI
+on the `.nvmrc` Node. CI also runs `build`, `check:esm` and `test` on 22.20.0 and 26.0.0, the floors of
+the other lines `engines` admits: the crypto specs there catch a Node whose `node:crypto` cannot open a
+camera's keyframe or seal a login, which a build alone never shows.
 
 Individual pieces if you need them: `npm run guard:decorrelation`, `npm run guard:lines`,
 `npm run guard:docrefs`, `npm run guard:consumer-agnostic`, `npm run guard:capability-ownership`,
@@ -120,6 +123,20 @@ into `main` — they are for trying something out, not for staging a release.
 
 Dependabot is the one exemption from the branch rule; its target branch is static configuration and
 cannot follow whichever beta is open.
+
+### The version of a build from source
+
+The published version comes from the ref, not from `package.json`. The publish workflow takes the base
+version from the branch name (`beta-1.2.0` → `1.2.0-beta.N`, N continuing from the registry) and applies
+it on the runner only; nothing is committed back. So `package.json` never carries the `-beta.N` suffix: on
+a beta branch it holds the last stable version or, after the bump described under
+[Releasing](#releasing), the upcoming one, and a package built from git reports that version.
+
+To identify a build from git, report the branch and the commit (`git rev-parse --short HEAD`). A
+packager that needs a version string can use the branch's base with the commit as build metadata, e.g.
+`1.2.0-dev+abc1234`. Each merged pull request gets a "Released in `X.Y.Z-beta.N`." comment, which maps
+its commit to the first npm beta that carries it. For the exact commit a beta was built from, run
+`npm view @mega-yfue/eufy-sdk@<version> gitHead`.
 
 ## Releasing
 

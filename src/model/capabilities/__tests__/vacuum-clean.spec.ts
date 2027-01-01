@@ -47,6 +47,7 @@ import { Device } from "../../device.js";
 import { thingWrite } from "../bundle.js";
 import { cleanVerb } from "../clean-verb.js";
 import type { MemberDeps } from "../members.js";
+import type { ThingDescription } from "../thing-description.js";
 import { AIOT_ROBOTS } from "./aiot-robots.js";
 import { ALL_FUNCTIONS, describing } from "./clean-functions.js";
 import { bind } from "./bind.js";
@@ -554,6 +555,12 @@ describe("decodeConsumableHours (ConsumableRuntime parts)", () => {
     expect(decodeConsumableHours(minutes, byteCodec, MOP)).toBe(1.5);
     expect(decodeConsumableHours(minutes, byteCodec, 7)).toBe(0);
   });
+
+  it("adds durationMin (field 2) to the whole hours, and reads it alone where the hours are 0", () => {
+    const parts = report([...sub(SIDE_BRUSH, [...int(1, 10), ...int(2, 45), ...int(3, 20)]), ...sub(7, int(2, 30))]);
+    expect(decodeConsumableHours(parts, byteCodec, SIDE_BRUSH)).toBe(10.75);
+    expect(decodeConsumableHours(parts, byteCodec, 7)).toBe(0.5);
+  });
 });
 
 describe("decodeDoNotDisturb (Undisturbed.sw → doNotDisturb)", () => {
@@ -817,8 +824,50 @@ describe("one payload, many reads — DP 176 settings and DP 168 consumables", (
     expect(acts.staFilterTrayHours).toBe(0.5);
   });
 
+  it("reads the maintenance counters the product's description lists", () => {
+    const report = frame(
+      sub(1, [
+        ...sub(2, int(1, 97)),
+        ...sub(
+          40,
+          Array.from({ length: 14 }, (_, i) => i + 1).flatMap((field) =>
+            sub(field, field === 8 ? [] : [...int(1, 10 + field), ...(field === 3 ? int(2, 30) : [])]),
+          ),
+        ),
+      ]),
+    );
+    const listing = (...parts: string[]) => {
+      const properties = Object.fromEntries(parts.map((part) => [`ecl_consumable_maintenance_${part}`, {}]));
+      const ctx = { ...fakeCtx(undefined, undefined, dps), things: { properties } as unknown as ThingDescription };
+      return bind<VacuumCleanActions>("vacuum_clean", ctx, {
+        rawDp: byteCodec,
+        read: (name) => (name === "sideBrushHours" ? { value: report } : undefined),
+      }).acts;
+    };
+    const members: Record<string, [name: string, hours: number]> = {
+      filter_mesh: ["filterMaintenanceHours", 11],
+      side_brush: ["sideBrushMaintenanceHours", 12],
+      rolling_brush: ["rollingBrushMaintenanceHours", 13.5],
+      sensor: ["sensorMaintenanceHours", 14],
+      roller_mop_cloth: ["rollerMopClothMaintenanceHours", 15],
+      dustbag: ["dustBagMaintenanceHours", 16],
+      swivel_wheel: ["swivelWheelMaintenanceHours", 17],
+      sta_filter_tray: ["staFilterTrayMaintenanceHours", 0],
+      sta_clean_tray: ["staCleanTrayMaintenanceHours", 19],
+      mid_drum_mop_wiper: ["midDrumMopWiperMaintenanceHours", 20],
+      dirty_water_reservoir_filter: ["dirtyWaterReservoirFilterMaintenanceHours", 21],
+      mop: ["mopMaintenanceHours", 22],
+      dirty_water_reservoir: ["dirtyWaterReservoirMaintenanceHours", 23],
+      rob_dirty_water_basin: ["robDirtyWaterBasinMaintenanceHours", 24],
+    };
+    const installed = (acts: object) => Object.entries(acts).filter(([name]) => name.endsWith("MaintenanceHours"));
+    expect(listing(...Object.keys(members)).rollingBrushHours).toBe(97);
+    for (const [part, member] of Object.entries(members)) expect(installed(listing(part))).toEqual([member]);
+    expect(installed(bound().acts)).toEqual([]);
+  });
+
   it("publishes exactly one property per DP, however many members read it", () => {
-    // Eighteen getters over two data points. The schema still describes two reports, because that is
+    // Many getters over two data points. The schema still describes two reports, because that is
     // what the device sends — the extra readings are derived, not extra wire claims.
     const named = (dp: number) => VACUUM_CLEAN.properties.filter((p) => p.paramType === dp).map((p) => p.name);
     expect(named(VACUUM_DP.SETTINGS)).toEqual(["childLock"]);
@@ -1018,8 +1067,11 @@ describe("vacuum_clean — DP-based action routing", () => {
   });
 
   it("sends the four verbs on a Tuya device as its product's bundle does", async () => {
-    const send = async (model: string) => {
-      const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", fakeCtx(model, "eufy_home_tuya"));
+    const send = async (model: string, status?: string) => {
+      const { acts, sent } = bind<VacuumCleanActions>("vacuum_clean", {
+        ...fakeCtx(model, "eufy_home_tuya"),
+        paramValue: (p: number) => (p === 15 ? status : undefined),
+      });
       await acts.startCleaning!();
       await acts.pauseCleaning!();
       await acts.resumeCleaning!();
@@ -1038,6 +1090,28 @@ describe("vacuum_clean — DP-based action routing", () => {
       [122, 2],
       [5, 3],
     ]);
+    expect(await send("T2150", "Charging")).toEqual(await send("T2250"));
+    for (const model of ["T2117", "T2118", "T2120", "T2123", "T2128", "T2130", "T2132"])
+      expect(await send(model, "Charging")).toEqual([
+        [5, "auto"],
+        [2, false],
+        [5, "auto"],
+        [101, true],
+      ]);
+  });
+
+  it("lends the T2250's verbs only to a Tuya vacuum without a bundle whose DP 15 is a word", () => {
+    const start = (model: string, status?: string, over: Partial<CommandContext> = {}) =>
+      bind<VacuumCleanActions>("vacuum_clean", {
+        ...fakeCtx(model, "eufy_home_tuya"),
+        paramValue: (p: number) => (p === 15 ? status : undefined),
+        ...over,
+      }).acts.startCleaning;
+    expect(start("T2150", "Charging")).toBeTypeOf("function");
+    expect(start("T2150", "3")).toBeUndefined();
+    expect(start("T2150")).toBeUndefined();
+    for (const model of ["T2192", "T2193", "T2194"]) expect(start(model, "Charging")).toBeUndefined();
+    expect(start("T2150", "Charging", { codec: "mower" })).toBeUndefined();
   });
 
   it("dispatches the AIoT ModeCtrl frame, never a legacy bool DP", async () => {
@@ -1912,6 +1986,11 @@ describe("Tuya clean-line activity, as the product's getStatus table builds it",
     expect(activity("T2276", { 15: "CC_Recharge" })).toBe("returning");
   });
 
+  it.each(["T2118", "T2150"])("%s: the T2250's table, as it has no bundle", (model) => {
+    expect(activity(model, { 15: "Running", 5: "auto" })).toBe("cleaning");
+    expect(activity(model, { 15: "Recharge" })).toBe("returning");
+  });
+
   it("T2210: its numeric DP 15", () => {
     expect(activity("T2210", { 15: "4" })).toBe("returning");
     expect(activity("T2210", { 15: "2", 5: "1" })).toBe("cleaning");
@@ -1929,7 +2008,21 @@ describe("Tuya clean-line activity, as the product's getStatus table builds it",
     expect(clean?.activity).toBe("paused");
   });
 
-  it("absent on a product whose bundle states no table", () => {
-    expect(activity("T0000", { 15: "Running" })).toBeUndefined();
+  it.each(["T2278", "T2080A"])("%s: WorkStatus off DP 153, its bundle stating no table", (model) => {
+    const read = (state: number, ...rest: number[]) => {
+      const report = frame([...int(2, state), ...rest]);
+      const dev = Device.fromRecord("T8000P0000000000", { model, category: "eufy_home_tuya", params: { 153: report } });
+      const ctx = fakeCtx(model, "eufy_home_tuya", new Set([153]));
+      dev.bindActions(ctx, { dispatch: async () => undefined }, undefined, undefined, byteCodec);
+      return dev.vacuumClean?.()?.activity;
+    };
+    expect(read(3)).toBe("docked");
+    expect(read(5)).toBe("cleaning");
+    expect(read(5, ...sub(6, int(1, 1)))).toBe("paused");
+    expect(read(7)).toBe("returning");
+  });
+
+  it("absent on a product without a bundle that reports DP 15 as a number", () => {
+    expect(activity("T0000", { 15: "2" })).toBeUndefined();
   });
 });

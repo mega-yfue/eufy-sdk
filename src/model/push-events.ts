@@ -107,6 +107,19 @@ export enum HB3PairedDevicePushEvent {
   STRANGER_PERSON_DETECTION = 3112,
 }
 
+/** Detections just outside the picture, by the side they were on. `SPOTTED` is a person. */
+export enum OutOfViewPushEvent {
+  OUT_OF_VIEW_MOTION_LEFT = 3401,
+  OUT_OF_VIEW_MOTION_CENTER = 3402,
+  OUT_OF_VIEW_MOTION_RIGHT = 3403,
+  OUT_OF_VIEW_SPOTTED_LEFT = 3404,
+  OUT_OF_VIEW_SPOTTED_CENTER = 3405,
+  OUT_OF_VIEW_SPOTTED_RIGHT = 3406,
+  OUT_OF_VIEW_VEHICLE_LEFT = 3407,
+  OUT_OF_VIEW_VEHICLE_CENTER = 3408,
+  OUT_OF_VIEW_VEHICLE_RIGHT = 3409,
+}
+
 /** Lock action / status events. */
 export enum LockPushEvent {
   MANUAL_UNLOCK = 257,
@@ -153,12 +166,29 @@ export enum NotificationStyle {
   ALL = 3,
 }
 
+/**
+ * Whether a security push ({@link CusPushEvent.SECURITY}) is about `kind`, checked in the app's order: a name in `f`
+ * is someone arriving; an empty `i` plain motion, whatever `event_type` says; then `i` or `event_type` 3107 a vehicle
+ * and 3106 an animal; any other `i` someone spotted.
+ */
+export const securityPushIs =
+  (kind: "motion" | "vehicle" | "animal" | "person") =>
+  ({ f, i, event_type }: Record<string, unknown>): boolean => {
+    const names = (id: number) => Number(i) === id || Number(event_type) === id;
+    if (f) return kind === "person";
+    if (!i) return kind === "motion";
+    if (names(DoorbellPushEvent.VEHICLE_DETECTION)) return kind === "vehicle";
+    if (names(DoorbellPushEvent.PET_DETECTION)) return kind === "animal";
+    return kind === "person";
+  };
+
 /** Resolve a 3xxx AI-detection event id to a human name (camera/doorbell). */
 export function detectionName(eventType: number): string {
   return (
     HB3PairedDevicePushEvent[eventType] ??
     DoorbellPushEvent[eventType] ??
     IndoorPushEvent[eventType] ??
+    OutOfViewPushEvent[eventType] ??
     `EVENT_${eventType}`
   );
 }

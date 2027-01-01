@@ -1436,8 +1436,9 @@ export function decodeUnisettingTopLevel(
  * **8 and 9 are deliberately unused by the vendor.** Do not renumber around the gap: the parts after it
  * really do sit at 10 and 11, and closing the hole would silently read the wrong counter.
  *
- * Each part is a `Duration` carrying the time used, counting up: hours in `duration` (field 1), or
- * minutes in `durMins` (field 22). The vendor does not send a percentage remaining and this does not invent one — a life expectancy per part is a
+ * Each part is a `Duration` carrying the time used, counting up: hours in `duration` (field 1) with the
+ * minutes past them in `durationMin` (field 2), or total minutes in `durMins` (field 22). The vendor does
+ * not send a percentage remaining and this does not invent one — a life expectancy per part is a
  * calibration, not something the device reports.
  */
 const CONSUMABLE_FIELD = {
@@ -1463,11 +1464,46 @@ const CONSUMABLE_FIELD = {
   ROB_DIRTY_WATER_BASIN_ALT: 12,
   /** `staFilterTray` in the schema that has no field 43. */
   STA_FILTER_TRAY_ALT: 13,
+  /** The `maintenance` block, whose parts are numbered by {@link MAINTENANCE_FIELD}. */
+  MAINTENANCE: 40,
   /** `duration` within a `Duration`, in hours. */
   DURATION: 1,
-  /** `durMins` within a `Duration`, in minutes. */
+  /** `durationMin` within a `Duration`: the minutes past the whole hours. The schema with `durMins` has none. */
+  DURATION_MIN: 2,
+  /** `durMins` within a `Duration`: the total, in minutes. */
   DUR_MINS: 22,
 } as const;
+
+/** Field numbers inside `ConsumableRuntime.maintenance`: the time since each part's last maintenance. */
+const MAINTENANCE_FIELD = {
+  FILTER_MESH: 1,
+  SIDE_BRUSH: 2,
+  ROLLING_BRUSH: 3,
+  SENSOR: 4,
+  ROLLER_MOP_CLOTH: 5,
+  DUSTBAG: 6,
+  SWIVEL_WHEEL: 7,
+  STA_FILTER_TRAY: 8,
+  STA_CLEAN_TRAY: 9,
+  MID_DRUM_MOP_WIPER: 10,
+  DIRTY_WATER_RESERVOIR_FILTER: 11,
+  MOP: 12,
+  DIRTY_WATER_RESERVOIR: 13,
+  ROB_DIRTY_WATER_BASIN: 14,
+} as const;
+
+/** One part's hours since maintenance, on a product whose thing description lists that counter. */
+const maintenanceHours = (field: number, part: string, label: string) => ({
+  readsFrom: "sideBrushHours" as const,
+  type: "number" as const,
+  unit: "h" as const,
+  kind: "hours" as const,
+  decode: (raw: unknown, codec: RawDpCodec | undefined) =>
+    decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.MAINTENANCE, field),
+  decodedKind: "hours" as const,
+  description: `${label} hours since maintenance, ConsumableRuntime.maintenance.${part} (DP 168, Raw protobuf).`,
+  available: (ctx: AvailabilityContext) => !!ctx.things?.properties[`ecl_consumable_maintenance_${part}`],
+});
 
 /**
  * `ConsumableRequest.Type` — which part a reset clears, in the vendor's REQUEST numbering.
@@ -1528,33 +1564,37 @@ export function encodeConsumableReset(part: ConsumablePart): string {
 /**
  * Decode one part's hours-used out of a `ConsumableRuntime` (DP 168).
  *
- * Same two-level shape for every part, so one reader serves all nine and each member names its field.
+ * Same shape for every part, so one reader serves them all and each member names the path to its field.
  *
  * A present-but-empty `Duration` reads as `0`, not as missing: a part fitted and never run has no hours
  * on it, and proto3 omits the zero. An absent `Duration` is `undefined` — this robot does not track
  * that part, which is a real answer for a model that does not have one.
  *
- * A `Duration` carrying `durMins` rather than `duration` is converted to hours, so the answer may be
- * fractional.
+ * Minutes count as a fraction of an hour: `durationMin` on top of `duration`, whose zero proto3 omits, or
+ * the `durMins` total where neither is sent.
  * @internal
  */
 export function decodeConsumableHours(
   raw: ParamValue | undefined,
   codec: RawDpCodec | undefined,
-  field: number,
+  ...path: number[]
 ): number | undefined {
   if (typeof raw !== "string" || !codec) return undefined;
-  // The parts sit one level DOWN, inside the report's field 1 — not at the top level.
-  const runtime = codec.decode(raw)?.find((f) => f.field === CONSUMABLE_FIELD.RUNTIME);
-  if (runtime?.kind !== "bytes") return undefined;
-  const part = codec.nested(runtime.value)?.find((f) => f.field === field);
-  if (part?.kind !== "bytes") return undefined;
-  const duration = codec.nested(part.value);
-  const hours = duration?.find((f) => f.field === CONSUMABLE_FIELD.DURATION);
-  if (hours !== undefined) return hours.kind === "int" ? Number(hours.value) : undefined;
-  const minutes = duration?.find((f) => f.field === CONSUMABLE_FIELD.DUR_MINS);
-  if (minutes !== undefined) return minutes.kind === "int" ? Number(minutes.value) / 60 : undefined;
-  return 0;
+  let fields = codec.decode(raw);
+  for (const field of [CONSUMABLE_FIELD.RUNTIME, ...path]) {
+    const hit = fields?.find((f) => f.field === field);
+    if (hit?.kind !== "bytes") return undefined;
+    fields = codec.nested(hit.value);
+  }
+  const count = (id: number): number | undefined => {
+    const value = fields?.find((f) => f.field === id);
+    return value && (value.kind === "int" ? Number(value.value) : NaN);
+  };
+  const hours = count(CONSUMABLE_FIELD.DURATION);
+  const past = count(CONSUMABLE_FIELD.DURATION_MIN);
+  const minutes = hours === undefined && past === undefined ? count(CONSUMABLE_FIELD.DUR_MINS) : past;
+  const used = (hours ?? 0) + (minutes ?? 0) / 60;
+  return Number.isNaN(used) ? undefined : used;
 }
 
 /**
@@ -1583,6 +1623,10 @@ export function decodeVacuumActivity(raw: ParamValue | undefined, codec: RawDpCo
 /** The thing identifiers a Tuya clean-line bundle builds `WorkStatus.state` and the cleaning sub-state under. */
 const TUYA_STATE = "ecl_status_state";
 const TUYA_CLEANING_STATE = "ecl_status_cleaning_state";
+
+/** Whether the device is on the Tuya clean line and its product's bundle states an `ecl_status_state` table. */
+const hasTuyaStateTable = (ctx: AvailabilityContext): boolean =>
+  isTuyaVacuum(ctx) && !!bundleEntry(TUYA_STATE, ctx)?.read?.rules;
 
 /**
  * The Tuya clean line's {@link VacuumActivity}: the `WorkStatus.state` its bundle's `getStatus` table builds
@@ -1650,7 +1694,8 @@ export const VACUUM_CLEAN_MEMBERS = {
   /**
    * Stored as the raw structured payload; the activity is decoded out of it at read time. On the Tuya clean
    * line it is read once DP 15 is reported, on a product whose bundle states its `ecl_status_state` table
-   * ({@link decodeTuyaActivity}).
+   * ({@link decodeTuyaActivity}). A Tuya product without that table reports `WorkStatus` on DP 153, as the AIoT
+   * line does.
    */
   activity: {
     param: VACUUM_DP.WORK_STATUS,
@@ -1658,18 +1703,18 @@ export const VACUUM_CLEAN_MEMBERS = {
     readAliases: [
       {
         paramType: TUYA_VACUUM_DP.WORK_STATUS,
-        available: (ctx: AvailabilityContext) => isTuyaVacuum(ctx) && !!bundleEntry(TUYA_STATE, ctx)?.read?.rules,
+        available: hasTuyaStateTable,
       },
     ],
     decode: (raw, codec, ctx) =>
-      isTuyaVacuum(ctx) ? decodeTuyaActivity(ctx) : decodeVacuumActivity(raw as ParamValue | undefined, codec),
+      hasTuyaStateTable(ctx) ? decodeTuyaActivity(ctx) : decodeVacuumActivity(raw as ParamValue | undefined, codec),
     decodedKind: "enum",
     decodedValues: VACUUM_ACTIVITIES,
     description:
       "High-level activity from WorkStatus (DP 153 work status, Raw protobuf). Reads the state field, " +
       "then the sub-messages that separate cleaning from paused and from a mop cycle on the dock. On the " +
-      "Tuya clean line, the WorkStatus state and cleaning sub-state the product's bundle builds from DP 15, " +
-      "5, 106, 122 and the others its getStatus table names.",
+      "Tuya clean line, where the product's bundle states its ecl_status_state table, the WorkStatus state " +
+      "and cleaning sub-state that bundle builds from DP 15, 5, 106, 122 and the others its getStatus table names.",
   },
   /**
    * The robot's own speaker loudness — its spoken prompts and chimes, nothing to do with suction noise.
@@ -2295,7 +2340,7 @@ export const VACUUM_CLEAN_MEMBERS = {
   /**
    * Hours run on the current side brush.
    *
-   * The owner of DP 168 — the other eight counters read their own field out of this same payload, which
+   * The owner of DP 168 — the other counters read their own field out of this same payload, which
    * is why they declare `readsFrom` rather than a wire of their own. Hours USED, counting up: the
    * vendor sends no life expectancy, so a percentage remaining is a calibration rather than a number
    * this SDK can invent.
@@ -2347,7 +2392,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     description: "Scraper hours used — ConsumableRuntime.scrape (DP 168, Raw protobuf).",
   },
   /**
-   * Hours since the sensors were last cleaned.
+   * Hours run on the sensors.
    */
   sensorHours: {
     readsFrom: "sideBrushHours",
@@ -2356,7 +2401,7 @@ export const VACUUM_CLEAN_MEMBERS = {
     kind: "hours",
     decode: (raw, codec) => decodeConsumableHours(raw as ParamValue | undefined, codec, CONSUMABLE_FIELD.SENSOR),
     decodedKind: "hours",
-    description: "Hours since the sensors were cleaned — ConsumableRuntime.sensor (DP 168, Raw protobuf).",
+    description: "Sensor hours used — ConsumableRuntime.sensor (DP 168, Raw protobuf).",
   },
   /**
    * Hours run on the current mop pad.
@@ -2437,6 +2482,62 @@ export const VACUUM_CLEAN_MEMBERS = {
     decodedKind: "hours",
     description: "Station filter-tray hours — ConsumableRuntime.sta_filter_tray (DP 168, Raw protobuf).",
   },
+  /** Hours run since the last maintenance of the side brush. */
+  sideBrushMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.SIDE_BRUSH, "side_brush", "Side-brush"),
+  /** Hours run since the last maintenance of the rolling brush. */
+  rollingBrushMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.ROLLING_BRUSH, "rolling_brush", "Rolling-brush"),
+  /** Hours run since the last maintenance of the filter mesh. */
+  filterMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.FILTER_MESH, "filter_mesh", "Filter"),
+  /** Hours run since the last maintenance of the sensors. */
+  sensorMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.SENSOR, "sensor", "Sensor"),
+  /** Hours run since the last maintenance of the roller mop cloth. */
+  rollerMopClothMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.ROLLER_MOP_CLOTH,
+    "roller_mop_cloth",
+    "Roller-mop-cloth",
+  ),
+  /** Hours run since the last maintenance of the dust bag. */
+  dustBagMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.DUSTBAG, "dustbag", "Dust-bag"),
+  /** Hours run since the last maintenance of the swivel wheel. */
+  swivelWheelMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.SWIVEL_WHEEL, "swivel_wheel", "Swivel-wheel"),
+  /** Hours run since the last maintenance of the station's filter tray. */
+  staFilterTrayMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.STA_FILTER_TRAY,
+    "sta_filter_tray",
+    "Station filter-tray",
+  ),
+  /** Hours run since the last maintenance of the station's clean tray. */
+  staCleanTrayMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.STA_CLEAN_TRAY,
+    "sta_clean_tray",
+    "Station clean-tray",
+  ),
+  /** Hours run since the last maintenance of the mid-drum mop wiper. */
+  midDrumMopWiperMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.MID_DRUM_MOP_WIPER,
+    "mid_drum_mop_wiper",
+    "Mid-drum-mop-wiper",
+  ),
+  /** Hours run since the last maintenance of the dirty-water reservoir filter. */
+  dirtyWaterReservoirFilterMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.DIRTY_WATER_RESERVOIR_FILTER,
+    "dirty_water_reservoir_filter",
+    "Dirty-water-reservoir-filter",
+  ),
+  /** Hours run since the last maintenance of the mop. */
+  mopMaintenanceHours: maintenanceHours(MAINTENANCE_FIELD.MOP, "mop", "Mop"),
+  /** Hours run since the last maintenance of the dirty-water reservoir. */
+  dirtyWaterReservoirMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.DIRTY_WATER_RESERVOIR,
+    "dirty_water_reservoir",
+    "Dirty-water-reservoir",
+  ),
+  /** Hours run since the last maintenance of the robot's own dirty-water basin. */
+  robDirtyWaterBasinMaintenanceHours: maintenanceHours(
+    MAINTENANCE_FIELD.ROB_DIRTY_WATER_BASIN,
+    "rob_dirty_water_basin",
+    "Robot dirty-water-basin",
+  ),
   /**
    * Do-not-disturb — when on, the robot suppresses its voice announcements.
    *

@@ -117,17 +117,30 @@ describe("authenticated ECC decoder dispatch", () => {
   describe("audio on a stream whose keyframes are sealed for a P-256 key", () => {
     const adts = Buffer.from("fff15080021ffc21004900", "hex");
 
-    function sealedAudio(mediaKey: Buffer, payload: Buffer) {
+    function sealedAudio(mediaKey: Buffer, payload: Buffer, declared = payload.length) {
       const header = Buffer.alloc(16);
-      header.writeUInt32LE(payload.length, 0);
+      header.writeUInt32LE(declared, 0);
       const { tag, nonce, ct } = sealBody(mediaKey, payload);
-      return { commandId: 1301, channel: 0, signCode: 1, data: Buffer.concat([header, tag, nonce, ct]) };
+      return { commandId: 1301, channel: 0, version: 8, signCode: 1, data: Buffer.concat([header, tag, nonce, ct]) };
     }
 
-    function plainAudio(payload: Buffer) {
+    function plainAudio(
+      payload: Buffer,
+      head: { version?: number; signCode?: number; layout?: number } = {},
+      codecId = 0,
+    ) {
       const header = Buffer.alloc(16);
       header.writeUInt32LE(payload.length, 0);
-      return { commandId: 1301, channel: 0, signCode: 0, data: Buffer.concat([header, payload]) };
+      header[5] = codecId;
+      return {
+        commandId: 1301,
+        channel: 0,
+        version: 1,
+        signCode: 0,
+        layout: 0,
+        ...head,
+        data: Buffer.concat([header, payload]),
+      };
     }
 
     function listen(eccPrivateKey?: Buffer) {
@@ -167,12 +180,65 @@ describe("authenticated ECC decoder dispatch", () => {
       }
     });
 
-    it("leaves audio untouched on a stream with no ECC key", () => {
+    it("drops sealed audio on a stream with no ECC key, which has no media key to open it", () => {
       const s = listen();
-      const frame = sealedAudio(randomBytes(32), adts);
       try {
-        s.session.push(frame);
-        expect(s.audio.mock.calls[0][0].data).toEqual(frame.data.subarray(16));
+        s.session.push(sealedAudio(randomBytes(32), adts));
+        expect(s.audio).not.toHaveBeenCalled();
+      } finally {
+        s.live.stop();
+      }
+    });
+
+    it("opens audio the header marks sealed whatever its declared length says", () => {
+      const cam = camera(),
+        mediaKey = randomBytes(32),
+        s = listen(cam.privateKey);
+      try {
+        s.session.push(encryptedFrame(cam.publicKey, mediaKey, Buffer.concat([START_CODE, Buffer.from([0x65, 1])])));
+        s.session.push(sealedAudio(mediaKey, adts, adts.length + 64));
+        expect(s.audio.mock.calls[0][0]).toEqual({ codec: "aac-lc", data: adts, sourceTimestamp: 0 });
+      } finally {
+        s.live.stop();
+      }
+    });
+
+    it.each([
+      ["floodlight byte 10 = 1 as G.711 A-law", { layout: 3, version: 1 }, 0, "g711a"],
+      ["floodlight byte 10 = 2 as AAC-LC", { layout: 3, version: 2 }, 2, "aac-lc"],
+      ["clear byte 10 = 1 as AAC-LC whatever the codec byte", { version: 1 }, 7, "aac-lc"],
+      ["clear byte 10 = 2 by the codec byte", { version: 2 }, 2, "g711a"],
+    ])("reads %s", (_name, head, codecId, codec) => {
+      const s = listen();
+      const payload = Buffer.from([1, 2, 3, 4]);
+      try {
+        s.session.push(plainAudio(payload, head, codecId));
+        expect(s.audio.mock.calls[0][0]).toMatchObject({ codec, data: payload });
+      } finally {
+        s.live.stop();
+      }
+    });
+
+    it.each([
+      ["a floodlight frame whose byte 10 names no codec", { layout: 3, version: 0 }],
+      ["an end-to-end sealed frame", { version: 4, signCode: 2 }],
+      ["a clear frame with byte 10 = 0", { version: 0 }],
+    ])("carries no audio for %s", (_name, head) => {
+      const s = listen();
+      try {
+        s.session.push(plainAudio(adts, head));
+        expect(s.audio).not.toHaveBeenCalled();
+      } finally {
+        s.live.stop();
+      }
+    });
+
+    it("takes only the declared bytes of a clear frame", () => {
+      const s = listen();
+      const frame = plainAudio(adts);
+      try {
+        s.session.push({ ...frame, data: Buffer.concat([frame.data, Buffer.from([0xee, 0xee])]) });
+        expect(s.audio.mock.calls[0][0].data).toEqual(adts);
       } finally {
         s.live.stop();
       }

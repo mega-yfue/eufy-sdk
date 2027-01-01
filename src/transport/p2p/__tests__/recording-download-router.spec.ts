@@ -66,7 +66,8 @@ function homeBase2(deps: Partial<P2PRouterDeps> = {}, opts: { finish?: boolean; 
 /**
  * A router over a fake HomeBase 3 session that answers a download request with result code 0 at 1 ms, then one
  * recording in the clear, a keyframe and an audio frame at 5 ms then a plain frame at 25 ms, followed by the
- * finish frame tagged with channel 255. A request for `opts.missing` is answered only with result code -111.
+ * finish frame tagged with channel 255. The recording's frames are tagged with the channel of the camera folder in
+ * the requested path, and a frame of another channel arrives among them. A request for `opts.missing` is answered only with result code -111.
  */
 function homeBase3(opts: { missing?: string } = {}) {
   const session = connectedSession();
@@ -77,6 +78,7 @@ function homeBase3(opts: { missing?: string } = {}) {
     sendStringPairCommand: vi.fn((...args: unknown[]) => {
       sent.push(args);
       const channel = args[3] as number;
+      const recordedOn = Number(/Camera(\d{2})/.exec(String(args[1]))![1]);
       const missing = opts.missing !== undefined && String(args[1]).includes(opts.missing);
       const reply = Buffer.alloc(132);
       reply.writeInt32LE(missing ? -111 : 0);
@@ -86,11 +88,12 @@ function homeBase3(opts: { missing?: string } = {}) {
       );
       if (missing) return;
       setTimeout(() => {
-        media(clearVideoFrame(IDR, true, 0, 0), channel);
-        media(clearAudioFrame(adts(180, 1)), channel);
+        media(clearVideoFrame(IDR, true, 0, 0), recordedOn);
+        media(clearAudioFrame(adts(180, 1)), recordedOn);
+        media(clearVideoFrame(slice(9), false, 9, 40), 7);
       }, 5);
       setTimeout(() => {
-        media(clearVideoFrame(slice(1), false, 1, 67), channel);
+        media(clearVideoFrame(slice(1), false, 1, 67), recordedOn);
         session.emit("data", { commandId: 1304, dataType: 2, signCode: 0, raw: Buffer.alloc(0), channel: 255 });
       }, 25);
     }),
@@ -201,10 +204,10 @@ describe("recording download through the router", () => {
   });
 
   /**
-   * The request quotes `AccountDelegate.m(station)`, the cipher lookup `DefaultDownloadStrategy.getAdminUserId`'s
-   * `AccountDelegate.b(camera)`: each its own record's member rule. Synthetic ids, the camera and station shared.
+   * The request quotes the station record's admin, the cipher lookup `DefaultDownloadStrategy.getAdminUserId`'s
+   * `AccountDelegate.b(camera)`, the camera's member rule. Synthetic ids, the camera and station shared.
    */
-  it("quotes the station's member rule on the request and looks the cipher up under the camera's", async () => {
+  it("quotes the station's admin on the request and looks the cipher up under the camera's", async () => {
     const [cameraAdmin, stationAdmin] = ["1".repeat(40), "2".repeat(40)];
     const member = (admin: string) => ({
       member: { admin_user_id: admin, member_user_id: ACCOUNT_ID, member_type: 1 },
@@ -221,6 +224,23 @@ describe("recording download through the router", () => {
 
     expect(sent[0]![2]).toBe(stationAdmin);
     expect(getCiphers).toHaveBeenCalledWith([CIPHER_ID], cameraAdmin, STATION_SN, "station_sn");
+  });
+
+  it("requests as the station's admin on an account the station is shared with (member_type 2)", async () => {
+    const admin = "2".repeat(40);
+    const shared = { member: { admin_user_id: admin, member_user_id: "3".repeat(40), member_type: 2 } };
+    const { media, sent, getCiphers } = homeBase2({
+      listDevices: () =>
+        [
+          { sn: DEVICE_SN, stationSn: STATION_SN, channel: 1, raw: { device_channel: 1, ...shared } },
+          { sn: STATION_SN, stationSn: STATION_SN, model: "T8010", raw: shared },
+        ] as never,
+    });
+
+    await media.downloadRecording!({ recording: RECORDING, cipherId: CIPHER_ID });
+
+    expect(sent[0]![2]).toBe(admin);
+    expect(getCiphers).toHaveBeenCalledWith([CIPHER_ID], ACCOUNT_ID, STATION_SN, "station_sn");
   });
 
   it("looks the cipher up under the recording's stated cipher user, the request still the station's", async () => {
@@ -414,6 +434,69 @@ describe("recording download through the router", () => {
     }
   });
 
+  it("decodes a HomeBase 3 recording into a sink as it arrives, answering no streams of its own", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media } = homeBase3();
+      const video: Buffer[] = [];
+      const audio: Buffer[] = [];
+
+      const download = media.downloadRecording!({
+        recording: RECORDING,
+        cipherId: 0,
+        sink: { video: (unit) => video.push(unit), audio: (unit) => audio.push(unit) },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      const out = await download;
+
+      expect(Buffer.concat(video)).toEqual(Buffer.concat([IDR, slice(1)]));
+      expect(Buffer.concat(audio)).toEqual(adts(180, 1));
+      expect(out.video.length).toBe(0);
+      expect(out.audio).toBeUndefined();
+      expect(out).toMatchObject({ frames: 2, missingFrames: 0, durationMs: 67 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens a standalone Wall Light Cam S100's keyframes into a sink under the key its reply names", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media, video } = standaloneS100();
+      const units: Buffer[] = [];
+
+      const download = media.downloadRecording!({
+        recording: RECORDING,
+        cipherId: 0,
+        sink: { video: (unit) => units.push(unit), audio: () => undefined },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      await download;
+
+      expect(Buffer.concat(units)).toEqual(video);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects key-unavailable into a sink when a standalone Wall Light Cam S100 names no key", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media } = standaloneS100({ reply: false });
+
+      const download = media.downloadRecording!({
+        recording: RECORDING,
+        cipherId: 0,
+        sink: { video: () => undefined, audio: () => undefined },
+      });
+      const settled = expect(download).rejects.toMatchObject({ reason: "key-unavailable" });
+      await vi.advanceTimersByTimeAsync(100);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects a recording a HomeBase 3 does not hold at once, and the next download takes its turn", async () => {
     vi.useFakeTimers();
     try {
@@ -463,11 +546,29 @@ describe("recording download through the router", () => {
     }
   });
 
-  it("refuses a HomeBase 3 row path for another camera or recording before sending anything", async () => {
+  it("downloads a HomeBase 3 recording whose frames carry the earlier channel its folder names", async () => {
+    vi.useFakeTimers();
+    try {
+      const { media, sent } = homeBase3();
+      const storagePath = `/zx/hdd_data0/Camera02/202601/${RECORDING}/${RECORDING}.zxvideo`;
+
+      const download = media.downloadRecording!({ recording: RECORDING, cipherId: 0, storagePath });
+      await vi.advanceTimersByTimeAsync(100);
+      const out = await download;
+
+      expect(sent).toEqual([[1024, storagePath, ACCOUNT_ID, 1]]);
+      expect(out).toMatchObject({ frames: 2, missingFrames: 0 });
+      expect(out.audio).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses a HomeBase 3 row path for another recording or of another shape before sending anything", async () => {
     const { media, sent } = homeBase3();
 
     for (const storagePath of [
-      `/zx/hdd_data0/Camera02/202601/${RECORDING}/${RECORDING}.zxvideo`,
+      `/zx/hdd_data0/Camera2/202601/${RECORDING}/${RECORDING}.zxvideo`,
       `/zx/hdd_data0/Camera01/202601/${MISSING}/${MISSING}.zxvideo`,
       `/zx/hdd_data0/Camera01/202601/../../../../etc/passwd`,
     ]) {

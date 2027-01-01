@@ -211,8 +211,17 @@ export interface RgbColor {
   blue: number;
 }
 
+/**
+ * Raw five-channel input for `SmartLightActions.setColorRgbcw`: one integer in 0..255 for each of the
+ * pixel's red, green, blue, warm-white and cold-white dies.
+ */
+export interface RgbcwColor extends RgbColor {
+  warmWhite: number;
+  coldWhite: number;
+}
+
 /** Build semantic custom-colour intent after all evidence and value checks have passed. */
-function colorCommand(color: RgbColor, segmentCount: number): Command {
+function colorCommand(color: RgbColor | RgbcwColor, segmentCount: number): Command {
   return {
     kind: "mqtt-dp-color",
     mqttCmdCode: LIGHT_MQTT_CMD,
@@ -221,6 +230,42 @@ function colorCommand(color: RgbColor, segmentCount: number): Command {
     segmentCount,
   };
 }
+
+/**
+ * The checks every custom-colour write shares — a reported segment count, and each named channel an
+ * integer in 0..255 — then the dispatch, carrying the named channels alone. Rejects without sending on
+ * any failure.
+ */
+function dispatchColor(
+  { sink, read }: MemberDeps,
+  color: RgbColor | RgbcwColor,
+  channelNames: ReadonlyArray<keyof RgbcwColor>,
+): Promise<void> {
+  const segmentCount = read("lightLength")?.value;
+  if (
+    typeof segmentCount !== "number" ||
+    !Number.isInteger(segmentCount) ||
+    segmentCount < 1 ||
+    segmentCount > MAX_COLOR_SEGMENTS
+  ) {
+    return Promise.reject(
+      new Error(`custom-colour write requires a reported integer segment count in 1..${MAX_COLOR_SEGMENTS}`),
+    );
+  }
+  const channels =
+    color &&
+    (Object.fromEntries(channelNames.map((name) => [name, (color as RgbcwColor)[name]])) as unknown as typeof color);
+  if (
+    !channels ||
+    Object.values(channels).some((channel) => !Number.isInteger(channel) || channel < 0 || channel > 255)
+  ) {
+    return Promise.reject(new Error("custom-colour RGB channels, and any white channels, must be integers in 0..255"));
+  }
+  return sink.dispatch(colorCommand(channels, segmentCount));
+}
+
+const RGB_CHANNELS = ["red", "green", "blue"] as const;
+const RGBCW_CHANNELS = ["red", "green", "blue", "warmWhite", "coldWhite"] as const;
 
 /**
  * Bound `smart_light` controls — the object returned by `dev.smartLight()`.
@@ -379,29 +424,31 @@ export const SMART_LIGHT_MEMBERS = {
   /**
    * Plain custom colour, distinct from the gallery-effect wire. The frame addresses every reported
    * segment, so a current positive segment count is mandatory and no family-wide length is guessed.
+   * Only the three RGB channels travel: the transport derives both white channels from them.
    * Completion acknowledges transport publication only; the device reports no authoritative RGB.
    */
   setColor: method(
-    ({ sink, read }) =>
-      (color: RgbColor): Promise<void> => {
-        const segmentCount = read("lightLength")?.value;
-        if (
-          typeof segmentCount !== "number" ||
-          !Number.isInteger(segmentCount) ||
-          segmentCount < 1 ||
-          segmentCount > MAX_COLOR_SEGMENTS
-        ) {
-          return Promise.reject(
-            new Error(`custom-colour write requires a reported integer segment count in 1..${MAX_COLOR_SEGMENTS}`),
-          );
-        }
-        const channels = color && [color.red, color.green, color.blue];
-        if (!channels || channels.some((channel) => !Number.isInteger(channel) || channel < 0 || channel > 255)) {
-          return Promise.reject(new Error("custom-colour RGB channels must be integers in 0..255"));
-        }
-        return sink.dispatch(colorCommand(color, segmentCount));
-      },
+    (deps) =>
+      (color: RgbColor): Promise<void> =>
+        dispatchColor(deps, color, RGB_CHANNELS),
     "Set one plain RGB colour across all reported segments. Preserves configured brightness; completion acknowledges publication, not observed colour.",
+  ),
+
+  /**
+   * The `0x0206` frame `setColor` sends, with its five-byte colour block `[R, G, B, WW, CW]` holding the
+   * given channels unmixed instead of the RGBCW approximation of an RGB value. The segment-count
+   * requirement, the channel range and the completion semantics are those of `setColor`.
+   *
+   * Absent on the T8L00, T8L01 and T8L04, whose colour block is not that one: `[R, G, B, W]` on the first
+   * two, u16le channels on the T8L04. No thing description or generated wire states the layout, so the
+   * model is the gate.
+   */
+  setColorRgbcw: method(
+    (deps) =>
+      (color: RgbcwColor): Promise<void> =>
+        dispatchColor(deps, color, RGBCW_CHANNELS),
+    "Set raw red, green, blue, warm-white and cold-white channels (0-255 each) across all reported segments, bypassing RGB mixing. Preserves configured brightness; completion acknowledges publication, not observed colour.",
+    (ctx) => !/^T8L0[014]/.test(ctx.model ?? ""),
   ),
 } as const satisfies Members;
 

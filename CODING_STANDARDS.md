@@ -31,6 +31,8 @@ pull request.
    current vendor app, including the caching, power handling and retries that speaking it needs. A
    behaviour the app doesn't have, or a host choice that overrides what the device reports (which peers
    to use, a power tier no evidence about the hardware backs), belongs in the host.
+   One exception: several cameras streaming at once (a camera wall, a host showing several feeds), which
+   the app never does, ships opt-in under `sessionPerCamera`, on one engine for P2P and RTC.
 6. **Finish before starting.** While a pull request of yours has changes requested, fix it or answer
    its threads before you open another. Only the reviewer resolves a review thread.
 
@@ -38,7 +40,7 @@ pull request.
 
 - **TypeScript** (strict), `module`/`moduleResolution` **nodenext**, `"type": "module"` → **ESM emit**
   (explicit `.js` import specifiers), target ES2024, `dist/` output. No framework.
-- **Node.js ≥ 24.5.0** required (see `.nvmrc`), not just recommended.
+- **Node.js 22.20+, 24.5+ or 26** required (`engines`), not just recommended. Development runs the `.nvmrc` version.
 - Runtime deps: **mqtt, protobufjs** — that's all. HTTP is native `fetch`, hashing and ciphers
   are `node:crypto`, 64-bit integers are `BigInt`, the RTC transport's ICE/SRTP/KCP are `node:dgram` and
   `node:crypto`.

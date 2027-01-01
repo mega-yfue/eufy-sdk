@@ -9,6 +9,7 @@
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { asBool, isStationSerial } from "../../core/util.js";
+import { isTuyaVacuum } from "../device-family.js";
 import { encodeVarint, RawDpWriter } from "../../core/raw-dp-writer.js";
 import { aiotDp, setJson, setPayload, setScalar } from "./access.js";
 import type { AvailabilityContext, CommandContext } from "./types.js";
@@ -171,10 +172,14 @@ type Messages = Readonly<Record<string, readonly (readonly [number, string, stri
 type QualityTake = "mode_0" | "mode_1" | { ui: string };
 /**
  * A config's mode: `cur_mode` is `mode_0` when the config's `cur_mode` is 0 or 1, else `mode_1`; a table
- * takes it by the config's `cur_mode`, else `otherwise`.
+ * takes it by the config's `cur_mode`, else `otherwise`. `cur_mode_or_app` takes `app_video_quality` if the mode is absent.
  */
 type QualityMode =
-  "cur_mode" | "mode_0" | "mode_1" | { cur_mode: Readonly<Record<string, QualityTake>>; otherwise: QualityTake };
+  | "cur_mode"
+  | "cur_mode_or_app"
+  | "mode_0"
+  | "mode_1"
+  | { cur_mode: Readonly<Record<string, QualityTake>>; otherwise: QualityTake };
 /** A mode, or picked by what `param` reports: `absent` unreported, else `modes[int]`, else `otherwise`. */
 type QualitySelect =
   | QualityMode
@@ -255,6 +260,36 @@ function readPart(offset: number, length: number): Buffer {
   }
 }
 
+/** The work status a Tuya clean-line robot reports: a word (`"Running"`) on most products, a number on the T2210 and T2212. */
+const TUYA_WORK_STATUS_DP = 15;
+
+/** Products the app pauses over DP 2 and resumes as it starts; the others that borrow take the T2250's DP 122. */
+const DP2_PAUSE = /^T21(1[78]|2[038]|3[02])/;
+
+/** {@link DP2_PAUSE}'s pause and resume. */
+const DP2_PAUSE_WRITE: Record<string, BundleFrame> = {
+  "*": { transport: "dp", dp: 2, value: false },
+  "*enable=true": { transport: "dp", dp: 5, value: "auto" },
+};
+
+/** Products without a bundle the app starts over DP 124, as the T2181, so the T2250's wires do not fit them. */
+const DP124_START = /^T219[2-4]/;
+
+/**
+ * The product whose wires a device takes: its own, or the T2250's for a Tuya clean-line vacuum without a settings
+ * bundle that reports its work status as a word, as the T2250 does, bar {@link DP124_START}. The app sends those
+ * products the T2250's frames, bar the pause and resume of {@link DP2_PAUSE}.
+ */
+function wireProduct(product: string, ctx: AvailabilityContext): string {
+  const borrows =
+    ctx.codec === "vacuum" &&
+    isTuyaVacuum(ctx) &&
+    wiresOf(product) === NO_WIRES &&
+    !DP124_START.test(product) &&
+    /^[a-z]/i.test(ctx.paramValue?.(TUYA_WORK_STATUS_DP) ?? "");
+  return borrows ? "T2250" : product;
+}
+
 /** What {@link bundleEntry} selects: the write frames by value, the read, and whether the app's Java overrides both. */
 type BundleEntry = { write?: Record<string, BundleFrame>; read?: BundleRead; override?: string };
 
@@ -270,19 +305,21 @@ function variantOf(identifier: string, ctx: AvailabilityContext): string {
 
 /**
  * The {@link wiresOf} write frames and read this device selects for `identifier`: its product (the code its thing
- * description is keyed by, else the record's model) and resolved variant, on the topology the bundles' `getConnectType`
- * gives it: standalone unless attached (a record naming a station serial is) or in outdoor mode (6271 on), else its
- * station's ({@link topologyOf}). The data holds the rows of the topologies its probes ran on; a device on another has
- * none, and nothing is sent or read for it.
+ * description is keyed by, else the record's model, or the one it borrows from, {@link wireProduct}) and resolved
+ * variant, on the topology the bundles' `getConnectType` gives it: standalone unless attached (a record naming a
+ * station serial is) or in outdoor mode (6271 on), else its station's ({@link topologyOf}). The data holds the rows
+ * of the topologies its probes ran on; a device on another has none, and nothing is sent or read for it.
  */
 export function bundleEntry(identifier: string, ctx: AvailabilityContext): BundleEntry | undefined {
-  const model = ctx.things?.productCode ?? ctx.model ?? "";
+  const product = ctx.things?.productCode ?? ctx.model ?? "";
+  const model = wireProduct(product, ctx);
+  if (model !== product && identifier === "ecl_continue_or_pause" && DP2_PAUSE.test(product))
+    return { write: DP2_PAUSE_WRITE };
   const data = wiresOf(model);
   const groups = data.wires[identifier];
   const entry = memberOf(groups, model + variantOf(identifier, ctx)) ?? memberOf(groups, model);
   const attached = ctx.homeBaseAttached ?? ctx.stationSerial !== undefined;
-  const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
-  const topology = attached && !outdoor ? topologyOf(ctx.stationSerial ?? "") : "standalone";
+  const topology = bundleTopology(ctx);
   const java = javaEntry(identifier, model, !attached);
   if (java) return java;
   const frame = (f: BundleFrame | number) => (typeof f === "number" ? data.frames?.[f] : f);
@@ -506,6 +543,12 @@ function ownStationWrite(
     return frame ? [[k, frame] as const] : [];
   });
   return out.length ? Object.fromEntries(out) : undefined;
+}
+
+/** The settings topology, including the standalone mode of a device with a parent on its record. */
+export function bundleTopology(ctx: AvailabilityContext): string {
+  const outdoor = ["1", "true"].includes(ctx.paramValue?.(6271) ?? "");
+  return ctx.homeBaseAttached === false || outdoor ? "standalone" : topologyOf(ctx.stationSerial ?? "");
 }
 
 /**
@@ -832,8 +875,11 @@ export function qualityOf(
         : (select.modes[intOf(by)] ?? select.otherwise)
       : select;
   let take: QualityTake;
-  if (mode === "cur_mode") {
-    if (!("cur_mode" in cfg)) return undefined;
+  if (mode === "cur_mode" || mode === "cur_mode_or_app") {
+    if (!("cur_mode" in cfg)) {
+      const tier = toInt(cfg.app_video_quality);
+      return mode === "cur_mode_or_app" && Number.isInteger(tier) ? (tier as number) : undefined;
+    }
     take = [0, 1].includes(Number(cfg.cur_mode)) ? "mode_0" : "mode_1";
   } else take = typeof mode === "object" ? (mode.cur_mode[intOf(cfg.cur_mode)] ?? mode.otherwise) : mode;
   return typeof take === "object" ? take : Number(objectOf(cfg[take])?.quality ?? 0);

@@ -1,6 +1,7 @@
 import {
   MOTION,
   MOTION_CMD,
+  MOTION_MEMBERS,
   AiDetectType,
   encodeAiDetectType,
   decodeAiDetectType,
@@ -9,9 +10,10 @@ import {
 import type { MotionActions } from "../motion.js";
 
 import type { CommandContext } from "../types.js";
-import type { Command } from "../../../core/contracts.js";
+import { commandReflection, type Command } from "../../../core/contracts.js";
 import { buildActions, buildCommand, describeCapabilities } from "../index.js";
-import { parseThingsList } from "../thing-description.js";
+import { parseThingsList, resolveThing } from "../thing-description.js";
+import { propertiesOf } from "../members.js";
 import { Device } from "../../device.js";
 import { resolveDevice } from "../../registry.js";
 
@@ -43,6 +45,7 @@ describe("motion capability module", () => {
       "motionDetection",
       "motionSensitivity",
       "aiDetectType",
+      "motionDetectionType",
       "soloSensitivity",
       "indoorSensitivity",
       "pirSensitivityRaw",
@@ -52,6 +55,68 @@ describe("motion capability module", () => {
       "humanOnlyAtNight",
       "loiteringDetection",
     ]);
+  });
+
+  describe("motionDetectionType (1252), as the product's bundle writes it", () => {
+    const description = (options: Record<string, string>, identifier = "detection_type_set") => ({
+      profile: { product_code: "T8142" },
+      properties: [
+        {
+          identifier,
+          access_mode: "RW",
+          data_type: {
+            type: "enum",
+            specs: { eunmList: Object.entries(options).map(([value, desc]) => ({ value, desc })) },
+          },
+        },
+      ],
+    });
+    const TWO_WAY = description({ 5: "Human Only", 6: "All Motions" });
+    const camera = (stationSn: string | undefined, params: Record<number, string>, thing = TWO_WAY) => {
+      const sent: Command[] = [];
+      const things = parseThingsList({ things_list: [thing] }).T8142!;
+      const dev = Device.fromRecord("T8142P0000000000", { model: "T8142", params, parentSn: stationSn, things });
+      const c: CommandContext = {
+        ...ctx(Object.keys(params).map(Number), 1),
+        model: "T8142",
+        things: resolveThing(things, {}),
+        stationSerial: stationSn,
+        homeBaseAttached: stationSn !== undefined,
+      };
+      dev.bindActions(c, { dispatch: async (cmd) => void sent.push(cmd) });
+      return { dev, sent, c };
+    };
+    const HB2 = "T8010P0000000000";
+
+    it("reads humans only and all motions apart", () => {
+      expect(camera(HB2, { 1252: "0" }).dev.getProperty("motionDetectionType")?.value).toBe(5);
+      const { dev } = camera(HB2, { 1252: "2" });
+      expect(dev.getProperty("motionDetectionType")?.value).toBe(6);
+      dev.applyParams({ 1252: 0 });
+      expect(dev.getProperty("motionDetectionType")?.value).toBe(5);
+    });
+
+    it("offers the app's two options and writes their wire values", () => {
+      const { c } = camera(HB2, { 1252: "0" });
+      const property = propertiesOf(MOTION_MEMBERS, c).find((p) => p.name === "motionDetectionType");
+      expect(property?.enumValues).toEqual({ 5: "Human Only", 6: "All Motions" });
+      expect(intent("motionDetectionType", 5, c)).toMatchObject({ cmd: 1252, value: 0, channel: 1 });
+      expect(intent("motionDetectionType", 6, c)).toMatchObject({ cmd: 1252, value: 2, channel: 1 });
+      expect(() => intent("motionDetectionType", 2, c)).toThrow(/must be one of 5\/6/);
+    });
+
+    it("is absent without a description, and on a product whose bundle writes another param", () => {
+      const offered = (c: CommandContext) =>
+        propertiesOf(MOTION_MEMBERS, c).some((p) => p.name === "motionDetectionType" && p.writable);
+      const { c } = camera(HB2, { 1252: "0" });
+      expect(offered(c)).toBe(true);
+      expect(offered({ ...c, things: undefined })).toBe(false);
+      const standalone = { stationSerial: undefined, homeBaseAttached: false };
+      expect(offered({ ...c, ...standalone })).toBe(true);
+      const other = { ...standalone, model: "T8124R", things: { ...c.things!, productCode: "T8124R" } };
+      expect(intent("motionDetectionType", 6, { ...c, ...other }), "1298 there").toBeUndefined();
+      expect(offered({ ...c, ...other })).toBe(false);
+    });
   });
 
   describe("detection sub-switches (1719 / 2706)", () => {
@@ -227,7 +292,7 @@ describe("motion capability module", () => {
   describe("aiDetectType buildCommand", () => {
     it("emits the 1350 SET_PAYLOAD envelope on cmd 1298 (mChannel 0, mValue3 0, channel in payload)", () => {
       // Live-observed: 1298 is the detailed bitmask; the value passes through raw (here 0x3000f).
-      const cmd = intent("aiDetectType", 0x3000f, ctx([], 3));
+      const cmd = intent("aiDetectType", 0x3000f, ctx([MOTION_CMD.AI_DETECT_TYPE], 3));
       expect(cmd).toMatchObject({
         kind: "set-payload",
         cmd: MOTION_CMD.AI_DETECT_TYPE, // 1298 — mirrors the night-vision envelope
@@ -237,9 +302,39 @@ describe("motion capability module", () => {
       });
     });
 
+    it("leaves the written mask on 1298 once the device answered, where the getter reads it", () => {
+      const cmd = intent("aiDetectType", 0x3000b, ctx([MOTION_CMD.AI_DETECT_TYPE], 3))!;
+      expect(commandReflection(cmd)).toEqual({ param: MOTION_CMD.AI_DETECT_TYPE, raw: "196619" });
+
+      const dev = Device.fromRecord("T8416P0000000000", {
+        model: "T8416",
+        deviceType: 104,
+        params: { [MOTION_CMD.AI_DETECT_TYPE]: "196611" },
+      });
+      dev.bindActions({ ...ctx([MOTION_CMD.AI_DETECT_TYPE], 3), codec: "camera" }, { dispatch: async () => {} });
+      expect(dev.motion?.()?.aiDetectType).toBe(0x30003);
+      dev.applyParams({ [MOTION_CMD.AI_DETECT_TYPE]: commandReflection(cmd)!.raw });
+      expect(dev.motion?.()?.aiDetectType).toBe(0x3000b);
+    });
+
     it("throws on a non-integer / negative value (no bogus bitmask on the wire)", () => {
-      expect(() => intent("aiDetectType", -1, ctx([]))).toThrow(/aiDetectType: -1 is not a valid value/);
-      expect(() => intent("aiDetectType", "x", ctx([]))).toThrow(/aiDetectType: "x" is not a valid value/);
+      const reported = ctx([MOTION_CMD.AI_DETECT_TYPE]);
+      expect(() => intent("aiDetectType", -1, reported)).toThrow(/aiDetectType: -1 is not a valid value/);
+      expect(() => intent("aiDetectType", "x", reported)).toThrow(/aiDetectType: "x" is not a valid value/);
+    });
+
+    it("is offered only on a device that reports 1298", () => {
+      expect(
+        intent("aiDetectType", 0x3000f, { ...ctx([MOTION_CMD.MOTION_SENSITIVITY], 0), model: "T84A1" }),
+      ).toBeUndefined();
+    });
+
+    it("lists aiDetectType in dev.properties only once the device reports 1298", () => {
+      const record = { model: "T84A1", deviceType: 10005, params: { [MOTION_CMD.MOTION_SENSITIVITY]: "3" } };
+      const dev = Device.fromRecord("T84A1R", record);
+      expect(dev.properties.map((p) => p.name)).not.toContain("aiDetectType");
+      dev.reresolve({ ...record, params: { ...record.params, [MOTION_CMD.AI_DETECT_TYPE]: "196623" } });
+      expect(dev.properties.find((p) => p.name === "aiDetectType")?.reported).toBe(true);
     });
   });
 
@@ -257,18 +352,34 @@ describe("motion capability module", () => {
       expect(encodeAiDetectType({})).toBe(AiDetectType.enabledBase);
     });
 
+    it("all other motions is 0x8000: the app's All motions over Humans only takes 0x3000f to 0x3800f", () => {
+      expect(
+        encodeAiDetectType({
+          humanRecognition: true,
+          humanDetection: true,
+          vehicle: true,
+          pet: true,
+          otherMotions: true,
+        }),
+      ).toBe(0x3800f);
+      expect(decodeAiDetectType(0x3800f).otherMotions).toBe(true);
+      expect(decodeAiDetectType(0x3000f).otherMotions).toBe(false);
+    });
+
     it("decode is the inverse (ignores the base + any unmodelled high bits like one hub's 0x180)", () => {
       expect(decodeAiDetectType(0x3000f)).toEqual({
         humanRecognition: true,
         humanDetection: true,
         vehicle: true,
         pet: true,
+        otherMotions: false,
       });
       expect(decodeAiDetectType(0x3000b)).toEqual({
         humanRecognition: true,
         humanDetection: true,
         vehicle: false,
         pet: true,
+        otherMotions: false,
       });
       // A hub reporting 0x3018f: the extra 0x180 bits aren't in our model → still decodes the 4 known types.
       expect(decodeAiDetectType(0x3018f)).toMatchObject({ vehicle: true, pet: true });

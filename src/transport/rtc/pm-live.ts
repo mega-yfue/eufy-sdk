@@ -197,7 +197,7 @@ export interface RtcPmLiveOptions {
 
 /**
  * One live view on a PM call's media ICE. `start()` sends the start once ICE is connected and then checks for its
- * answer at once and every second, ten times: a queued reply above 0 or a first video unit is success, any other
+ * answer at once and every second, ten times: a queued reply above 0 or media already arriving is success, any other
  * answer or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs` ends
  * it with a {@link StationUnreachableError}, unless `redial` gives a new call to go on with inside the same `connectMs`.
  * `stop()` sends the stop.
@@ -207,9 +207,10 @@ export interface RtcPmLiveOptions {
  * access unit's last byte must be the start's header channel (`sendRTCChannelNotify`), else it is dropped; the 8
  * bytes before it, a u64 LE ms timestamp no further than 100 years ahead of the clock, go with it. A key frame of 17
  * bytes or more with its IDR NAL header past offset 0 is then opened from that header + 2, and dropped when it does
- * not open. After a drop, units wait for the next key frame. Audio (payload type 111) carries the same trailer and,
- * with `gcm`, is opened whole; a payload whose tag fails goes on deciphered all the same, as the app inserts it. An
- * audio packet whose RTP seq is not past the last one emitted is a repeat, and dropped.
+ * not open. After a drop, units wait for the next key frame. Audio (payload type 111) carries the same trailer, its
+ * timestamp going with the frame as the video's does, so both stamp one device clock; with `gcm`, audio is opened
+ * whole, and a payload whose tag fails goes on deciphered all the same, as the app inserts it. An audio packet whose
+ * RTP seq is not past the last one emitted is a repeat, and dropped.
  */
 export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private anke!: Anke;
@@ -224,6 +225,8 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private running = false;
   private closed = false;
   private firstUnit = false;
+  /** The result of the last {@link command}'s `ANKE` answer when it was 0 or below and not -1 (none queued). */
+  private refusal?: number;
   private firstKey = false;
   private waitKey = false;
   private startedAt = 0;
@@ -306,8 +309,9 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   }
 
   private async sendStart(): Promise<void> {
-    if (!(await this.command(this.startCommand!)) && this.running)
-      this.fail(new Error("rtc pm live: start not answered"));
+    if ((await this.command(this.startCommand!)) || !this.running) return;
+    const why = this.refusal === undefined ? "not answered" : `refused (${this.refusal})`;
+    this.fail(new Error(`rtc pm live: start ${why}`));
   }
 
   /**
@@ -329,16 +333,22 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   }
 
   /**
-   * Send a command: over `ANKE`, its answer checked as the app does (`setCmd2Rtcp`), or by its own `send`. `true` on
-   * success.
+   * Send a command: over `ANKE`, or by its own `send`. `true` on success. An `ANKE` command succeeds on an answer above
+   * 0 or once any audio or video packet has arrived, which is wider than the app's check (`setCmd2Rtcp`): that counts
+   * an answer above 0 or a first video frame. An `ANKE` answer of 0 or below other than -1 is kept in {@link refusal};
+   * a command never answered, or one sent by its own `send` (which keeps no code), leaves it unset.
    */
   async command(c: RtcLiveCommand): Promise<boolean> {
+    this.refusal = undefined;
     if (c.send) return c.send();
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
       const r = this.anke.result(c.cmd);
-      if (r > 0 || this.firstUnit) return true;
-      if (r !== -1) return false;
+      if (r > 0 || this.audioSeq !== undefined || this.units.size) return true;
+      if (r !== -1) {
+        this.refusal = r;
+        return false;
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
     return false;
@@ -402,15 +412,15 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
 
   private onAudio(packet: Buffer): void {
     const payload = rtpPayload(packet);
-    const data = payload && this.untrail(payload)?.data;
+    const { data, ms: sourceTimestamp } = (payload && this.untrail(payload)) || {};
     const plain = data && (this.opts.gcm ? mediaOpen(this.call.key, this.call.iv, data, 0, true) : data);
     if (payload && this.audioLogged < AUDIO_LOG_PACKETS) this.logAudio(packet, payload, data, plain);
     const seq = packet.readUInt16BE(2);
     const ahead = this.audioSeq === undefined ? 1 : (seq - this.audioSeq) & 0xffff;
     if (!plain || !ahead || ahead >= 0x8000) return;
     this.audioSeq = seq;
-    if (isAdts(plain)) this.emit("audio", { codec: "aac-lc", data: plain });
-    else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG });
+    if (isAdts(plain)) this.emit("audio", { codec: "aac-lc", data: plain, sourceTimestamp });
+    else this.emit("audio", { codec: "aac-eld", data: plain, config: AAC_ELD_AUDIO_SPECIFIC_CONFIG, sourceTimestamp });
   }
 
   /**

@@ -7,13 +7,14 @@ import { describeDevice } from "./access.js";
 import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext, InboundSignal } from "./types.js";
-import type {
-  Command,
-  CommandSink,
-  AutoLockSnapshot,
-  DeviceUserDirectory,
-  Ff09SettingsReader,
-  MediaProvider,
+import {
+  reflectCommand,
+  type Command,
+  type CommandSink,
+  type AutoLockSnapshot,
+  type DeviceUserDirectory,
+  type Ff09SettingsReader,
+  type MediaProvider,
 } from "../../core/contracts.js";
 
 /**
@@ -115,7 +116,12 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
     );
   if (kind === "doorlock-pass-through-actuate") return sink.dispatch({ kind, ...identity });
   if (kind === "keyed-payload-actuate")
-    return sink.dispatch({ kind, adminUserId: ctx.adminUserId, ...identity, ...(lockV12 && { lockV12 }) });
+    return sink.dispatch(
+      reflectCommand(
+        { kind, adminUserId: ctx.adminUserId, ...identity, ...(lockV12 && { lockV12 }) },
+        { param: 6000, raw: engage ? "4" : "3" },
+      ),
+    );
   return sink.dispatch({ kind, adminUserId: ctx.adminUserId!, ...identity });
 }
 
@@ -233,11 +239,19 @@ function nativeReport(signal: InboundSignal): Record<string, unknown> | undefine
   return report?.code === 0 ? report : undefined;
 }
 
+/** The envelope `apiCommand` the app sends each keypad opcode under over P2P; over secure MQTT all four go under 1940. */
+const KEYPAD_CMD = { ADD_PW: 6002, UPDATE_PW: 6014, QUERY_ALL_USERS: 6007, DELETE_USER: 6004 } as const;
+
 /**
- * The keypad's `ff09` opcodes and the envelope `apiCommand` the app sends them under on a C33, C30 and S3: add a code,
- * change one, and delete a user with every code stored under it.
+ * The keypad's `ff09` opcodes with their {@link KEYPAD_CMD}: add a code, change one, list them all, and delete a user
+ * with every code stored under it.
  */
-const KEYPAD = { add: 0x24, change: 0x26, delete: 0x2d, apiCommand: 6012 } as const;
+const KEYPAD = {
+  add: [0x24, KEYPAD_CMD.ADD_PW],
+  change: [0x26, KEYPAD_CMD.UPDATE_PW],
+  list: [0x2c, KEYPAD_CMD.QUERY_ALL_USERS],
+  delete: [0x2d, KEYPAD_CMD.DELETE_USER],
+} as const;
 
 /**
  * The locks that take keypad codes over `ff09`: the Smart Lock C33, C30 and C220 and the FamiLock S3. The C220 takes
@@ -288,7 +302,7 @@ const PERMANENT: KeypadWindow = {
 };
 
 /**
- * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}), its days `YYYY-MM-DD`.
+ * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}).
  * Throws on a zone it maps to none.
  */
 function lockClock(tz: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
@@ -400,10 +414,12 @@ const oneTime = (starts: Buffer): KeypadWindow => ({
   singleUse: 1,
 });
 
-/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}. */
+/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}, read from the formatted
+ * parts: the text's field order depends on the Node's ICU data. */
 function lockToday(tz: string | undefined): Buffer {
-  const [year = 0, month = 0, day = 0] = lockClock(tz, {}).format(Date.now()).split("-").map(Number);
-  return frameDate({ year, month, day });
+  const parts = lockClock(tz, {}).formatToParts(Date.now());
+  const field = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return frameDate({ year: field("year"), month: field("month"), day: field("day") });
 }
 
 /**
@@ -428,6 +444,9 @@ function famiLockSchedule({ fields: [startDay, endDay, week, startTime, endTime]
 export type KeypadValidity =
   { starts: string; ends: string } | { starts: string; ends: string; days: readonly Weekday[] } | { once: true };
 
+/** A two-byte short id or password id as the cloud spells it: upper-case hex. */
+const shortHex = (id: Buffer) => id.toString("hex").toUpperCase();
+
 /**
  * Add a keypad code under `window` as the app does: the cloud creates the user and assigns its short id, the lock
  * stores the code under it and answers the code's password id in `a1`, and the cloud records that id in upper-case
@@ -447,7 +466,7 @@ async function addPasscode(
   if (!/^\d+$/.test(passcode)) throw new Error("lock.addPasscode: a passcode is digits only");
   const shortUserId = await users.addUser(name);
   const remains = `cloud user ${shortUserId} remains`;
-  const passwordId = await exchange(KEYPAD.add, KEYPAD.apiCommand, [
+  const passwordId = await exchange(...KEYPAD.add, [
     Buffer.from(passcode, "ascii"),
     Buffer.from([window.userType]),
     ...window.fields,
@@ -460,7 +479,7 @@ async function addPasscode(
       if (reply.status !== 0) throw new Error(`lock.addPasscode: device result ${reply.status} (${remains})`);
       const id = reply.fields.get(0xa1);
       if (id?.length !== 2) throw new Error(`lock.addPasscode: the reply carries no password id (${remains})`);
-      return id.toString("hex").toUpperCase();
+      return shortHex(id);
     },
     (e: Error) => {
       throw new Error(`lock.addPasscode: ${e.message}; the lock may hold the code (${remains})`, { cause: e });
@@ -473,6 +492,89 @@ async function addPasscode(
     );
   });
   return { shortUserId, passwordId };
+}
+
+/**
+ * A keypad code as its lock lists it: its user's short id and name, its password id, and when it admits its holder,
+ * absent for a permanent code. The lock lists no digits.
+ */
+export interface KeypadPasscode {
+  shortUserId: string;
+  passwordId: string;
+  name: string;
+  when?: KeypadValidity;
+}
+
+/** The field `tag` of a listed code, `length` bytes long where one is given; throws on a code without it. */
+function listedField(code: ReadonlyMap<number, Buffer>, tag: number, length?: number): Buffer {
+  const value = code.get(tag);
+  if (!value || (length !== undefined && value.length !== length))
+    throw new Error(`lock.listPasscodes: a listed code carries no usable field ${tag.toString(16)}`);
+  return value;
+}
+
+/**
+ * When a listed code admits its holder, `undefined` for a permanent one: user type `a2` `5` is a One-Time code,
+ * validity `ad` `2` a Time Span on every weekday, `1` a Repeated Entry on all day, and no `ad` with dates `00000000`
+ * to `ffffffff`, every weekday and all day a permanent code, the account's own included. A C30 may leave `ad` out of
+ * a scheduled code: with an end date, all day is a Repeated Entry and hours on every weekday a Time Span. The dates
+ * `a4`–`a5`, weekday byte `a6` and times `a7`–`a8` are spelled as {@link KeypadWindow} sends them. Throws on any
+ * other window.
+ */
+function listedValidity(code: ReadonlyMap<number, Buffer>): KeypadValidity | undefined {
+  const two = (n: number | undefined) => String(n).padStart(2, "0");
+  const day = (tag: number) => {
+    const d = listedField(code, tag, 4);
+    return `${String(d.readUInt16LE(0)).padStart(4, "0")}-${two(d[2])}-${two(d[3])}`;
+  };
+  const time = (tag: number) => [...listedField(code, tag, 2)].map(two).join(":");
+  const week = listedField(code, 0xa6, 1)[0]!;
+  const allDay =
+    listedField(code, 0xa7, 2).readUInt16BE(0) === 0 && listedField(code, 0xa8, 2).readUInt16BE(0) === 0xffff;
+  const validity = code.get(0xad)?.[0];
+  if (listedField(code, 0xa2, 1)[0] === 5) return { once: true };
+  const unbounded =
+    listedField(code, 0xa4, 4).readUInt32BE(0) === 0 && listedField(code, 0xa5, 4).readUInt32BE(0) === 0xffffffff;
+  if (validity === undefined && unbounded && allDay && (week & 0x7f) === 0x7f) return undefined;
+  const unstated = validity === undefined && listedField(code, 0xa5, 4).readUInt32BE(0) !== 0xffffffff;
+  if (allDay && (validity === 1 || unstated))
+    return { starts: day(0xa4), ends: day(0xa5), days: WEEKDAYS.filter((_, bit) => week & (1 << bit)) };
+  if (week === 0xff && (validity === 2 || unstated))
+    return { starts: `${day(0xa4)}T${time(0xa7)}`, ends: `${day(0xa5)}T${time(0xa8)}` };
+  const window = [0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xad].map((tag) => code.get(tag)?.toString("hex") ?? "-").join(" ");
+  throw new Error(`lock.listPasscodes: code ${shortHex(listedField(code, 0xa3, 2))} has an unknown window ${window}`);
+}
+
+/**
+ * List a lock's keypad codes as the app does. The lock answers in pages: each query carries the number of entries
+ * received so far, and status `0` promises another page where `5` ends the list, on an empty page too. An entry is
+ * the fields `a1`–`ad`, `a1` first, and stands for one credential whose type `a1` states: `1` a fingerprint, `2` a
+ * keypad code, `3` an NFC card, `4` a palm vein, `5` a face. Every entry counts towards the next page and the codes
+ * alone are listed, `a3` their password id and `aa` their user's short id. Any other status, and a page that promises
+ * more and holds no entry, rejects the whole list.
+ */
+async function listPasscodes(exchange: NonNullable<Ff09SettingsReader["exchange"]>): Promise<KeypadPasscode[]> {
+  const entries: Map<number, Buffer>[] = [];
+  let status: number;
+  do {
+    const received = entries.length;
+    const reply = await exchange(...KEYPAD.list, [Buffer.from([received])]);
+    for (const { tag, value } of reply.run) {
+      if (tag === 0xa1) entries.push(new Map());
+      entries.at(-1)?.set(tag, value);
+    }
+    status = reply.status;
+    if (status !== 5 && (status !== 0 || entries.length === received))
+      throw new Error(`lock.listPasscodes: device result ${status} after ${received} entries`);
+  } while (status === 0);
+  return entries
+    .filter((entry) => entry.get(0xa1)?.[0] === 2)
+    .map((code) => ({
+      shortUserId: shortHex(listedField(code, 0xaa, 2)),
+      passwordId: shortHex(listedField(code, 0xa3, 2)),
+      name: listedField(code, 0xa9).toString("utf8"),
+      when: listedValidity(code),
+    }));
 }
 
 /**
@@ -489,10 +591,7 @@ async function changePasscode(
 ): Promise<void> {
   if (!/^[0-9a-fA-F]{4}$/.test(passwordId)) throw new Error("lock.changePasscode: a password id is 4 hex digits");
   if (!/^\d+$/.test(passcode)) throw new Error("lock.changePasscode: a passcode is digits only");
-  const reply = await exchange(KEYPAD.change, KEYPAD.apiCommand, [
-    Buffer.from(passwordId, "hex"),
-    Buffer.from(passcode, "ascii"),
-  ]);
+  const reply = await exchange(...KEYPAD.change, [Buffer.from(passwordId, "hex"), Buffer.from(passcode, "ascii")]);
   if (reply.status !== 0) throw new Error(`lock.changePasscode: device result ${reply.status}`);
 }
 
@@ -512,7 +611,7 @@ async function deleteUser(
   if (shortUserId.toLowerCase() === ownShortUserId.toLowerCase()) {
     throw new Error("lock.deleteUser: refusing to delete the account's own user");
   }
-  const reply = await exchange(KEYPAD.delete, KEYPAD.apiCommand, [Buffer.from(shortUserId, "hex")]);
+  const reply = await exchange(...KEYPAD.delete, [Buffer.from(shortUserId, "hex")]);
   if (reply.status !== 0) throw new Error(`lock.deleteUser: device result ${reply.status}`);
   await users.deleteUser(shortUserId);
 }
@@ -680,6 +779,22 @@ export const LOCK_MEMBERS = {
   ),
 
   /**
+   * List the keypad codes a Smart Lock C33, C30 or C220 or a FamiLock S3 holds, the account's own included: each
+   * one's user, password id and window, on the lock's own clock, and never its digits.
+   */
+  listPasscodes: {
+    ...provided(
+      "ff09Settings",
+      (settings, { ctx }) => {
+        const exchange = settings.exchange?.bind(settings);
+        return KEYPAD_LOCKS.includes(ctx.deviceType) && exchange ? () => listPasscodes(exchange) : undefined;
+      },
+      "List the keypad passcodes the lock holds: user, password id and schedule, without the digits.",
+    ),
+    answers: true,
+  },
+
+  /**
    * Change a keypad code on a Smart Lock C33, C30 or C220 or a FamiLock S3 by the password id `addPasscode` answers,
    * keeping its user, password id and schedule.
    */
@@ -752,8 +867,8 @@ export const LOCK_MEMBERS = {
 /**
  * The `locked` boolean a `lockState` push carries, derived from which `LockPushEvent` fired: the seven
  * `*_LOCK` actions (262..268) → `true`, the six `*_UNLOCK` actions (257..261 + 269) → `false`. The rest
- * of the 257..771 range — alarms, low-power, offline/online, OTA/status — is not a lock transition and
- * contributes no `locked` field, so a consumer reads state only from an event that actually carries one.
+ * of the 257..771 range — offline/online, OTA/status — is not a lock transition and contributes no
+ * `locked` field, so state is read only from an event that actually carries one.
  */
 function decodeLockTransition(signal: InboundSignal): Record<string, unknown> {
   if (signal.source !== "push" || signal.eventType === undefined) return {};
@@ -780,7 +895,8 @@ function notifyReport(signal: InboundSignal): Record<string, unknown> | undefine
  * `lock` — smart lock. `locked` reports lock state via param 6000 (4=locked, 3=unlocked);
  * a device that reports no stable state param carries its transitions on the `lockState` event instead,
  * whose payload names the decoded `locked`. A lock or unlock push also lands as 6000, as the app writes the
- * lock status notify into its param cache; the command's ack carries no state.
+ * lock status notify into its param cache; a confirmed keyed-payload actuation also lands 6000, while other
+ * command acks carry no state.
  */
 export const LOCK: CapabilityModule = {
   capability: "lock",
@@ -808,7 +924,22 @@ export const LOCK: CapabilityModule = {
         ? "smart_lock_onoff_status" in record.things.properties
         : codec === "lock" || Object.hasOwn(record.params ?? {}, 6000),
   },
-  // Inbound FCM lock events (LockPushEvent 257..771: (un)lock actions + alarms) → one "lockState", whose
-  // payload carries a decoded `locked` boolean for the (un)lock actions (see decodeLockTransition).
-  events: [{ source: "push", match: [257, 771], emit: "lockState", derive: decodeLockTransition }],
+  /**
+   * Inbound FCM lock events. The `LockPushEvent` range 257..771 is a `lockState`, whose payload carries a
+   * decoded `locked` boolean for the (un)lock actions (see decodeLockTransition), except 513..522, the lock
+   * alarms from low power to a door state error: those are a `lockAlarm` whose `alarm` is the id's
+   * `LockPushEvent` name, since none of them is a lock transition.
+   */
+  events: [
+    { source: "push", match: [257, 512], emit: "lockState", derive: decodeLockTransition },
+    {
+      source: "push",
+      match: [513, 522],
+      emit: "lockAlarm",
+      derive: (s) => ({
+        alarm: s.source === "push" && s.eventType !== undefined ? LockPushEvent[s.eventType] : undefined,
+      }),
+    },
+    { source: "push", match: [523, 771], emit: "lockState", derive: decodeLockTransition },
+  ],
 };

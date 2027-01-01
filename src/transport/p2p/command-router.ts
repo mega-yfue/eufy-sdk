@@ -79,8 +79,10 @@ import { captureSnapshotFromShared, recordClip } from "./media.js";
 import {
   RECORDING_STATIONS,
   STANDALONE_RECORDING_CAMERAS,
+  RecordingDecoder,
   decodeRecording,
   receiveRecording,
+  type RecordingFrame,
   recordingKeyframeKey,
   type RecordingStation,
   type RecordingTransfer,
@@ -216,15 +218,6 @@ const NATIVE_ANSWER = {
 /** How long the app's request queue holds a station after a hand-down without the call's result (`KmmP2PClient`). */
 const REQUEST_SLOT_MS = 500;
 
-/**
- * Serial prefixes of the stations the app does not reconnect when their session ends (`getConnectBlackList`, which
- * `P2PWatchDog` skips on a 1044). Every other station whose session ends after it connected is connected again at once.
- */
-const NO_RECONNECT_PREFIXES = (
-  "T8130 T8131 T8122 T8123 T8124 T8134 T8B00 T8170 T8171 T8173 T8790 T8214 T7401 T7400 T8510 T8520 T8500 T8501 " +
-  "T8503 T8502 T8506 T8531 T85V0 T87B0 T87B1 T87B2 T87B3 T87B4 T87B5 T8150 T8151 T8152 T8153 T86P2 T8110 T8115 T814X"
-).split(" ");
-
 /** The Wi-Fi bridge's serial prefix (`SnUtils.Z4`), whose session the app's `ESLWifiBridgeP2pReceiver` reads. */
 const WIFI_BRIDGE_PREFIX = "T8021";
 
@@ -316,6 +309,19 @@ function sameLiveOpt(a: unknown, b: unknown): boolean {
 }
 
 /** The P2P session + routing params resolved for a device serial (see {@link P2PCommandRouter.resolveSession}). */
+/**
+ * A `get_ciphers` answer without its key material: the entry count, then per entry its `cipher_id` and the length of
+ * `ecc_private_key` and `private_key`, or `absent`.
+ */
+function describeCiphers(ciphers: readonly Record<string, unknown>[]): string {
+  const len = (v: unknown) => (typeof v === "string" && v ? `${v.length} chars` : "absent");
+  const entries = ciphers.map(
+    (c) =>
+      `cipher_id ${String(c.cipher_id)}: ecc_private_key ${len(c.ecc_private_key)}, private_key ${len(c.private_key)}`,
+  );
+  return `${ciphers.length} ${ciphers.length === 1 ? "entry" : "entries"}${entries.length ? ` [${entries.join("; ")}]` : ""}`;
+}
+
 /** `x` as JSON, a `"$userId"` a bundle's parser put in it (`ZoneInfo.account`) the account id, as the 1350 envelope fills it. */
 const withUser = (x: unknown, accountId: string) => JSON.stringify(x, (_, v) => (v === "$userId" ? accountId : v));
 
@@ -374,9 +380,14 @@ export interface P2PRouterDeps {
   sessionPerCamera?: boolean;
 }
 
-/** The key a camera's own media connection is filed under ({@link P2PRouterDeps.sessionPerCamera}). */
-const mediaKeyOf = (parentSn: string, channel: number) => `${parentSn}#live:${channel}`;
-const isMediaKey = (key: string) => key.includes("#live:");
+/**
+ * The key a camera's own media connection is filed under, over P2P and RTC ({@link P2PRouterDeps.sessionPerCamera}).
+ * Over RTC a lens picked with `view` has a key of its own.
+ */
+export const mediaKeyOf = (parentSn: string, channel: number, view?: number) =>
+  `${parentSn}#live:${channel}${view === undefined ? "" : `:${view}`}`;
+/** Whether `key` names a camera's own media connection rather than a station's. */
+export const isMediaKey = (key: string) => key.includes("#live:");
 
 export class P2PCommandRouter {
   /** P2P sessions per key, opened on demand. */
@@ -600,9 +611,9 @@ export class P2PCommandRouter {
    * int, so 136 zero bytes, sent through the session's sender like any command.
    *
    * The `close` handler drops the session from the {@link SessionManager} and disposes any shared live
-   * source riding this station (consumers get `stop`; a later attach rebuilds via the factory). A station session
-   * that ends on its own after it connected, the app's 1044, is opened again at once unless its serial is on
-   * {@link NO_RECONNECT_PREFIXES}.
+   * source riding this station (consumers get `stop`; a later attach rebuilds via the factory). The router
+   * never reopens a session that ended: {@link P2PRouterDeps.onClose} reports it, and only the client knows whether
+   * the station is wired. A battery station ends its session to sleep, and a reopen wakes it.
    */
   private makeSession(
     stationSn: string,
@@ -638,16 +649,12 @@ export class P2PCommandRouter {
       });
       return session;
     }
-    let connected = false;
     session.on("connect", () => {
-      connected = true;
       if (this.manager.get(stationSn) === session) this.deps.onConnect(stationSn);
     });
     session.on("close", (reason: P2PCloseReason) => {
       if (this.manager.get(stationSn) !== session) return;
       this.tearDownStation(stationSn, reason);
-      if (connected && !NO_RECONNECT_PREFIXES.some((prefix) => stationSn.startsWith(prefix)))
-        void this.prewarm(stationSn);
     });
     session.on("level2Ready", ({ cipherId }: { cipherId: number }) => this.deps.onLevel2Ready(stationSn, cipherId));
     session.on("peerAnswer", (atMs: number) => {
@@ -687,6 +694,8 @@ export class P2PCommandRouter {
    * from the cache under `${userId}_${cipherId}`, else from `data[0]` of a `get_ciphers` call, asked at most twice
    * while no key comes back; a call that fails ends the lookup. Version 8 asks with `station_sn` and keeps
    * `ecc_private_key`; any other version asks with `sn` and keeps `private_key`. Only a non-empty key is cached.
+   * Each answer is logged at debug by {@link describeCiphers}, with the serial field asked by and whether the user id
+   * asked for is the signed-in account's; no key material is logged.
    */
   private async cipherKeyFor(
     cipherId: number,
@@ -699,7 +708,13 @@ export class P2PCommandRouter {
     const ecc = version === 8;
     try {
       for (let pass = 0; pass < 2; pass++) {
-        const [cipher] = await this.deps.mega.getCiphers([cipherId], userId, stationSn, ecc ? "station_sn" : "sn");
+        const field = ecc ? "station_sn" : "sn";
+        const ciphers = await this.deps.mega.getCiphers([cipherId], userId, stationSn, field);
+        const who = userId === this.deps.mega.auth?.userId ? "the signed-in account" : "another account";
+        (this.deps.logger ?? noopLogger).debug(
+          `[p2p] ${stationSn} get_ciphers ${cipherId} by ${field} for ${who}, pass ${pass + 1}: ${describeCiphers(ciphers)}`,
+        );
+        const [cipher] = ciphers;
         const key = ecc ? cipher?.ecc_private_key : cipher?.private_key;
         if (key) {
           this.cipherKeyCache.set(cacheKey, key);
@@ -906,8 +921,7 @@ export class P2PCommandRouter {
         await this.sendFf09Actuate(sn, cmd);
         return false;
       case "keyed-payload-actuate":
-        await this.sendKeyedPayloadActuate(sn, cmd);
-        return true;
+        return this.sendKeyedPayloadActuate(sn, cmd);
       case "doorlock-pass-through-actuate":
         await this.sendDoorlockPassThrough(sn, cmd);
         return false;
@@ -1018,7 +1032,8 @@ export class P2PCommandRouter {
 
   /**
    * Download one recording `station` holds for the attached camera `sn`, then decode it
-   * ({@link decodeRecording}). `station` is the entry {@link mediaProviderFor} bound. Downloads queue per
+   * ({@link decodeRecording}), or with `opts.sink` decode it frame by frame into the sink as it arrives
+   * ({@link RecordingDecoder}). `station` is the entry {@link mediaProviderFor} bound. Downloads queue per
    * station: the station streams one recording at a time on the camera's channel, so a download starts only
    * once the previous one has drained ({@link RecordingTransfer.drained}), even when that one's caller already
    * has its answer. An abort while waiting rejects without sending anything; an abort mid-transfer rejects at
@@ -1058,22 +1073,16 @@ export class P2PCommandRouter {
    * is looked up, and its absence rejects `key-unavailable` before anything is sent. A station in the clear
    * reads no cipher, and `opts.cipherId` is not read. On a station with {@link RecordingStation.keyframeHead} the
    * keyframe key comes from the station's reply ({@link recordingKeyframeKey}) under the station's serial and
-   * `p2p_did`, and a reply that names none rejects `key-unavailable`.
+   * `p2p_did`, and a reply that names none rejects `key-unavailable`. The request carries the
+   * station record's `admin_user_id`, else the user's own id.
    */
   private async startRecordingDownload(
     sn: string,
     station: RecordingStation,
     opts: RecordingDownloadOpts,
   ): Promise<{ recording: Promise<RecordingDownload>; drained: Promise<void> }> {
-    // `MediaP2PSendManager.d` quotes `MediaAccountInfo.userId`, `AccountDelegate.m(station)` (DefaultDownloadStrategy).
-    const {
-      session,
-      parentSn,
-      channel,
-      zmediaAccountId: accountId,
-    } = await this.resolveSession(sn, {
-      signal: opts.signal,
-    });
+    const { session, parentSn, channel } = await this.resolveSession(sn, { signal: opts.signal });
+    const accountId = adminUserIdOf(this.recordFor(parentSn)?.raw) || this.deps.mega.auth?.userId || "";
     const path = station.path(channel, opts.recording, opts.storagePath);
     if (!path) {
       throw new RecordingDownloadError(
@@ -1090,6 +1099,16 @@ export class P2PCommandRouter {
     if (station.sealed && !eccKey) {
       throw new RecordingDownloadError("key-unavailable", `cipher ${opts.cipherId} could not be obtained`);
     }
+    const stationRecord = this.recordFor(parentSn);
+    const stationDid = stationRecord?.p2pDid ?? (stationRecord?.raw as { p2p_did?: string } | undefined)?.p2p_did ?? "";
+    const keyframeKeyFrom = (reply: Buffer | undefined) => {
+      if (!station.keyframeHead) return undefined;
+      const key = recordingKeyframeKey(reply, parentSn, stationDid);
+      if (!key) throw new RecordingDownloadError("key-unavailable", "the station named no key for the recording");
+      return key;
+    };
+    const sink = opts.sink;
+    let streamed: RecordingDecoder | undefined;
     const transfer = receiveRecording(session, {
       path,
       accountId,
@@ -1098,18 +1117,18 @@ export class P2PCommandRouter {
       missingCode: station.missingCode,
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
+      ...(sink
+        ? {
+            onFrame: (frame: RecordingFrame, reply: Buffer | undefined) =>
+              (streamed ??= new RecordingDecoder(station, eccKey, keyframeKeyFrom(reply), sink)).push(frame),
+          }
+        : {}),
     });
-    const stationRecord = this.recordFor(parentSn);
-    const stationDid = stationRecord?.p2pDid ?? (stationRecord?.raw as { p2p_did?: string } | undefined)?.p2p_did ?? "";
     return {
       recording: transfer.frames.then(async (frames) => {
-        const keyframeKey = station.keyframeHead
-          ? recordingKeyframeKey(await transfer.reply, parentSn, stationDid)
-          : undefined;
-        if (station.keyframeHead && !keyframeKey) {
-          throw new RecordingDownloadError("key-unavailable", "the station named no key for the recording");
-        }
-        return decodeRecording(frames, station, eccKey, keyframeKey);
+        if (!sink) return decodeRecording(frames, station, eccKey, keyframeKeyFrom(await transfer.reply));
+        streamed ??= new RecordingDecoder(station, eccKey, keyframeKeyFrom(await transfer.reply), sink);
+        return streamed.finish();
       }),
       drained: transfer.drained,
     };
@@ -1567,7 +1586,7 @@ export class P2PCommandRouter {
     sn: string,
     param: number,
     data: Record<string, unknown>,
-    opts: { timeoutMs?: number } = {},
+    opts: { timeoutMs?: number; match?: (payload: Record<string, unknown>) => boolean } = {},
   ): Promise<Record<string, unknown>> {
     const { session, channel } = await this.resolveSession(sn);
     const timeoutMs = opts.timeoutMs ?? 15000;
@@ -1578,9 +1597,10 @@ export class P2PCommandRouter {
       }, timeoutMs);
       const onData = (f: P2PFrame): void => {
         const j = f.json as { cmd?: number; payload?: unknown } | undefined;
-        if (j?.cmd === param && j.payload && typeof j.payload === "object") {
+        const payload = j?.cmd === param && j.payload && typeof j.payload === "object" ? j.payload : undefined;
+        if (payload && (opts.match?.(payload as Record<string, unknown>) ?? true)) {
           cleanup();
-          resolve(j.payload as Record<string, unknown>);
+          resolve(payload as Record<string, unknown>);
         }
       };
       const cleanup = (): void => {
@@ -1950,11 +1970,14 @@ export class P2PCommandRouter {
    *
    * It goes once at the next {@link keyedSeq}, as the app's `ESLAnkerP2PService.q` sends it, and
    * {@link awaitKeyedReply} settles it on the replies: a non-zero code, a sequence refusal included, throws and
-   * nothing is resent. Commands run one at a time per device: the replies carry no correlation id, so one
+   * nothing is resent. Resolves `true` once the lock reported the state, `false` when it only took the command. Commands run one at a time per device: the replies carry no correlation id, so one
    * command's answer must never be read as another's.
    */
-  private sendKeyedPayloadActuate(sn: string, cmd: Extract<Command, { kind: "keyed-payload-actuate" }>): Promise<void> {
-    if (cmd.lockV12) return this.sendLockV12Actuate(sn, cmd);
+  private sendKeyedPayloadActuate(
+    sn: string,
+    cmd: Extract<Command, { kind: "keyed-payload-actuate" }>,
+  ): Promise<boolean> {
+    if (cmd.lockV12) return this.sendLockV12Actuate(sn, cmd).then(() => true);
     return this.serializeAnswered(sn, async () => {
       const devicePublicKey = await this.deps.mega.getDevicePublicKey(sn);
       const { session, channel, zmediaAccountId: accountId } = await this.resolveSession(sn);
@@ -1964,7 +1987,8 @@ export class P2PCommandRouter {
       const code = await this.awaitKeyedReply(sn, session, channel, cmd.engage, () =>
         session.sendSetPayload(CommandType.P2P_ON_OFF_LOCK, payload, { accountId, channel, key }),
       );
-      if (code !== 0) throw new Error(`keyed-payload command rejected by ${sn} with code ${code}`);
+      if (code) throw new Error(`keyed-payload command rejected by ${sn} with code ${code}`);
+      return code === 0;
     });
   }
 
@@ -2271,10 +2295,11 @@ export class P2PCommandRouter {
   }
 
   /**
-   * Send one keyed-payload command and read its result from the replies on its channel: the `SET_PAYLOAD` echo
-   * (a `commandResult`, an int32), or the `NOTIFY_PAYLOAD` `P2P_QUERY_STATUS_IN_LOCK` (1955) report of the state
-   * this command drives to, by `engage` ({@link keyedPayloadReportCode}); a report of the other state is a
-   * previous command's and is ignored. No reply within {@link KEYED_REPLY_MS} rejects.
+   * Send one keyed-payload command and read its result from the replies on its channel: the `NOTIFY_PAYLOAD`
+   * `P2P_QUERY_STATUS_IN_LOCK` (1955) report of the state this command drives to, by `engage`
+   * ({@link keyedPayloadReportCode}), or a non-zero `SET_PAYLOAD` echo (a `commandResult`, an int32). A 0 echo only
+   * says the lock took the command: it waits {@link KEYED_REPORT_MS} for the report and answers `undefined` without
+   * one, as for a command to the state the lock is already in. No reply within {@link KEYED_REPLY_MS} rejects.
    */
   private awaitKeyedReply(
     sn: string,
@@ -2282,14 +2307,18 @@ export class P2PCommandRouter {
     channel: number,
     engage: boolean,
     send: () => void,
-  ): Promise<number> {
-    return this.awaitReply(
+  ): Promise<number | undefined> {
+    return this.awaitReply<number | undefined>(
       session,
       P2PCommandRouter.KEYED_REPLY_MS,
       () => new Error(`keyed-payload command to ${sn} drew no reply`),
       send,
-      (done) => ({
-        result: (r) => r.channel === channel && done(r.code),
+      (done, expire) => ({
+        result: (r) => {
+          if (r.channel !== channel) return;
+          if (r.code !== 0) return done(r.code);
+          expire(P2PCommandRouter.KEYED_REPORT_MS, () => done(undefined));
+        },
         data: (f) => {
           if (f.channel !== channel || f.commandId !== CommandType.CMD_NOTIFY_PAYLOAD) return;
           const code = keyedPayloadReportCode(f.json, engage);
@@ -2301,6 +2330,13 @@ export class P2PCommandRouter {
 
   /** The app's overtime for a lock command (`ESLAnkerP2PService.s`, `ESLP2PService`, `ESLStationP2PService`, 20 s). */
   private static readonly KEYED_REPLY_MS = 20_000;
+
+  /**
+   * How long a keyed command waits for the state report after a 0 echo; the report follows in about two seconds.
+   * Shorter than the app's overtime, since a command to the state the lock is already in draws no report and the
+   * next command to the lock waits behind it.
+   */
+  private static readonly KEYED_REPORT_MS = 6_000;
 
   /**
    * **`ff09-actuate` intent** — build the `ff09` AES-128-CBC frame ({@link buildFf09Frame}, shared with the

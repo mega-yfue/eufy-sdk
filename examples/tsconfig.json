@@ -1,7 +1,7 @@
 {
   // Type-checks the examples against the BUILT library types (../dist/*.d.ts). Run `npm run build`
   // first. `npm run typecheck:examples` runs this with --noEmit; CI does too. Examples are ESM .ts
-  // run directly by Node 24 (type-stripping), importing the ESM dist.
+  // run directly by Node (type-stripping), importing the ESM dist.
   "compilerOptions": {
     "target": "ES2024",
     "lib": ["ES2024"],

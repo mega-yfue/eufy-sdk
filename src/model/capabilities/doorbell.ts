@@ -2,11 +2,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { coerceEnumValue, enumLabels } from "../../core/util.js";
 import { DeviceType } from "../device-types.js";
 import { DoorbellPushEvent } from "../push-events.js";
-import { levelToPercent, percentToLevel, setScalar } from "./access.js";
+import { coercePercent, percentToLevel, setScalar } from "./access.js";
 import { bundled, thingWrite, wired } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { CapabilityModule } from "./types.js";
-import { reflectCommand, type MediaProvider } from "../../core/contracts.js";
+import { reflectCommand, type MediaProvider, type VoiceClip } from "../../core/contracts.js";
 
 /**
  * The P2P **feature-command ids** this doorbell capability drives. Capability-owned wire vocabulary
@@ -63,23 +63,14 @@ export type DoorbellRingtoneValue = (typeof DoorbellRingtone)[keyof typeof Doorb
  * Returned by `dev.doorbell()?.quickResponses()`; pass `voiceId` to `playQuickResponse`. Owned by the
  * doorbell capability (the client transport stays doorbell-agnostic — it only knows generic P2P).
  */
-export interface QuickResponse {
-  /** The response's `voice_id` — pass to `playQuickResponse` to play it. */
-  voiceId: number;
-  /** Human-readable label, e.g. "Please leave it at the door". */
-  name: string;
-  /** On-device audio path, e.g. `/system/snd//QuickReply_1.snd` or `/user/quick_respone_diy//QuickReply_5.aac`. */
-  path: string;
-  /** `false` = predefined/eufy-shipped (`/system/snd/`); `true` = user-recorded custom (`/user/…`). */
-  custom: boolean;
-}
+export type QuickResponse = VoiceClip;
 
 /**
  * Bound doorbell controls — the object returned by `dev.doorbell()`. The status LED is NOT here: a
  * doorbell is a `camera`-codec device, so its LED lives on the shared `dev.camera().setStatusLed()`
  * surface, which swaps to the doorbell's own wire by family (one action, not a duplicate here).
- * `playQuickResponse` is always present (it orchestrates a live stream); `quickResponses` (a P2P
- * request/reply query that RETURNS data) is present only when the device is bound to a live client
+ * `playQuickResponse` is always present (it orchestrates a live stream); `quickResponses` (a
+ * query that RETURNS data) is present only when the device is bound to a live client
  * with a {@link MediaProvider} — hence optional, call with `?.`.
  */
 export type DoorbellActions = Surface<typeof DOORBELL_MEMBERS>;
@@ -178,10 +169,7 @@ export const DOORBELL_MEMBERS = {
     description:
       "Doorbell chime volume 0..100, sent as a level on the product's described range; distinct from ringtoneVolume.",
     ...wired("device_chime_hb_ring_volume", String),
-    coerceFor: (ctx) => (raw) => {
-      const level = Number(raw);
-      return Number.isFinite(level) ? levelToPercent("device_chime_hb_ring_volume", level, ctx) : String(raw);
-    },
+    coerceFor: coercePercent("device_chime_hb_ring_volume"),
     write: (v, ctx) => {
       const raw = String(percentToLevel("device_chime_hb_ring_volume", Number(v), ctx));
       const cmd = thingWrite("device_chime_hb_ring_volume", raw, ctx);
@@ -270,23 +258,41 @@ export const DOORBELL_MEMBERS = {
   ),
 
   /**
-   * Fetch the doorbell's quick-response list — a P2P request/reply query that returns data, so it
-   * exists only on a device bound to a media provider that offers one.
+   * Fetch the doorbell's quick-response list, from the source the product's description names, as the app does:
    *
-   * The transport stays doorbell-agnostic: it runs a GENERIC SET_PAYLOAD query (sub-cmd → reply
-   * payload); this capability owns the sub-command id (6237) and the reply parsing.
+   * - The device, by a GENERIC SET_PAYLOAD query (sub-cmd 6237 → reply payload), where the description offers the
+   *   action `play_quickresponse_p2p`, or where there is no description.
+   * - The cloud, where it does not: a product that keeps no list of its own, or one behind a station whose firmware
+   *   does not serve it.
+   * - Both where the description lists `need_merge_quickresponse_list`: the cloud's predefined responses, then the
+   *   device's whose name none of those has. One source failing leaves the other's list; both failing throws.
    */
   quickResponses: provided(
     "media",
-    (m) =>
-      m.p2pQuery &&
-      (async (opts?: { timeoutMs?: number }): Promise<QuickResponse[]> => {
-        const payload = await m.p2pQuery!(DOORBELL_CMD.GET_QUICK_RESPONSE_LIST, opts);
-        const voiceList = Array.isArray(payload?.voice_list)
-          ? (payload.voice_list as Array<Record<string, unknown>>)
-          : [];
-        return parseQuickResponses(voiceList);
-      }),
+    ({ p2pQuery, voiceClips }, { ctx }) => {
+      const onDevice = !ctx.things || "play_quickresponse_p2p" in ctx.things.actions;
+      const merge = !!ctx.things && "need_merge_quickresponse_list" in ctx.things.properties;
+      const local =
+        onDevice &&
+        p2pQuery &&
+        (async (opts?: { timeoutMs?: number }) => {
+          const { voice_list } = (await p2pQuery(DOORBELL_CMD.GET_QUICK_RESPONSE_LIST, opts)) ?? {};
+          return parseQuickResponses(Array.isArray(voice_list) ? voice_list : []);
+        });
+      const cloud =
+        (merge || !onDevice) && voiceClips && (async () => (await voiceClips()).filter((c) => !onDevice || !c.custom));
+      if (!local || !cloud) return local || cloud || undefined;
+      return async (opts?: { timeoutMs?: number }): Promise<QuickResponse[]> => {
+        const [shipped, own] = await Promise.allSettled([cloud(), local(opts)]);
+        if (shipped.status === "rejected") {
+          if (own.status === "rejected") throw own.reason;
+          return own.value;
+        }
+        if (own.status === "rejected") return shipped.value;
+        const names = new Set(shipped.value.map((r) => r.name));
+        return [...shipped.value, ...own.value.filter((r) => !names.has(r.name))];
+      };
+    },
     "Fetch the doorbell's quick-response list.",
   ),
 } as const satisfies Members;

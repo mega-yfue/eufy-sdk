@@ -80,6 +80,7 @@ export type {
 } from "./thing-description.js";
 import { DISPLAY } from "./display.js";
 import { LOCATE } from "./locate.js";
+import { NVR_RECORDING, type NvrRecordingActions } from "./nvr-recording.js";
 import { TREAT } from "./treat.js";
 import { INFO } from "./info.js";
 
@@ -87,7 +88,7 @@ import { INFO } from "./info.js";
 // DeviceActionMap projection below (the single place a capability's accessor type is registered).
 import type { PtzActions } from "./ptz.js";
 import type { LightActions } from "./light.js";
-import type { RgbColor, SmartLightActions } from "./smart-light.js";
+import type { RgbColor, RgbcwColor, SmartLightActions } from "./smart-light.js";
 import type { CameraActions } from "./camera.js";
 import type { AudioActions } from "./audio.js";
 import type { BatteryActions } from "./battery.js";
@@ -110,7 +111,7 @@ import type { MowerActions } from "./mower.js";
 import type { LocateActions } from "./locate.js";
 import type { TreatActions } from "./treat.js";
 import type { DeviceInfo } from "./info.js";
-import type { CusPushAlarmType } from "../push-events.js";
+import type { CusPushAlarmType, LockPushEvent } from "../push-events.js";
 
 /** Every capability module, in a stable order (governs `mergeProperties`/`buildCommand` precedence). */
 const MODULES: CapabilityModule[] = [
@@ -140,6 +141,7 @@ const MODULES: CapabilityModule[] = [
   SUCTION,
   MOWER,
   LOCATE,
+  NVR_RECORDING,
   TREAT,
   DISPLAY,
   LINK,
@@ -373,7 +375,7 @@ export const STATION_PARAM_EVENTS: Readonly<Record<number, string>> = Object.fro
  * the mapping attached. The capability is what disambiguates a shared id.
  * @internal
  */
-export type EventHit = Pick<EventMapping, "payload" | "derive"> & {
+export type EventHit = Pick<EventMapping, "when" | "payload" | "derive"> & {
   emit: string;
   capability: Capability;
 };
@@ -400,7 +402,7 @@ export function buildEventIndex(modules: readonly CapabilityModule[]): Record<"p
   const idx: Record<"push" | "poll", EventIndex> = { push: mk(), poll: mk() };
   for (const m of modules) {
     for (const e of m.events ?? []) {
-      const hit = { emit: e.emit, capability: m.capability, payload: e.payload, derive: e.derive };
+      const hit = { emit: e.emit, capability: m.capability, when: e.when, payload: e.payload, derive: e.derive };
       if (Array.isArray(e.match)) idx[e.source].ranges.push({ lo: e.match[0], hi: e.match[1], ...hit });
       else {
         const at = idx[e.source].exact;
@@ -479,7 +481,8 @@ export function resolveHits(hits: EventHit[], capabilities?: ReadonlySet<Capabil
  */
 export function decodeEvent(signal: InboundSignal, capabilities?: ReadonlySet<Capability>): CapabilityEvent[] {
   if (signal.source === "push") {
-    return resolveHits(lookupEvents("push", signal.eventType), capabilities).map((hit) => ({
+    const applying = lookupEvents("push", signal.eventType).filter((hit) => hit.when?.(signal.payload ?? {}) ?? true);
+    return resolveHits(applying, capabilities).map((hit) => ({
       event: hit.emit,
       payload: {
         deviceSn: signal.deviceSn,
@@ -742,8 +745,13 @@ export interface DeviceEventMap {
    * the push's alarm source or stop reason, absent when the push carried none.
    */
   alarm: PushSemanticEvent & { phase?: "triggered" | "delayed" | "stopped"; type?: CusPushAlarmType };
-  /** Lock (un)locked or a lock alarm fired. */
+  /** Lock (un)locked, or another lock push of the `LockPushEvent` range 257..771 outside 513..522. */
   lockState: PushSemanticEvent;
+  /**
+   * A lock alarm push (`LockPushEvent` 513..522). `alarm` is the `LockPushEvent` name of the id, e.g.
+   * `"LOCK_MECHANICAL_ANOMALY"` for 519; `eventType` carries the id itself.
+   */
+  lockAlarm: PushSemanticEvent & { alarm?: keyof typeof LockPushEvent };
   /**
    * Entry sensor opened/closed. Arrives via push (seconds) or cloud poll (minutes), which carry the
    * state under different raw keys — read `open`, which both normalise to. Absent when the signal
@@ -822,7 +830,7 @@ export interface DeviceActionMap {
   ptz: PtzActions;
   /** Floodlight/spotlight: `on`/`off`/`set`, `setBrightness`/`setColorTemp`/`setEnabled`, `setAutoSpotlight`. */
   light: LightActions;
-  /** eufy_life smart light (T8L0x): `on`/`off`, `setBrightness`, `setColor`, `setEffect(lightId)`. */
+  /** eufy_life smart light (T8L0x): `on`/`off`, `setBrightness`, `setColor`/`setColorRgbcw`, `setEffect(lightId)`. */
   smartLight: SmartLightActions;
   /** Camera: `on`/`off`, privacy, status LED; `snapshot`/`live`/`record` when bound to a live client. */
   camera: CameraActions;
@@ -862,8 +870,10 @@ export interface DeviceActionMap {
   mower: MowerActions;
   /** RoboVac locate (find-robot beep): `locating`; `locate(on?)`. */
   locate: LocateActions;
-  /** Dog-camera treat launcher (read-only): `lastTossAt`. */
+  /** Dog-camera treat launcher: `lastTossAt`; `toss(distance)`, sent once and never resent. */
   treat: TreatActions;
+  /** Read-only NVR recording settings on an attached camera (`type` and `whenToRecord`). */
+  nvrRecording: NvrRecordingActions;
   /** Smart Display (read-only): `battery`. No display write is captured. */
   display: DisplayActions;
   /** Identity metadata (read-only): `{ manufacturer, model, serialNumber, name, deviceType?, firmwareVersion?, hardwareVersion? }`. */
@@ -1076,6 +1086,7 @@ export type {
   LightActions,
   SmartLightActions,
   RgbColor,
+  RgbcwColor,
   CameraActions,
   LockActions,
   SirenActions,
@@ -1092,6 +1103,7 @@ export type {
   SuctionActions,
   MowerActions,
   LocateActions,
+  NvrRecordingActions,
   TreatActions,
 };
 /**
@@ -1116,6 +1128,7 @@ export { LOCATE_MEMBERS } from "./locate.js";
 export { TREAT_MEMBERS } from "./treat.js";
 export { LOCK_MEMBERS } from "./lock.js";
 export { MOTION_MEMBERS } from "./motion.js";
+export { NVR_RECORDING_MEMBERS } from "./nvr-recording.js";
 export { PTZ_MEMBERS } from "./ptz.js";
 export { RTSP_MEMBERS } from "./rtsp.js";
 export { SIREN_MEMBERS } from "./siren.js";

@@ -1,9 +1,9 @@
 /**
- * Database wire — the ids and the whole-table query a station's on-station table and stored-image
+ * Database wire — the ids and the whole-table query a station's storage, table and stored-image
  * reads are built from.
  *
- * A HomeBase answers them over its P2P session and a T9000 over its RTC data channel, with the
- * same inner payloads, so both transports build their reads from this one module. The barrel does not
+ * On-station reads travel over P2P or the RTC data channel. Both transports build their reads
+ * from the shared command ids in this module. The barrel does not
  * re-export it: these are wire ids, not part of the package surface.
  *
  * @module p2p/database-wire
@@ -13,6 +13,8 @@
 export const CMD_DATABASE_IMAGE = 1308;
 /** CMD_DATABASE (1306) — query one on-station table; reply carries `{cmd:10000,count,data:[…]}`. */
 export const CMD_DATABASE = 1306;
+/** The inner `cmd` a `CMD_STORAGE_INFO_HB3` request carries. */
+export const STORAGE_INFO_QUERY = 11001;
 /**
  * Inner query cmds carried in a {@link CMD_DATABASE} payload. `FULL_TABLE` reads one table whole;
  * `COMBINATION_WITH_AI` is the AI event-history read that bundles the face roster.
@@ -43,4 +45,44 @@ export function fullTableQuery(count = 2000): Record<string, unknown> {
     start_time: "0",
     alarm_id: "",
   };
+}
+
+/**
+ * Read one station-local day, newest first. Each full page repeats its oldest id on the next.
+ * Only the recording group contributes rows or advances the cursor.
+ */
+export async function readRecordDay(
+  day: string,
+  readPage: (table: string, innerCmd: number, query: Record<string, unknown>) => Promise<unknown[]>,
+): Promise<unknown[]> {
+  const dayStart = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+  const next = new Date(Date.parse(dayStart) + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
+  const rows: unknown[] = [];
+  const seen = new Set<number>();
+  let startId = 0;
+  for (;;) {
+    const groups = (await readPage("history_record_info", DB_QUERY.COMBINATION_WITH_AI, {
+      ...fullTableQuery(DB_DAY_PAGE_ROWS),
+      start_date: day,
+      end_date: next,
+      start_id: startId,
+    })) as { table_name?: string; payload?: { record_id?: unknown; start_time?: unknown }[] }[];
+    const got = groups.flatMap((group) =>
+      group?.table_name === "history_record_info" && Array.isArray(group.payload) ? group.payload : [],
+    );
+    let oldestId = Infinity;
+    let reachedDayBefore = false;
+    for (const row of got) {
+      const id = Number(row.record_id);
+      if (id > 0) oldestId = Math.min(oldestId, id);
+      if (typeof row.start_time === "string" && row.start_time && row.start_time < dayStart) reachedDayBefore = true;
+      if (id > 0 && seen.has(id)) continue;
+      seen.add(id);
+      rows.push(row);
+    }
+    if (got.length < DB_DAY_PAGE_ROWS || reachedDayBefore) return rows;
+    if (oldestId === Infinity || (startId && oldestId >= startId))
+      throw new Error(`readRecordDay: history_record_info page from record ${startId} did not move back`);
+    startId = oldestId;
+  }
 }

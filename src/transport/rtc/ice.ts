@@ -29,6 +29,7 @@ import { onHostSubnet } from "../p2p/lan-ip.js";
 import { crc32 } from "node:zlib";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { traceLiveStart } from "../p2p/live-trace.js";
+import { requestReceiveBuffer } from "../receive-buffer.js";
 import { B64, randomChars, type RtcCallSdp } from "./call.js";
 import type { RtcSignalClient } from "./signal-client.js";
 import {
@@ -95,6 +96,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
     private readonly ufrag: string,
     private readonly pwd: string,
     private readonly juice = false,
+    private readonly logger: Logger = noopLogger,
   ) {
     super();
     this.controlling = juice;
@@ -105,6 +107,7 @@ export class IceAgent extends EventEmitter<IceEvents> {
   async start(remoteUfrag: string, remotePwd: string): Promise<void> {
     this.remote = { ufrag: remoteUfrag, pwd: remotePwd };
     await new Promise<void>((resolve) => this.socket.bind(0, resolve));
+    requestReceiveBuffer(this.socket, "[rtc-ice]", this.logger);
     const { port } = this.socket.address();
     for (const i of Object.values(networkInterfaces()).flat())
       if (i?.family === "IPv4" && !i.internal) this.offer("host", { address: i.address, port });
@@ -379,7 +382,7 @@ export function pmIce(
   ownSdp = true,
   logger: Logger = noopLogger,
 ): IceAgent {
-  const agent = new IceAgent(call.ufrag, call.pwd);
+  const agent = new IceAgent(call.ufrag, call.pwd, false, logger);
   const step = (step: "placed" | "answered" | "relay") => traceLiveStart(logger, { phase: "rtc-call", step });
   step("placed");
   const value = (line = "") => line.slice(line.indexOf(":") + 1).trim();
