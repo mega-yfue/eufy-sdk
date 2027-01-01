@@ -5,7 +5,7 @@
  * and subscribe to typed semantic events. Transport is internal.
  */
 
-// Facade: the EufyMega client + its public options/event types.
+// Facade: the EufyMega client and its public options/event types.
 export * from "./client/index.js";
 
 // Shared primitives: crypto, cross-cutting types, session store, utils.
