@@ -1,5 +1,5 @@
 import { createCipheriv } from "node:crypto";
-import { decodeImageV1, isV1Image, getImageKey, normalizePushImage, V1_PREFIX } from "../decodeImageV1.js";
+import { decodeImageV1, isV1Image, getIdSuffix, getImageKey, normalizePushImage, V1_PREFIX } from "../decodeImageV1.js";
 
 /** A synthetic v1 wrapper with the production-verified framing and key derivation. */
 const SERIAL = "T8010P1234567890";
@@ -56,5 +56,25 @@ describe("decodeImageV1 (legacy eufysecurity)", () => {
 
   it("key derivation is deterministic for the same inputs", () => {
     expect(getImageKey(SERIAL, P2P_DID, CODE)).toBe(getImageKey(SERIAL, P2P_DID, CODE));
+  });
+
+  it.each([
+    ["a 6-digit number: digits 1, 2, 4 and 6", "ABCDEF-123456-ABCDE", 1 + 2 + 4 + 4 + 6],
+    ["a 6-digit number whose 4th digit is 5 or more", "ABCDEF-123956-ABCDE", 1 + 2 + 9 + 6],
+    ["a 9-digit number: digits 1, 6, 7 and 9", "ABCDEF-900001208-ABCDE", 9 + 1 + 2 + 2 + 8],
+    ["a 9-digit number whose 7th digit is 5 or more", "ABCDEF-900001708-ABCDE", 9 + 1 + 7 + 8],
+    ["a number of another length", "ABCDEF-12345678-ABCDE", 100],
+  ])("derives the id-suffix from %s", (_, did, suffix) => {
+    expect(getIdSuffix(did)).toBe(suffix);
+  });
+
+  it("opens an image sealed under a 9-digit station id", () => {
+    // The key the id-suffix 22 gives, which the 6-digit id below shares (9 + 4 + 1 + 1 + 7).
+    const key = Buffer.from(getImageKey(SERIAL, "ABCDEF-940107-ABCDE", CODE), "utf-8").subarray(0, 16);
+    const cipher = createCipheriv("aes-128-ecb", key, null);
+    cipher.setAutoPadding(false);
+    const head = Buffer.concat([cipher.update(original.subarray(0, 256)), cipher.final()]);
+    const blob = Buffer.concat([Buffer.from(`${V1_PREFIX}:${SERIAL}:${CODE}:`), head, original.subarray(256)]);
+    expect(normalizePushImage(blob, "ABCDEF-900001208-ABCDE")).toEqual(original);
   });
 });
