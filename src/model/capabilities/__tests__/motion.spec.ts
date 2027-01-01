@@ -10,7 +10,7 @@ import {
 import type { MotionActions } from "../motion.js";
 
 import type { CommandContext } from "../types.js";
-import type { Command } from "../../../core/contracts.js";
+import { commandReflection, type Command } from "../../../core/contracts.js";
 import { buildActions, buildCommand, describeCapabilities } from "../index.js";
 import { parseThingsList, resolveThing } from "../thing-description.js";
 import { propertiesOf } from "../members.js";
@@ -300,6 +300,21 @@ describe("motion capability module", () => {
         channel: 0,
         mValue3: 0,
       });
+    });
+
+    it("leaves the written mask on 1298 once the device answered, where the getter reads it", () => {
+      const cmd = intent("aiDetectType", 0x3000b, ctx([MOTION_CMD.AI_DETECT_TYPE], 3))!;
+      expect(commandReflection(cmd)).toEqual({ param: MOTION_CMD.AI_DETECT_TYPE, raw: "196619" });
+
+      const dev = Device.fromRecord("T8416P0000000000", {
+        model: "T8416",
+        deviceType: 104,
+        params: { [MOTION_CMD.AI_DETECT_TYPE]: "196611" },
+      });
+      dev.bindActions({ ...ctx([MOTION_CMD.AI_DETECT_TYPE], 3), codec: "camera" }, { dispatch: async () => {} });
+      expect(dev.motion?.()?.aiDetectType).toBe(0x30003);
+      dev.applyParams({ [MOTION_CMD.AI_DETECT_TYPE]: commandReflection(cmd)!.raw });
+      expect(dev.motion?.()?.aiDetectType).toBe(0x3000b);
     });
 
     it("throws on a non-integer / negative value (no bogus bitmask on the wire)", () => {

@@ -22,7 +22,7 @@ import type {
   InboundSignal,
 } from "./types.js";
 import type { ParamValue } from "../types.js";
-import type { Command } from "../../core/contracts.js";
+import { reflectCommand, type Command } from "../../core/contracts.js";
 
 /**
  * The P2P **feature-command ids** this motion capability drives. Capability-owned wire vocabulary
@@ -586,7 +586,8 @@ export const MOTION_MEMBERS = {
    * value (1) — NOT this bitmask, so 1298 is the read/write id.
    *
    * The value arrives in two shapes, both read by the app's 1298 parser: a bare bitmask, or a JSON
-   * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}).
+   * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}). A successful
+   * write leaves the bare bitmask on 1298, as the app records it.
    *
    * Offered once the device reports 1298.
    */
@@ -605,7 +606,10 @@ export const MOTION_MEMBERS = {
       requireFamily("aiDetectType", ctx, "camera");
       const n = Number(v);
       if (!Number.isInteger(n) || n < 0) return undefined;
-      return setPayload(MOTION_CMD.AI_DETECT_TYPE, { ai_detect_type: n, channel: ctx.channel }, ctx, 0, 0);
+      return reflectCommand(
+        setPayload(MOTION_CMD.AI_DETECT_TYPE, { ai_detect_type: n, channel: ctx.channel }, ctx, 0, 0),
+        { param: MOTION_CMD.AI_DETECT_TYPE, raw: String(n) },
+      );
     },
   },
   /**
