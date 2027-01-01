@@ -319,6 +319,37 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("pages a day by station record id over RTC and answers only the recording group", async () => {
+    const { router, data } = layers();
+    const route = { ...ROUTE, stationSn: "T8N00P0000000000" };
+    const table = "history_record_info";
+    const rows = Array.from({ length: 51 }, (_, i) => ({
+      record_id: 60 - i,
+      device_sn: i < 50 ? "removed" : "current",
+    }));
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction, payload } = JSON.parse(body as string).payload;
+      const groups = [
+        { table_name: "event_person_list", payload: [{ record_id: 1 }] },
+        { table_name: table, payload: payload.start_id ? rows.slice(49) : rows.slice(0, 50) },
+      ];
+      const reply = Buffer.from(JSON.stringify({ transaction, data: groups }));
+      queueMicrotask(() => data.emit("notify", 1306, reply, head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readRecordDay(route, "20261231", { timeoutMs: 100 })).resolves.toEqual(rows);
+    const requests = data.command.mock.calls.map(([, body]) => JSON.parse(body as string).payload);
+    expect(requests).toMatchObject(
+      [0, 11].map((start_id) => ({
+        cmd: 10011,
+        table,
+        payload: { start_id, count: 50, start_date: "20261231", end_date: "20270101" },
+      })),
+    );
+    expect(requests[0].transaction).not.toBe(requests[1].transaction);
+    router.close();
+  });
+
   it("names a read unanswered when the data channel connects only after its timeout", async () => {
     const { router, signal, data } = layers();
     signal.loggedIn = false;

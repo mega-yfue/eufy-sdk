@@ -62,6 +62,7 @@ import {
   DB_TABLE_TIMEOUT_MS,
   fullTableQuery,
   STORAGE_INFO_QUERY,
+  readRecordDay,
 } from "../p2p/database-wire.js";
 import { openReadableFromConsumer } from "../p2p/readable-egress.js";
 import { SharedLiveSource, attachUnlessAborted, type Consumer } from "../p2p/shared-live-source.js";
@@ -316,9 +317,29 @@ export class RtcCommandRouter {
     table: string,
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<unknown[]> {
+    return this.readDatabase(route, table, DB_QUERY.FULL_TABLE, fullTableQuery(), opts);
+  }
+
+  /** One station-local day of recording rows over the data channel, one timeout per page. */
+  readRecordDay(
+    route: RtcRoute,
+    day: string,
+    opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<unknown[]> {
+    return readRecordDay(day, (table, cmd, query) => this.readDatabase(route, table, cmd, query, opts));
+  }
+
+  /** A table or one page, matched by the station's echoed transaction. */
+  private readDatabase(
+    route: RtcRoute,
+    table: string,
+    cmd: number,
+    query: Record<string, unknown>,
+    opts: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<unknown[]> {
     this.lastTransaction = Math.max(Date.now(), this.lastTransaction + 1);
     const transaction = String(this.lastTransaction);
-    const payload = { cmd: DB_QUERY.FULL_TABLE, table, payload: fullTableQuery(), transaction };
+    const payload = { cmd, table, payload: query, transaction };
     return this.readJson(route, CMD_DATABASE, payload, opts, (body) => {
       if (String(body.transaction) !== transaction) return undefined;
       if (typeof body.mIntRet === "number" && body.mIntRet !== 0)

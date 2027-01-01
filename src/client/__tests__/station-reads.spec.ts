@@ -47,7 +47,12 @@ function harness(
       thingsOf: (sn: string) => unknown;
       thingDefault: (sn: string, identifier: string) => string | undefined;
     };
-    rtc: { readTable: unknown; readImage: unknown; readStorageInfo: () => Promise<unknown> };
+    rtc: {
+      readTable: unknown;
+      readImage: unknown;
+      readStorageInfo: () => Promise<unknown>;
+      readRecordDay: () => Promise<unknown[]>;
+    };
     p2p: {
       stationKeyOf: (sn: string) => string;
       ensureStation: (sn: string, signal?: AbortSignal) => Promise<void>;
@@ -79,6 +84,7 @@ function harness(
   const rtcTable = vi
     .spyOn(internals.rtc as { readTable: () => Promise<unknown[]> }, "readTable")
     .mockResolvedValue(ROWS);
+  const rtcDay = vi.spyOn(internals.rtc, "readRecordDay").mockResolvedValue(ROWS);
   const rtcImage = vi.spyOn(internals.rtc as { readImage: () => Promise<Buffer> }, "readImage").mockResolvedValue(JPEG);
   const rtcStorage = vi.spyOn(internals.rtc, "readStorageInfo").mockResolvedValue(STORAGE);
   internals.p2p = {
@@ -86,7 +92,7 @@ function harness(
     ensureStation: async () => undefined,
     getSessions: () => new Map(session ? [HUB, HB3].map((sn) => [sn, session]) : []),
   };
-  return { eufy, readDatabase, readStorageInfo, readRecordDay, rtcTable, rtcImage, rtcStorage };
+  return { eufy, readDatabase, readStorageInfo, readRecordDay, rtcTable, rtcImage, rtcStorage, rtcDay };
 }
 
 describe("readStationTable", () => {
@@ -149,14 +155,33 @@ describe("readStationHistory", () => {
     expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", signal });
   });
 
-  it("refuses an RTC station, a station whose description does not name cmd 10011, and one with no session", async () => {
-    const { eufy, readRecordDay, rtcTable } = harness();
-    await expect(eufy.readStationHistory(T9000, "20260410")).rejects.toThrow(/is an RTC station/);
+  it("reads the same day over RTC when the description names cmd 10011", async () => {
+    const { eufy, rtcDay, readRecordDay } = harness();
+    const signal = new AbortController().signal;
+    expect(await eufy.readStationHistory(T9000, "20260410", { signal, timeoutMs: 500 })).toEqual(ROWS);
+    expect(rtcDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stationSn: T9000 }), "20260410", {
+      signal,
+      timeoutMs: 500,
+    });
+    expect(readRecordDay).not.toHaveBeenCalled();
+  });
+
+  it("returns the same history rows over both transports, independent of current camera membership", async () => {
+    const { eufy, readRecordDay, rtcDay } = harness();
+    const rows = [...ROWS, { device_sn: "removed" }, { device_sn: CAMERA, station_sn: HUB }];
+    readRecordDay.mockResolvedValueOnce(rows);
+    rtcDay.mockResolvedValueOnce(rows);
+    expect(await eufy.readStationHistory(HB3, "20260410")).toEqual(rows);
+    expect(await eufy.readStationHistory(T9000, "20260410")).toEqual(rows);
+  });
+
+  it("refuses a station whose description does not name cmd 10011 and one with no session", async () => {
+    const { eufy, readRecordDay, rtcDay } = harness();
     await expect(eufy.readStationHistory(HUB, "20260410")).rejects.toThrow(/does not read its history with cmd 10011/);
     const { eufy: sessionless } = harness({ session: null });
     await expect(sessionless.readStationHistory(HB3, "20260410")).rejects.toThrow(/no P2P session/);
     expect(readRecordDay).not.toHaveBeenCalled();
-    expect(rtcTable).not.toHaveBeenCalled();
+    expect(rtcDay).not.toHaveBeenCalled();
   });
 });
 
