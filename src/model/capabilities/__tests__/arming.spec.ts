@@ -31,7 +31,7 @@ const noIdentityCtx: CommandContext = { channel: 0, codec: "station", paramIds: 
 describe("arming capability module", () => {
   it("declares the capability + schema", () => {
     expect(ARMING.capability).toBe("arming");
-    expect(ARMING.properties.map((p) => p.name)).toEqual(["armingMode"]);
+    expect(ARMING.properties.map((p) => p.name)).toEqual(["armingMode", "armingWorkingMode"]);
   });
 
   it("proves arming via the guard-mode param 1224", () => {
@@ -445,6 +445,29 @@ describe("arming capability module", () => {
       await expect(acts.setDeviceNotification!(ArmingMode.home, 0, false)).rejects.toThrow("p2p timeout");
       await acts.setDeviceNotification!(ArmingMode.home, 17, false);
       expect(sent[1]).toMatchObject({ data: { devices: [{ action: 0x01000009 }, {}, { action: 0x01000000 }] } });
+    });
+  });
+
+  describe("workingMode", () => {
+    const listing = (...ids: string[]) =>
+      parseThingsList({
+        things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
+      }).T0000!;
+    const bound = (things?: CommandContext["things"]) => {
+      const read = (name: string) => (name === "armingWorkingMode" ? { value: 1, ts: 1 } : undefined);
+      const deps = { ctx: { ...ctx, paramIds: new Set([1151]), things }, sink: { dispatch: async () => {} } };
+      return (buildActions(["arming"], { ...deps, read: read as MemberDeps["read"] }) as { arming: ArmingActions })
+        .arming;
+    };
+
+    it("reads the mode in effect where the description lists arming_working_mode, and without a description", () => {
+      expect(bound(listing("arming_working_mode")).workingMode).toBe(1);
+      expect(bound().workingMode).toBe(1);
+      expect("setWorkingMode" in bound()).toBe(false);
+    });
+
+    it("is absent where the description lists no arming_working_mode, whatever is reported", () => {
+      expect("workingMode" in bound(listing("arming_selected_mode"))).toBe(false);
     });
   });
 
