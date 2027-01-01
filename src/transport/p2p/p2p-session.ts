@@ -1390,9 +1390,9 @@ export class P2PSession extends EventEmitter {
 
   /**
    * Unwrap the RSA-wrapped AES media key from a keyframe. Standard PKCS#1 v1.5 — decrypt with
-   * `RSA_PKCS1_PADDING`. This needs Node ≥24.5 (OpenSSL 3.5.1), which re-enabled PKCS1 `privateDecrypt`
-   * after the intermediate OpenSSL (3.2–3.4) disabled it as a Marvin/CVE-2023-46809 mitigation — hence
-   * the pinned engine. Returns `undefined` on failure (frame is skipped).
+   * `RSA_PKCS1_PADDING`. Node refuses PKCS1 `privateDecrypt` (its Marvin/CVE-2023-46809 mitigation) when its
+   * OpenSSL does not do implicit rejection; the OpenSSL of Node 22.20, 24.5 and 26 does, hence the engine range.
+   * Returns `undefined` on failure (frame is skipped).
    */
   private rsaUnwrapKey(wrapped: Buffer): Buffer | undefined {
     if (!this.rsaPrivateKey) return undefined;

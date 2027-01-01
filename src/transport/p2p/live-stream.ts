@@ -289,8 +289,8 @@ export class LiveStream extends EventEmitter {
   /**
    * The Annex-B payload of a frame that starts an access unit. The authenticated ECIES/GCM
    * {@link VideoFrameDecoder} goes first: its HMAC and GCM checks fail closed on a frame not sealed for its
-   * key. The session's RSA path cannot: on Node ≥ 24.5, PKCS#1 v1.5 decryption of a key not wrapped for it
-   * returns pseudo-random bytes instead of throwing (implicit rejection), which would decode an ECC
+   * key. The session's RSA path cannot: PKCS#1 v1.5 decryption of a key not wrapped for it returns
+   * pseudo-random bytes instead of throwing (implicit rejection, which Node requires), which would decode an ECC
    * keyframe into noise. The session's decode, which also passes plaintext frames, and the header strip
    * follow.
    */
