@@ -10,8 +10,8 @@ your own account.
 
 ## Requirements
 
-- **Node.js ≥ 24.5.0** — the client uses `node --env-file` and native fetch-era APIs, and needs the
-  OpenSSL 3.5.1 that 24.5.0 bundles to decode E2E camera video. See `.nvmrc`.
+- **Node.js 22.20+, 24.5+ or 26** — the client uses `node --env-file` and native fetch-era APIs, and
+  decoding E2E camera video needs an OpenSSL with implicit RSA rejection, which those releases bundle.
 - **Runtime dependencies — two:** `mqtt` and `protobufjs`. Everything else is Node built-ins (`fetch`,
   `node:crypto`, `BigInt`). A v2 push thumbnail is reconstructed synchronously, so it blocks the Node.js
   event loop while it runs — but no frame is decoded or re-encoded: the frame geometry and the contrast

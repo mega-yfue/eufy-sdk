@@ -71,11 +71,12 @@ import { decodeFrame } from "./frame.js";
 import { renderFrame, setPayloadJson } from "./write-commands.js";
 import { onHostSubnet } from "./lan-ip.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
+import { requestReceiveBuffer } from "../receive-buffer.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import {
   CMD_DATABASE,
   CMD_DATABASE_IMAGE,
-  DB_DAY_PAGE_ROWS,
+  readRecordDay,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
   fullTableQuery,
@@ -103,15 +104,6 @@ const LOOKUP_RETRY_MS = 1_000;
 const RELAY_AFTER_ACK_MS = 250;
 /** RLY_PKT copies sent per RLY_TO, as the vendor client sends them. */
 const RELAY_PACKET_COPIES = 4;
-/**
- * The receive buffer a session's socket asks the OS for.
- *
- * A station sends a keyframe as one burst, up to 161 video datagrams of 1074 bytes within 10 ms. The Linux
- * default buffer of 212992 bytes drops part of such a burst before the socket is read, and the frames those
- * datagrams belong to arrive incomplete. 4 MiB queues many
- * such bursts, so a keyframe survives the event loop being busy elsewhere for a moment.
- */
-const RECEIVE_BUFFER_BYTES = 4 * 1024 * 1024;
 /**
  * How long a station is given to answer a lookup before the connection gives up on it and closes.
  *
@@ -737,31 +729,10 @@ export class P2PSession extends EventEmitter {
     return this.closed;
   }
 
-  /**
-   * Ask the OS for {@link RECEIVE_BUFFER_BYTES} on a bound socket, and log once per session when it grants
-   * less (debug) or refuses (warn).
-   *
-   * The request is made here rather than through `createSocket`'s `recvBufferSize`: Node applies that option
-   * inside the bind callback, where a refusal is thrown out of reach of this session and ends the process.
-   */
+  /** {@link requestReceiveBuffer} on a bound socket, reporting a lower grant or a refusal once per session. */
   private requestReceiveBuffer(socket: dgram.Socket): void {
-    let granted: number;
-    try {
-      socket.setRecvBufferSize(RECEIVE_BUFFER_BYTES);
-      granted = socket.getRecvBufferSize();
-    } catch {
-      granted = 0;
-    }
-    if (granted >= RECEIVE_BUFFER_BYTES || this.receiveBufferReported) return;
-    this.receiveBufferReported = true;
-    const [level, outcome] =
-      granted > 0 ? (["debug", ` (granted ${granted})`] as const) : (["warn", " (request refused)"] as const);
-    this.logger[level](
-      `[p2p] ${this.cfg.stationSn} UDP receive buffer below the ${RECEIVE_BUFFER_BYTES} bytes requested` +
-        outcome +
-        `; live video can lose keyframes. Raise the OS limit (net.core.rmem_max on Linux, ` +
-        `kern.ipc.maxsockbuf on BSD) to at least ${RECEIVE_BUFFER_BYTES}.`,
-    );
+    const logger = this.receiveBufferReported ? noopLogger : this.logger;
+    if (!requestReceiveBuffer(socket, `[p2p] ${this.cfg.stationSn}`, logger)) this.receiveBufferReported = true;
   }
 
   /**
@@ -1390,9 +1361,9 @@ export class P2PSession extends EventEmitter {
 
   /**
    * Unwrap the RSA-wrapped AES media key from a keyframe. Standard PKCS#1 v1.5 — decrypt with
-   * `RSA_PKCS1_PADDING`. This needs Node ≥24.5 (OpenSSL 3.5.1), which re-enabled PKCS1 `privateDecrypt`
-   * after the intermediate OpenSSL (3.2–3.4) disabled it as a Marvin/CVE-2023-46809 mitigation — hence
-   * the pinned engine. Returns `undefined` on failure (frame is skipped).
+   * `RSA_PKCS1_PADDING`. Node refuses PKCS1 `privateDecrypt` (its Marvin/CVE-2023-46809 mitigation) when its
+   * OpenSSL does not do implicit rejection; the OpenSSL of Node 22.20, 24.5 and 26 does, hence the engine range.
+   * Returns `undefined` on failure (frame is skipped).
    */
   private rsaUnwrapKey(wrapped: Buffer): Buffer | undefined {
     if (!this.rsaPrivateKey) return undefined;
@@ -1688,37 +1659,9 @@ export class P2PSession extends EventEmitter {
     signal?: AbortSignal;
   }): Promise<unknown[]> {
     const { accountId, day, timeoutMs, signal } = opts;
-    const dayStart = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
-    const next = new Date(Date.parse(dayStart) + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
-    const rows: unknown[] = [];
-    const seen = new Set<number>();
-    let startId = 0;
-    for (;;) {
-      const groups = (await this.readDatabase("history_record_info", {
-        accountId,
-        innerCmd: DB_QUERY.COMBINATION_WITH_AI,
-        query: { ...fullTableQuery(DB_DAY_PAGE_ROWS), start_date: day, end_date: next, start_id: startId },
-        timeoutMs,
-        signal,
-      })) as { table_name?: string; payload?: { record_id?: unknown; start_time?: unknown }[] }[];
-      const got = groups.flatMap((group) =>
-        group?.table_name === "history_record_info" && Array.isArray(group.payload) ? group.payload : [],
-      );
-      let oldestId = Infinity;
-      let reachedDayBefore = false;
-      for (const row of got) {
-        const id = Number(row.record_id);
-        if (id > 0) oldestId = Math.min(oldestId, id);
-        if (typeof row.start_time === "string" && row.start_time && row.start_time < dayStart) reachedDayBefore = true;
-        if (id > 0 && seen.has(id)) continue;
-        seen.add(id);
-        rows.push(row);
-      }
-      if (got.length < DB_DAY_PAGE_ROWS || reachedDayBefore) return rows;
-      if (oldestId === Infinity || (startId && oldestId >= startId))
-        throw new Error(`readRecordDay: history_record_info page from record ${startId} did not move back`);
-      startId = oldestId;
-    }
+    return readRecordDay(day, (table, innerCmd, query) =>
+      this.readDatabase(table, { accountId, innerCmd, query, timeoutMs, signal }),
+    );
   }
 
   /**

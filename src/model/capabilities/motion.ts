@@ -5,8 +5,10 @@ import {
   HB3PairedDevicePushEvent,
   IndoorPushEvent,
   OutOfViewPushEvent,
+  securityPushIs,
 } from "../push-events.js";
 import { describeDevice, setJson, setJsonRaw, setPayload, setScalar } from "./access.js";
+import { bundled, bundleEntry } from "./bundle.js";
 import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import { DeviceType } from "../device-types.js";
 import type {
@@ -20,7 +22,7 @@ import type {
   InboundSignal,
 } from "./types.js";
 import type { ParamValue } from "../types.js";
-import type { Command } from "../../core/contracts.js";
+import { reflectCommand, type Command } from "../../core/contracts.js";
 
 /**
  * The P2P **feature-command ids** this motion capability drives. Capability-owned wire vocabulary
@@ -91,6 +93,11 @@ export const MOTION_CMD = {
    * {@link encodeAiDetectType}).
    */
   AI_DETECT_TYPE: 1298,
+  /**
+   * Humans only or all motions, one value for the camera (app `CMD_DEV_PUSHMSG_MODE`): `0` and `2` on the wire.
+   * The coarse counterpart of {@link AI_DETECT_TYPE}, for a camera whose settings bundle has no per-type choice.
+   */
+  DETECTION_TYPE: 1252,
   /**
    * Notification **snooze** — temporarily silence motion/detection notifications for N seconds. A
    * **bare JSON frame, NOT a `1350`/`1700`
@@ -502,6 +509,18 @@ export function decodeRadarWdSwitch(raw: unknown): boolean | undefined {
   return asBool(s);
 }
 
+/** `detection_type_set` as each product's settings bundle writes and reads it. */
+const DETECTION_TYPE = bundled(["detection_type_set"], MOTION_CMD.DETECTION_TYPE, true);
+
+/**
+ * Where the product's bundle writes `detection_type_set` on {@link MOTION_CMD.DETECTION_TYPE}. The same
+ * identifier is the per-type choice of {@link MOTION_CMD.AI_DETECT_TYPE} on another station or product.
+ */
+function writesDetectionType(ctx: AvailabilityContext): boolean {
+  const frames = Object.values(bundleEntry("detection_type_set", ctx)?.write ?? {});
+  return DETECTION_TYPE.available(ctx) && frames.every((f) => f.cmd === MOTION_CMD.DETECTION_TYPE);
+}
+
 /**
  * `motion` — PIR / motion detection. `motionDetection` (1011), `motionSensitivity` (see
  * `MOTION_CMD.MOTION_SENSITIVITY`), and `snoozeTime` (see `MOTION_CMD.SNOOZE_TIME`) are
@@ -567,7 +586,8 @@ export const MOTION_MEMBERS = {
    * value (1) — NOT this bitmask, so 1298 is the read/write id.
    *
    * The value arrives in two shapes, both read by the app's 1298 parser: a bare bitmask, or a JSON
-   * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}).
+   * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}). A successful
+   * write leaves the bare bitmask on 1298, as the app records it.
    *
    * Offered once the device reports 1298.
    */
@@ -586,8 +606,25 @@ export const MOTION_MEMBERS = {
       requireFamily("aiDetectType", ctx, "camera");
       const n = Number(v);
       if (!Number.isInteger(n) || n < 0) return undefined;
-      return setPayload(MOTION_CMD.AI_DETECT_TYPE, { ai_detect_type: n, channel: ctx.channel }, ctx, 0, 0);
+      return reflectCommand(
+        setPayload(MOTION_CMD.AI_DETECT_TYPE, { ai_detect_type: n, channel: ctx.channel }, ctx, 0, 0),
+        { param: MOTION_CMD.AI_DETECT_TYPE, raw: String(n) },
+      );
     },
+  },
+  /**
+   * Which motions count, as the app's own value: humans only, or all motions. Read and written on 1252 alone, so
+   * the bundle's other params for the identifier stay with {@link MOTION_MEMBERS.aiDetectType}.
+   */
+  motionDetectionType: {
+    type: "enum",
+    kind: "scalar",
+    ...DETECTION_TYPE,
+    available: writesDetectionType,
+    readAliases: [],
+    description:
+      "Which motions trigger a detection, humans only or all motions, as the app's own value for the product " +
+      "(its description names each), written and read as the product's settings bundle does (param 1252).",
   },
   /**
    * The raw sensitivity a solo camera REPORTS — and only reports: its scale writes to
@@ -794,7 +831,8 @@ export const MOTION: CapabilityModule = {
   /**
    * Inbound FCM motion pushes → `"motion"`: 3101 is camera-family AI motion
    * (`DoorbellPushEvent`/`IndoorPushEvent.MOTION_DETECTION`), 14 is a standalone PIR motion sensor
-   * (`CusPushEvent.MOTION_SENSOR_PIR`).
+   * (`CusPushEvent.MOTION_SENSOR_PIR`), and 1 is the detection push of cameras that send no 3xxx id
+   * (`CusPushEvent.SECURITY`), which {@link securityPushIs} tells apart: a vehicle, an animal, a person or plain motion.
    *
    * Inbound detection pushes. Each kind gets its OWN event name rather than one `motion` event with a
    * discriminator: they are separate detections, the same shape the existing pet/package events follow.
@@ -804,6 +842,21 @@ export const MOTION: CapabilityModule = {
    */
   events: [
     { source: "push", match: DoorbellPushEvent.MOTION_DETECTION, emit: "motion" },
+    { source: "push", match: CusPushEvent.SECURITY, when: securityPushIs("motion"), emit: "motion" },
+    {
+      source: "push",
+      match: CusPushEvent.SECURITY,
+      when: securityPushIs("animal"),
+      emit: "petDetection",
+      claim: CAMERA_AI_CLAIM,
+    },
+    {
+      source: "push",
+      match: CusPushEvent.SECURITY,
+      when: securityPushIs("vehicle"),
+      emit: "vehicleDetected",
+      claim: VEHICLE_CLAIM,
+    },
     { source: "push", match: CusPushEvent.MOTION_SENSOR_PIR, emit: "motion" },
     {
       source: "push",

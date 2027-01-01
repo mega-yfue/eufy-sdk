@@ -1,4 +1,10 @@
-import { DoorbellPushEvent, HB3PairedDevicePushEvent, OutOfViewPushEvent } from "../push-events.js";
+import {
+  CusPushEvent,
+  DoorbellPushEvent,
+  HB3PairedDevicePushEvent,
+  OutOfViewPushEvent,
+  securityPushIs,
+} from "../push-events.js";
 import type { CapabilityModule, EventClaim } from "./types.js";
 
 /**
@@ -30,7 +36,8 @@ export const PERSON_DETECTION: CapabilityModule = {
   /**
    * Inbound AI person events. A face or an identified person is `personDetected`; an explicitly
    * UNRECOGNISED person is `strangerDetected`. A doorbell that recognises faces itself pushes 3303 with the
-   * people it recognised in `objects.names`, beside a 3102 that names nobody.
+   * people it recognised in `objects.names`, beside a 3102 that names nobody. A security push (1) naming someone in `f`,
+   * or a detection in `i` that is neither a vehicle nor an animal, is a person ({@link securityPushIs}).
    *
    * The two are split because they mean opposite things — "someone known is at the door" versus
    * "someone unrecognised" — and collapsing them loses the distinction the device went to the trouble
@@ -39,6 +46,7 @@ export const PERSON_DETECTION: CapabilityModule = {
   events: [
     { source: "push", match: DoorbellPushEvent.FACE_DETECTION, emit: "personDetected" },
     { source: "push", match: DoorbellPushEvent.FAMILY_DETECTION, emit: "personDetected" },
+    { source: "push", match: CusPushEvent.SECURITY, when: securityPushIs("person"), emit: "personDetected" },
     {
       source: "push",
       match: [OutOfViewPushEvent.OUT_OF_VIEW_SPOTTED_LEFT, OutOfViewPushEvent.OUT_OF_VIEW_SPOTTED_RIGHT],

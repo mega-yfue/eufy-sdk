@@ -5,9 +5,10 @@
  *
  * The request is `CMD_DOWNLOAD_VIDEO` (1024) in the string-pair shape
  * ({@link stringPairCommandBody}) on the camera's channel. The station answers on
- * {@link RECORDING_DATA_TYPE}, tagged with that channel, with the recording's `CMD_VIDEO_FRAME` (1300) and
- * `CMD_AUDIO_FRAME` (1301) frames, faster than real time, then `CMD_DOWNLOAD_FINISH` (1304) on the control
- * data type, tagged with the station's {@link RecordingStation.finishChannel} whatever the camera's channel.
+ * {@link RECORDING_DATA_TYPE}, tagged with the channel the camera recorded on, with the recording's
+ * `CMD_VIDEO_FRAME` (1300) and `CMD_AUDIO_FRAME` (1301) frames, faster than real time, then `CMD_DOWNLOAD_FINISH`
+ * (1304) on the control data type, tagged with the station's {@link RecordingStation.finishChannel} whatever the
+ * camera's channel.
  *
  * Frame layouts on a station that seals its recordings (HomeBase 2):
  *
@@ -146,6 +147,12 @@ function cameraFolder(channel: number): string | undefined {
   return `Camera${String(channel).padStart(2, "0")}`;
 }
 
+/** The channel of the {@link cameraFolder} in a recording's path: the one the camera had when it recorded. */
+function recordedChannel(path: string): number | undefined {
+  const folder = /\/Camera(\d{2})\//.exec(path);
+  return folder ? Number(folder[1]) : undefined;
+}
+
 /**
  * The path a HomeBase 2 stores a camera's recording under: its {@link cameraFolder}, then the recording's name
  * as `yyyyMMddHHmmss`, `h264_yyyyMMddHHmmss` or `h265_yyyyMMddHHmmss`. Answers `undefined` for any other name,
@@ -280,9 +287,10 @@ export interface RecordingTransfer {
 
 /**
  * Request one recording and collect its frames until `CMD_DOWNLOAD_FINISH`. Only frames on
- * {@link RECORDING_DATA_TYPE} tagged with the camera's channel belong to it, so a live stream open on the same
- * station is never mixed in. The finish frame is taken on the camera's channel or on `finishChannel`
- * ({@link RecordingStation.finishChannel}).
+ * {@link RECORDING_DATA_TYPE} tagged with the camera's channel, or with the channel of the camera folder in `path`, belong
+ * to it, so a live stream open on the same station is never mixed in. A HomeBase 3 tags them with the folder's,
+ * which differs after the camera moved to another channel. The finish frame is taken on the camera's channel or on
+ * `finishChannel` ({@link RecordingStation.finishChannel}).
  *
  * The reply is read from the frame's raw body: a station sends it in the clear whatever its sign code.
  *
@@ -324,6 +332,7 @@ export function receiveRecording(
     () => replyBody,
     () => replyBody,
   );
+  const recordedOn = recordedChannel(request.path);
   const limitMs = request.timeoutMs ?? DEFAULT_TRANSFER_MS;
   let collected: RecordingFrame[] = [];
   const started = Date.now();
@@ -368,7 +377,7 @@ export function receiveRecording(
       else deliver();
       return stop();
     }
-    if (frame.channel !== request.channel) return;
+    if (frame.channel !== request.channel && frame.channel !== recordedOn) return;
     if (frame.commandId !== CommandType.CMD_VIDEO_FRAME && frame.commandId !== CommandType.CMD_AUDIO_FRAME) return;
     if (frame.dataType !== RECORDING_DATA_TYPE) return;
     received = true;

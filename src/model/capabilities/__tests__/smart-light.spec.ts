@@ -1,4 +1,4 @@
-import { SMART_LIGHT, type RgbColor, type SmartLightActions } from "../smart-light.js";
+import { SMART_LIGHT, type RgbColor, type RgbcwColor, type SmartLightActions } from "../smart-light.js";
 import { bind } from "./bind.js";
 import { parseThingsList } from "../thing-description.js";
 import type { InboundSignal, CommandContext } from "../types.js";
@@ -375,6 +375,56 @@ describe("smart_light write path", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("setColorRgbcw emits the colour intent carrying the raw white channels", async () => {
+    const { acts, sent } = colorSpy("T8L02", 10);
+    await acts.setColorRgbcw!({ red: 0, green: 0, blue: 0, warmWhite: 200, coldWhite: 55 });
+    expect(sent).toEqual([
+      {
+        kind: "mqtt-dp-color",
+        mqttCmdCode: 17,
+        cmdCode: 0x0206,
+        red: 0,
+        green: 0,
+        blue: 0,
+        warmWhite: 200,
+        coldWhite: 55,
+        segmentCount: 10,
+      },
+    ]);
+  });
+
+  it.each(["T8L00", "T8L01", "T8L04"])("leaves setColorRgbcw off a %s, whose colour block differs", (model) => {
+    const { acts } = colorSpy(model, 10);
+    expect(acts.setColorRgbcw).toBeUndefined();
+    expect(acts.setColor).toBeTypeOf("function");
+  });
+
+  it("setColorRgbcw keeps extra keys on its argument out of the command", async () => {
+    const { acts, sent } = colorSpy("T8L02", 10);
+    const color = { red: 0, green: 0, blue: 0, warmWhite: 1, coldWhite: 2 };
+    await acts.setColorRgbcw!({ ...color, kind: "aiot-dp", cmdCode: 1, extra: true } as RgbcwColor);
+    expect(sent).toEqual([{ kind: "mqtt-dp-color", mqttCmdCode: 17, cmdCode: 0x0206, ...color, segmentCount: 10 }]);
+  });
+
+  it("setColor drops stray white keys so it never switches to the raw path", async () => {
+    const { acts, sent } = colorSpy("T8L02", 10);
+    await acts.setColor!({ red: 1, green: 2, blue: 3, warmWhite: 9 } as RgbColor);
+    expect(sent[0]).not.toHaveProperty("warmWhite");
+  });
+
+  it.each([
+    { warmWhite: 256, coldWhite: 0 },
+    { warmWhite: 0, coldWhite: -1 },
+    { warmWhite: 0.5, coldWhite: 0 },
+    { warmWhite: undefined, coldWhite: 0 },
+  ])("setColorRgbcw rejects malformed white channels without dispatch: $warmWhite/$coldWhite", async (whites) => {
+    const { acts, sent } = colorSpy("T8L02", 10);
+    await expect(
+      acts.setColorRgbcw!({ red: 0, green: 0, blue: 0, ...whites } as unknown as RgbcwColor),
+    ).rejects.toThrow(/channels/i);
+    expect(sent).toHaveLength(0);
+  });
+
   it("on/off/brightness still work on an unconfirmed family member (not gated)", async () => {
     const { acts, sent } = spy({ model: "T8L20" });
     await acts.on!();
@@ -407,6 +457,7 @@ const _refresh: Exact<typeof light.refreshState, () => Promise<void>> = true;
 const _setEffect: Exact<typeof light.setEffect, (lightId: number) => Promise<void>> = true;
 const _setColor: Exact<typeof light.setColor, (color: RgbColor) => Promise<void>> = true;
 const _rgb: Exact<RgbColor, { red: number; green: number; blue: number }> = true;
+const _setColorRgbcw: Exact<typeof light.setColorRgbcw, ((color: RgbcwColor) => Promise<void>) | undefined> = true;
 
 // Reported but unexposed: no getter, and no setter either, since it declares no write.
 const _noModeGetter: Exact<"lightEffectMode" extends keyof SmartLightActions ? true : false, false> = true;
@@ -425,6 +476,7 @@ export const _surfaceAssertions = [
   _setEffect,
   _setColor,
   _rgb,
+  _setColorRgbcw,
   _noModeGetter,
   _noModeSetter,
   _noEffectIdSetter,

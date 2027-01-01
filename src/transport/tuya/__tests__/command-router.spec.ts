@@ -11,6 +11,22 @@ function makeTestRsaKey(): { n: string; e: string } {
   return { n, e };
 }
 
+/** A router with a preset session whose Tuya calls answer `reply`; records the actions it sent. */
+function routerAnswering(reply: unknown): { router: TuyaCommandRouter; actions: string[] } {
+  const actions: string[] = [];
+  const http: TuyaHttpPost = async (_url, body) => {
+    actions.push(new URLSearchParams(body).get("a")!);
+    return reply;
+  };
+  const router = new TuyaCommandRouter({ http });
+  router.registerDevice("sn-1", "dev-1");
+  // @ts-expect-error — a logged-in client stands in for the login round-trip
+  router.loginOnce = Promise.resolve();
+  // @ts-expect-error — accessing private field for test
+  router.client = new TuyaClient({ signer: { sign: () => "0".repeat(64) }, chKey: "7cbfe6d8", sid: "s", http });
+  return { router, actions };
+}
+
 describe("TuyaCommandRouter", () => {
   it("bind resets loginOnce so a re-login triggers a fresh attempt", () => {
     const router = new TuyaCommandRouter();
@@ -56,23 +72,18 @@ describe("TuyaCommandRouter", () => {
     expect(String(secondErr)).not.toMatch(/TRANSIENT_FAILURE/);
   });
 
-  describe("fetchDps", () => {
-    /** A router with a preset session whose dp.get answers `reply`; records the actions it sent. */
-    function routerAnswering(reply: unknown): { router: TuyaCommandRouter; actions: string[] } {
-      const actions: string[] = [];
-      const http: TuyaHttpPost = async (_url, body) => {
-        actions.push(new URLSearchParams(body).get("a")!);
-        return reply;
-      };
-      const router = new TuyaCommandRouter({ http });
-      router.registerDevice("sn-1", "dev-1");
-      // @ts-expect-error — a logged-in client stands in for the login round-trip
-      router.loginOnce = Promise.resolve();
-      // @ts-expect-error — accessing private field for test
-      router.client = new TuyaClient({ signer: { sign: () => "0".repeat(64) }, chKey: "7cbfe6d8", sid: "s", http });
-      return { router, actions };
-    }
+  /** The app counts a dp.publish done on the envelope's success; a refused one is not a silent success. */
+  it("rejects a dp.publish the cloud refuses, naming its error, and answers true on success", async () => {
+    const cmd = { kind: "aiot-dp", dp: 2, value: true } as const;
+    await expect(
+      routerAnswering({ success: false, errorCode: "DEVICE_OFFLINE" }).router.dispatchCommand("sn-1", cmd),
+    ).rejects.toThrow(/DP 2 refused: DEVICE_OFFLINE/);
+    await expect(routerAnswering({ success: true, result: true }).router.dispatchCommand("sn-1", cmd)).resolves.toBe(
+      true,
+    );
+  });
 
+  describe("fetchDps", () => {
     it("reads dp.get and answers its flat result, kept to integer DP keys with scalar values", async () => {
       const { router, actions } = routerAnswering({
         success: true,

@@ -126,6 +126,8 @@ export interface EventMapping {
   match: number | [number, number];
   /** The semantic SDK event name to emit (e.g. `"motion"`, `"doorbellPress"`, `"lockState"`). */
   emit: string;
+  /** For a push id whose meaning the rest of the body decides: the mapping applies only where this holds. */
+  when?(body: Record<string, unknown>): boolean;
   /**
    * Static fields folded into the emitted event payload — lets several ids emit the same event
    * name with a discriminator (e.g. battery pushes 6/7/11 all → `batteryAlert` with

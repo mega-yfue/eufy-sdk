@@ -7,13 +7,14 @@ import { describeDevice } from "./access.js";
 import { thingWrite, timezoneRead } from "./bundle.js";
 import { method, propertiesOf, provided, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext, InboundSignal } from "./types.js";
-import type {
-  Command,
-  CommandSink,
-  AutoLockSnapshot,
-  DeviceUserDirectory,
-  Ff09SettingsReader,
-  MediaProvider,
+import {
+  reflectCommand,
+  type Command,
+  type CommandSink,
+  type AutoLockSnapshot,
+  type DeviceUserDirectory,
+  type Ff09SettingsReader,
+  type MediaProvider,
 } from "../../core/contracts.js";
 
 /**
@@ -115,7 +116,12 @@ function actuate(engage: boolean, ctx: CommandContext, sink: CommandSink): Promi
     );
   if (kind === "doorlock-pass-through-actuate") return sink.dispatch({ kind, ...identity });
   if (kind === "keyed-payload-actuate")
-    return sink.dispatch({ kind, adminUserId: ctx.adminUserId, ...identity, ...(lockV12 && { lockV12 }) });
+    return sink.dispatch(
+      reflectCommand(
+        { kind, adminUserId: ctx.adminUserId, ...identity, ...(lockV12 && { lockV12 }) },
+        { param: 6000, raw: engage ? "4" : "3" },
+      ),
+    );
   return sink.dispatch({ kind, adminUserId: ctx.adminUserId!, ...identity });
 }
 
@@ -296,7 +302,7 @@ const PERMANENT: KeypadWindow = {
 };
 
 /**
- * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}), its days `YYYY-MM-DD`.
+ * A formatter on the zone the app maps the lock's reported `tz` to ({@link timezoneRead}).
  * Throws on a zone it maps to none.
  */
 function lockClock(tz: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
@@ -408,10 +414,12 @@ const oneTime = (starts: Buffer): KeypadWindow => ({
   singleUse: 1,
 });
 
-/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}. */
+/** Today on the lock's clock `tz` ({@link lockClock}), as {@link frameDate}, read from the formatted
+ * parts: the text's field order depends on the Node's ICU data. */
 function lockToday(tz: string | undefined): Buffer {
-  const [year = 0, month = 0, day = 0] = lockClock(tz, {}).format(Date.now()).split("-").map(Number);
-  return frameDate({ year, month, day });
+  const parts = lockClock(tz, {}).formatToParts(Date.now());
+  const field = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  return frameDate({ year: field("year"), month: field("month"), day: field("day") });
 }
 
 /**
@@ -887,7 +895,8 @@ function notifyReport(signal: InboundSignal): Record<string, unknown> | undefine
  * `lock` — smart lock. `locked` reports lock state via param 6000 (4=locked, 3=unlocked);
  * a device that reports no stable state param carries its transitions on the `lockState` event instead,
  * whose payload names the decoded `locked`. A lock or unlock push also lands as 6000, as the app writes the
- * lock status notify into its param cache; the command's ack carries no state.
+ * lock status notify into its param cache; a confirmed keyed-payload actuation also lands 6000, while other
+ * command acks carry no state.
  */
 export const LOCK: CapabilityModule = {
   capability: "lock",

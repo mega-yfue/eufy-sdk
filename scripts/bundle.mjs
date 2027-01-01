@@ -64,7 +64,7 @@ await build({
   bundle: true,
   format: "esm",
   platform: "node",
-  target: "node24",
+  target: "node22.20",
   external,
   sourcemap: true,
   logLevel: "warning",

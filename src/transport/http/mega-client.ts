@@ -2285,7 +2285,8 @@ export class MegaHttpClient {
 
   /**
    * A cached RTC signalling login and server list, the app's `sp_webrtc[<sn>]` and `sp_webrtc_servers[<sn>]`. The key is
-   * the station's serial, or `<station sn>#live:<channel>` for a camera's own client.
+   * the station's serial, or `<station sn>#live:<channel>` for a camera's own client, with `:<view>`
+   * after it for one of its lenses.
    */
   rtcToken(key: string): RtcToken | undefined {
     return this.rtcTokens[key];

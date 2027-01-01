@@ -59,7 +59,7 @@ npm install @mega-yfue/eufy-sdk         # latest stable
 npm install @mega-yfue/eufy-sdk@beta    # the prerelease of the version in review
 ```
 
-**Node.js ≥ 24.5.0** is required, not just recommended (see [`.nvmrc`](./.nvmrc)). `ffmpeg` is
+**Node.js 22.20+, 24.5+ or 26** is required, not just recommended. `ffmpeg` is
 optional — only the live JPEG snapshot and one-shot mp4 record paths use it,
 and a host that ships its own build names it with `new EufyMega({ ffmpegPath })` rather than needing
 one on `PATH`.
@@ -77,7 +77,7 @@ the code practice.
 ## Develop
 
 ```bash
-nvm use            # Node 24.5.0
+nvm use            # Node 24.24.0 (see .nvmrc)
 npm install
 npm run verify     # the full CI gate in one command — run it green before a PR
 ```

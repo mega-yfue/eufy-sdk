@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { BATTERY } from "../battery.js";
 import { Device } from "../../device.js";
 import { propertiesOf } from "../members.js";
+import { parseThingsList } from "../thing-description.js";
 import type { AvailabilityContext } from "../types.js";
 import type { Capability } from "../../types.js";
 
@@ -9,8 +10,9 @@ import type { Capability } from "../../types.js";
  * A contact / motion sensor proves the `battery` capability from its level param (1101) like a camera,
  * but on a sensor 1101 is a non-cell sentinel, not a fuel gauge, and the sensor has none of the rest of
  * the camera power surface (charging, solar, working/record mode, cell health/temperature). So a sensor
- * must publish NO battery property — not a bogus percentage, not a dozen `unknown` camera reads — while a
- * real battery camera keeps the full surface. Its one battery member is the low-battery flag it does report.
+ * must publish no camera battery property — not a bogus percentage, not a dozen `unknown` camera reads — while a
+ * real battery camera keeps the full surface. It keeps the low-battery flag it does report, and the level
+ * where its description lists `battery_value`.
  */
 const published = (ctx: AvailabilityContext): number[] => propertiesOf(BATTERY.members!, ctx).map((p) => p.paramType);
 
@@ -26,6 +28,17 @@ describe("battery capability on a sensor codec", () => {
     expect(BATTERY.members!.batteryLow).toMatchObject({ param: 1552, readAliases: [{ paramType: 1601 }] });
     const entry = { codec: "sensor", capabilities: new Set<Capability>(["contact", "battery"]) } as AvailabilityContext;
     expect(propertiesOf(BATTERY.members!, entry)[0]?.readAliases).toEqual([]);
+  });
+
+  it("publishes the level on a sensor whose description lists battery_value, unless it lists battery_low_threshold", () => {
+    const listing = (...ids: string[]) =>
+      parseThingsList({
+        things_list: [{ profile: { product_code: "T0000" }, properties: ids.map((identifier) => ({ identifier })) }],
+      }).T0000!;
+    const on = (...ids: string[]) => published({ ...ctxOf("sensor"), things: listing(...ids) });
+    expect(on("sensor_is_low_power", "battery_value")).toEqual([1101, 1552]);
+    expect(on("sensor_is_low_power", "battery_value", "battery_low_threshold")).toEqual([1552]);
+    expect(on("sensor_is_low_power")).toEqual([1552]);
   });
 
   it("keeps the full battery surface on a camera (zero regression)", () => {

@@ -6,7 +6,13 @@ import { DeviceType } from "../../device-types.js";
 import { bind } from "./bind.js";
 import { Device } from "../../device.js";
 import type { CommandContext } from "../types.js";
-import type { CommandSink, DeviceUserDirectory, Ff09Reply, Ff09SettingsReader } from "../../../core/contracts.js";
+import {
+  commandReflection,
+  type CommandSink,
+  type DeviceUserDirectory,
+  type Ff09Reply,
+  type Ff09SettingsReader,
+} from "../../../core/contracts.js";
 
 /** The bound `dev.lock()` object — every method is a member, derived in the barrel. */
 const lockOf = (
@@ -116,6 +122,8 @@ describe("lock capability — classic Wi-Fi lock family", () => {
     expect(classic.sent.map((c) => c.kind)).toEqual(["keyed-payload-actuate", "keyed-payload-actuate"]);
     expect(classic.sent[0]).toMatchObject({ engage: true, adminUserId: classicCtx.adminUserId, shortUserId: "0003" });
     expect(classic.sent[1]).toMatchObject({ engage: false, deviceSn: classicCtx.serial });
+    expect(commandReflection(classic.sent[0])).toEqual({ param: 6000, raw: "4" });
+    expect(commandReflection(classic.sent[1])).toEqual({ param: 6000, raw: "3" });
     const video = lockOf(p2pCtx);
     await video.acts.lock!();
     expect(video.sent[0].kind).toBe("ff09-actuate");
@@ -134,6 +142,7 @@ describe("lock capability — classic Wi-Fi lock family", () => {
       shortUserId: "0003",
       deviceSn: v12Ctx.serial,
     });
+    expect(commandReflection(v12.sent[0])).toEqual({ param: 6000, raw: "4" });
     const g3 = lockOf({ ...v12Ctx, serial: "T8503Q0000000000", paramValue: (p) => (p === 6610 ? "1" : undefined) });
     await g3.acts.unlock!();
     expect(g3.sent[0].kind).toBe("ff09-actuate");
@@ -581,6 +590,25 @@ describe("lock capability — keypad passcodes", () => {
         JSON.stringify({ startDay: "EA070C14", endDay: "FFFFFFFF", week: "FF", startTime: "0000", endTime: "FFFF" }),
       );
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts an S3 One-Time code today even when en-CA formats in another order", async () => {
+    const RealDateTimeFormat = Intl.DateTimeFormat;
+    Intl.DateTimeFormat = function (locales, options) {
+      return new RealDateTimeFormat(locales === "en-CA" ? "en-US" : locales, options);
+    } as typeof Intl.DateTimeFormat;
+    vi.useFakeTimers({ now: Date.parse("2026-12-21T03:00:00Z"), toFake: ["Date"] });
+    try {
+      const s3 = keypad(answer(0, "000c"), NEW_YORK, s3Ctx);
+      await s3.acts.addPasscode!("Guest", "13572468", { once: true });
+      expect(vi.mocked(s3.ff09Settings.exchange!).mock.calls[0]![2][2]!.toString("hex")).toBe("ea070c14");
+      expect(vi.mocked(s3.deviceUsers.savePassword).mock.calls[0]![2]).toBe(
+        JSON.stringify({ startDay: "EA070C14", endDay: "FFFFFFFF", week: "FF", startTime: "0000", endTime: "FFFF" }),
+      );
+    } finally {
+      Intl.DateTimeFormat = RealDateTimeFormat;
       vi.useRealTimers();
     }
   });

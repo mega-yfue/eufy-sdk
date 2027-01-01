@@ -319,6 +319,37 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("pages a day by station record id over RTC and answers only the recording group", async () => {
+    const { router, data } = layers();
+    const route = { ...ROUTE, stationSn: "T8N00P0000000000" };
+    const table = "history_record_info";
+    const rows = Array.from({ length: 51 }, (_, i) => ({
+      record_id: 60 - i,
+      device_sn: i < 50 ? "removed" : "current",
+    }));
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction, payload } = JSON.parse(body as string).payload;
+      const groups = [
+        { table_name: "event_person_list", payload: [{ record_id: 1 }] },
+        { table_name: table, payload: payload.start_id ? rows.slice(49) : rows.slice(0, 50) },
+      ];
+      const reply = Buffer.from(JSON.stringify({ transaction, data: groups }));
+      queueMicrotask(() => data.emit("notify", 1306, reply, head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readRecordDay(route, "20261231", { timeoutMs: 100 })).resolves.toEqual(rows);
+    const requests = data.command.mock.calls.map(([, body]) => JSON.parse(body as string).payload);
+    expect(requests).toMatchObject(
+      [0, 11].map((start_id) => ({
+        cmd: 10011,
+        table,
+        payload: { start_id, count: 50, start_date: "20261231", end_date: "20270101" },
+      })),
+    );
+    expect(requests[0].transaction).not.toBe(requests[1].transaction);
+    router.close();
+  });
+
   it("names a read unanswered when the data channel connects only after its timeout", async () => {
     const { router, signal, data } = layers();
     signal.loggedIn = false;
@@ -717,37 +748,37 @@ describe("RtcCommandRouter on the native layers", () => {
     await expect(layers().router.mediaProviderFor(route).live({ view: 2 })).rejects.toThrow("lists no lens 2");
   });
 
-  it.each([false, true])(
-    "shares only the selected view until its final reader leaves (sessionPerCamera %s)",
-    async (perCamera) => {
-      for (const [view, other] of [
-        [0, 1],
-        [1, undefined],
-        [undefined, 0],
-      ]) {
-        const { router, signal, agent } = layers(undefined, perCamera);
-        const media = router.mediaProviderFor({ ...ROUTE, sensors: [0, 1] });
-        const first = media.live({ view });
-        const competing = media.live({ view: other });
-        await expect(competing).rejects.toThrow("another view");
-        const second = await media.live({ view });
-        (await first).stop();
-        await expect(media.openReadable!({ view: other })).rejects.toThrow("another view");
-        await expect(media.snapshotLive({ view: other })).rejects.toMatchObject({ reason: "source-failed" });
-        expect(signal.call).toHaveBeenCalledOnce();
-        second.stop();
-        const next = await media.live({ view: other });
-        expect(signal.call).toHaveBeenCalledTimes(2);
-        expect(signal.hangup).toHaveBeenCalledOnce();
-        const start = JSON.parse(sent(agent, agent.write.mock.calls.length - 1).body.toString());
-        expect(start.payload.chn_list.map((x: { sensor: number }) => x.sensor)).toEqual(
-          other === undefined ? [0, 1] : [other],
-        );
-        next.stop();
-        router.close();
-      }
-    },
-  );
+  it.each([
+    ["without sessionPerCamera", false, true],
+    ["for a standalone camera with sessionPerCamera", true, false],
+  ])("shares only the selected view until its final reader leaves, %s", async (_name, perCamera, attached) => {
+    for (const [view, other] of [
+      [0, 1],
+      [1, undefined],
+      [undefined, 0],
+    ]) {
+      const { router, signal, agent } = layers(undefined, perCamera);
+      const media = router.mediaProviderFor({ ...ROUTE, attached, sensors: [0, 1] });
+      const first = media.live({ view });
+      const competing = media.live({ view: other });
+      await expect(competing).rejects.toThrow("another view");
+      const second = await media.live({ view });
+      (await first).stop();
+      await expect(media.openReadable!({ view: other })).rejects.toThrow("another view");
+      await expect(media.snapshotLive({ view: other })).rejects.toMatchObject({ reason: "source-failed" });
+      expect(signal.call).toHaveBeenCalledOnce();
+      second.stop();
+      const next = await media.live({ view: other });
+      expect(signal.call).toHaveBeenCalledTimes(2);
+      expect(signal.hangup).toHaveBeenCalledOnce();
+      const start = JSON.parse(sent(agent, agent.write.mock.calls.length - 1).body.toString());
+      expect(start.payload.chn_list.map((x: { sensor: number }) => x.sensor)).toEqual(
+        other === undefined ? [0, 1] : [other],
+      );
+      next.stop();
+      router.close();
+    }
+  });
 
   it("starts a standalone T8170 with its 1700 inner 1000, the event-stream flag in byte 14, and stops with 1004", async () => {
     const { router, agent } = layers();
@@ -851,7 +882,7 @@ describe("RtcCommandRouter on the native layers", () => {
       setImmediate(() => showView(agent));
       const talk = await opening;
       (await first).stop();
-      await expect(media.live({ view: 0 })).rejects.toThrow("another view");
+      if (!perCamera) await expect(media.live({ view: 0 })).rejects.toThrow("another view");
       expect(signal.call).toHaveBeenCalledOnce();
       await talk.stop();
       router.close();
@@ -968,6 +999,7 @@ describe("RtcCommandRouter on the native layers", () => {
     const wall = (onFrame?: RtcCommandRouterDeps["onFrame"]) => {
       const clients: (Pick<ReturnType<typeof layers>, "signal" | "data"> & { appId?: string })[] = [];
       const cached: string[] = [];
+      const { agent, pmIce } = layers();
       const router = new RtcCommandRouter({
         userId: () => "synthetic-user",
         appId: "0123456789abcdef",
@@ -981,10 +1013,10 @@ describe("RtcCommandRouter on the native layers", () => {
             return signal as unknown as RtcSignalClient;
           },
           priv1: (s) => clients.find((c) => (c.signal as unknown) === s)!.data as unknown as RtcDataChannel,
-          pmIce: layers().pmIce,
+          pmIce,
         },
       });
-      return { router, clients, cached };
+      return { router, clients, cached, agent };
     };
     const notify = (c: { data: EventEmitter }) => c.data.emit("notify", 1351, Buffer.from("{}\0"), head(1351, 3));
 
@@ -1000,6 +1032,47 @@ describe("RtcCommandRouter on the native layers", () => {
       await vi.waitFor(() => expect(clients.map((c) => c.data.listenerCount("notify"))).toEqual([1, 1, 1]));
       router.close();
       expect(clients.map((c) => c.signal.close.mock.calls.length)).toEqual([1, 1, 1]);
+    });
+
+    it("runs two lenses and the lens page of one camera side by side, each shared by its own readers", async () => {
+      const { router, clients, cached } = wall();
+      const media = router.mediaProviderFor({ ...cameraOn(1), sensors: [0, 1] });
+      const open = await Promise.all([0, 1, 1, undefined].map((view) => media.live({ view })));
+      expect(clients.map((c) => c.signal.call.mock.calls.length)).toEqual([1, 1, 1]);
+      expect(new Set(clients.map((c) => c.appId)).size).toBe(3);
+      expect(cached).toEqual([0, 1, undefined].map((view) => mediaKeyOf(ROUTE.stationSn, 3, view)));
+      open[0]!.stop();
+      const again = await media.live({ view: 1 });
+      expect(clients).toHaveLength(3);
+      expect(clients[1]!.signal.hangup).not.toHaveBeenCalled();
+      again.stop();
+      router.close();
+    });
+
+    it.each([
+      ["the lens it names, watched before another one", [1, 0], undefined, 1, 0],
+      ["a client of its own for a lens nobody watches", [0], undefined, 1, 1],
+      ["the watched lens over a later one that lingers, without a view", [0, 1], 1, undefined, 0],
+    ])("talks on %s", async (_name, watched, stopped, view, client) => {
+      const { router, clients, agent } = wall();
+      const talkStart = { cmd: 1005, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const talkStop = { cmd: 1006, body: "native", payload: {}, layout: "u32-ch" } as const;
+      const media = router.mediaProviderFor({
+        ...cameraOn(1, { ...NVR_LIVE!, talkStart, talkStop }),
+        sensors: [0, 1],
+      });
+      const open = [];
+      for (const lens of watched) open.push(await media.live({ view: lens }));
+      if (stopped !== undefined) open[stopped]!.stop();
+      const opening = media.talkback!({ view });
+      setImmediate(() => showView(agent));
+      const talk = await opening;
+      const talked = () =>
+        clients.flatMap((c, i) => (c.data.command.mock.calls.some(([cmd]) => (cmd as number) === 1005) ? [i] : []));
+      await vi.waitFor(() => expect(talked()).toEqual([client]));
+      expect(clients).toHaveLength(Math.max(watched.length, client + 1));
+      await talk.stop();
+      router.close();
     });
 
     it("hands a push on once, off the shared channel, or off one camera's when only those are connected", async () => {

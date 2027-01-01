@@ -52,6 +52,22 @@ describe("0x0206 custom-colour field serialization", () => {
   });
 
   it.each([
+    [{ red: 0, green: 0, blue: 0, warmWhite: 255, coldWhite: 0 }, [0, 0, 0, 255, 0]],
+    [{ red: 0, green: 0, blue: 0, warmWhite: 128, coldWhite: 128 }, [0, 0, 0, 128, 128]],
+    [{ red: 10, green: 20, blue: 30, warmWhite: 40, coldWhite: 50 }, [10, 20, 30, 40, 50]],
+  ] as const)("passes raw RGBCW $0 to the wire block unmixed", (color, expected) => {
+    const foreground = dpColorFields({ ...color, segmentCount: 1 }).find((field) => field.tag === 0xa6)!.value;
+    expect([...foreground]).toEqual([1, ...expected]);
+  });
+
+  it.each([
+    { red: 0, green: 0, blue: 0, warmWhite: 256, coldWhite: 0, segmentCount: 1 },
+    { red: 0, green: 0, blue: 0, warmWhite: 0, coldWhite: 1.5, segmentCount: 1 },
+  ])("rejects a malformed raw white channel before producing fields", (input) => {
+    expect(() => dpColorFields(input)).toThrow(/channels/i);
+  });
+
+  it.each([
     { red: -1, green: 0, blue: 0, segmentCount: 1 },
     { red: 256, green: 0, blue: 0, segmentCount: 1 },
     { red: 1.5, green: 0, blue: 0, segmentCount: 1 },
