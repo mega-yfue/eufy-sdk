@@ -66,7 +66,8 @@ function homeBase2(deps: Partial<P2PRouterDeps> = {}, opts: { finish?: boolean; 
 /**
  * A router over a fake HomeBase 3 session that answers a download request with result code 0 at 1 ms, then one
  * recording in the clear, a keyframe and an audio frame at 5 ms then a plain frame at 25 ms, followed by the
- * finish frame tagged with channel 255. A request for `opts.missing` is answered only with result code -111.
+ * finish frame tagged with channel 255. The recording's frames are tagged with the channel of the camera folder in
+ * the requested path, and a frame of another channel arrives among them. A request for `opts.missing` is answered only with result code -111.
  */
 function homeBase3(opts: { missing?: string } = {}) {
   const session = connectedSession();
@@ -77,6 +78,7 @@ function homeBase3(opts: { missing?: string } = {}) {
     sendStringPairCommand: vi.fn((...args: unknown[]) => {
       sent.push(args);
       const channel = args[3] as number;
+      const recordedOn = Number(/Camera(\d{2})/.exec(String(args[1]))![1]);
       const missing = opts.missing !== undefined && String(args[1]).includes(opts.missing);
       const reply = Buffer.alloc(132);
       reply.writeInt32LE(missing ? -111 : 0);
@@ -86,11 +88,12 @@ function homeBase3(opts: { missing?: string } = {}) {
       );
       if (missing) return;
       setTimeout(() => {
-        media(clearVideoFrame(IDR, true, 0, 0), channel);
-        media(clearAudioFrame(adts(180, 1)), channel);
+        media(clearVideoFrame(IDR, true, 0, 0), recordedOn);
+        media(clearAudioFrame(adts(180, 1)), recordedOn);
+        media(clearVideoFrame(slice(9), false, 9, 40), 7);
       }, 5);
       setTimeout(() => {
-        media(clearVideoFrame(slice(1), false, 1, 67), channel);
+        media(clearVideoFrame(slice(1), false, 1, 67), recordedOn);
         session.emit("data", { commandId: 1304, dataType: 2, signCode: 0, raw: Buffer.alloc(0), channel: 255 });
       }, 25);
     }),
@@ -526,7 +529,7 @@ describe("recording download through the router", () => {
     }
   });
 
-  it("sends a HomeBase 3 row path whose camera folder is from an earlier channel", async () => {
+  it("downloads a HomeBase 3 recording whose frames carry the earlier channel its folder names", async () => {
     vi.useFakeTimers();
     try {
       const { media, sent } = homeBase3();
@@ -534,9 +537,11 @@ describe("recording download through the router", () => {
 
       const download = media.downloadRecording!({ recording: RECORDING, cipherId: 0, storagePath });
       await vi.advanceTimersByTimeAsync(100);
-      await download;
+      const out = await download;
 
       expect(sent).toEqual([[1024, storagePath, ACCOUNT_ID, 1]]);
+      expect(out).toMatchObject({ frames: 2, missingFrames: 0 });
+      expect(out.audio).toBeDefined();
     } finally {
       vi.useRealTimers();
     }
