@@ -19,18 +19,16 @@ import { EventEmitter } from "node:events";
 import { STATION_CHANNEL, type P2PSession, type P2PFrame } from "./p2p-session.js";
 import { AccessUnitAssembler, VideoFrameDecoder } from "./video.js";
 import { sniffAnnexbCodec } from "./annexb.js";
+import { parseAdtsHeader } from "./adts.js";
 import { noopLogger, type Logger } from "../../core/logger.js";
 import { traceLiveStart, type LiveTrace } from "./live-trace.js";
 import type { LiveAudioFrame, LiveFrames, LiveVideoFrame, SessionFrame, VideoCodec } from "../../core/contracts.js";
 import {
   AUDIO_CODECS,
-  AUDIO_HEADER_LEN,
-  AUDIO_TYPE_OFFSET,
   AUDIO_TIMESTAMP_OFFSET,
   CMD_AUDIO_FRAME,
   AAC_ELD_AUDIO_SPECIFIC_CONFIG,
-  isSealedAudio,
-  openSealedAudio,
+  readAudioFrame,
 } from "./audio-frame.js";
 
 const CMD_VIDEO_FRAME = 1300;
@@ -100,6 +98,7 @@ export class LiveStream extends EventEmitter {
   private tracedFirstKeyframe = false;
   private tracedDecodeFailures = 0;
   private tracedFirstForeignFrame = false;
+  private loggedNonAdtsAudio = false;
   /** The channel this stream starts, stops and traces under; an omitted one is {@link STATION_CHANNEL}. */
   private readonly channel: number;
   private readonly handler = (f: P2PFrame) => this.onFrame(f);
@@ -224,13 +223,20 @@ export class LiveStream extends EventEmitter {
           });
         }
       } else if (f.commandId === CMD_AUDIO_FRAME) {
-        const audio = this.audioPayload(f.data);
-        if (audio?.length) {
-          const codecId = f.data.length > AUDIO_TYPE_OFFSET ? f.data.readUInt8(AUDIO_TYPE_OFFSET) : undefined;
-          const codec = codecId === undefined ? undefined : AUDIO_CODECS[codecId];
+        const read = readAudioFrame(f, f.data, this.decoder?.currentMediaKey);
+        if (read?.data.length) {
+          const { codecId, data: audio } = read;
+          const codec = AUDIO_CODECS[codecId];
           if (!codec) {
-            this.logger.debug(`[live] dropping audio frame: unknown codec id ${codecId ?? "missing"}`);
+            this.logger.debug(`[live] dropping audio frame: unknown codec id ${codecId}`);
           } else {
+            const adts = codec === "aac-lc" && !this.loggedNonAdtsAudio ? parseAdtsHeader(audio) : undefined;
+            if (codec === "aac-lc" && !this.loggedNonAdtsAudio && !(adts && adts.frameLength <= audio.length)) {
+              this.loggedNonAdtsAudio = true;
+              this.logger.debug(
+                `[live] aac-lc audio frame is not ADTS: codec id ${codecId}, ${f.data.length}B, u32@0 ${f.data.length >= 4 ? f.data.readUInt32LE(0) : "missing"}, sync ${audio.length >= 2 && audio[0] === 0xff && (audio[1] & 0xf0) === 0xf0}, header v${f.version} sign ${f.signCode} type ${f.type} layout ${f.layout}`,
+              );
+            }
             const sourceTimestamp = Number(f.data.readBigUInt64LE(AUDIO_TIMESTAMP_OFFSET));
             this.emit(
               "audio",
@@ -296,20 +302,6 @@ export class LiveStream extends EventEmitter {
       this.trace({ phase: "video-decode-empty", signCode });
     }
     return annexb;
-  }
-
-  /**
-   * The payload of an audio frame. On a stream with an ECIES decoder, a sealed frame ({@link isSealedAudio}) is
-   * opened under the media key of the latest keyframe, and answers `undefined` when it does not open or arrives
-   * before any keyframe gave a media key, since its bytes are ciphertext. Every other frame is the bytes after
-   * its header, empty for a frame that carries only its header.
-   */
-  private audioPayload(frame: Buffer): Buffer | undefined {
-    if (!this.decoder || !isSealedAudio(frame)) {
-      return frame.subarray(AUDIO_HEADER_LEN);
-    }
-    const mediaKey = this.decoder.currentMediaKey;
-    return mediaKey ? openSealedAudio(frame, mediaKey) : undefined;
   }
 
   /**

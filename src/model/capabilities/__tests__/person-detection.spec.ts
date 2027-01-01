@@ -1,5 +1,5 @@
 import { PERSON_DETECTION } from "../person-detection.js";
-import { describeCapabilities, detectCapabilities } from "../index.js";
+import { decodeEvent, describeCapabilities, detectCapabilities } from "../index.js";
 import type { Capability } from "../../types.js";
 
 describe("person_detection capability module", () => {
@@ -15,7 +15,17 @@ describe("person_detection capability module", () => {
     expect(PERSON_DETECTION.events?.map(({ emit }) => emit)).toEqual([
       "personDetected",
       "personDetected",
+      "personDetected",
+      "personDetected",
       "strangerDetected",
+    ]);
+  });
+
+  it("emits a doorbell's 3303 as personDetected, with the names it recognised", () => {
+    const objects = { names: ["Alice"] };
+    const events = decodeEvent({ source: "push", deviceSn: "T8214", eventType: 3303, payload: { objects } } as never);
+    expect(events).toMatchObject([
+      { event: "personDetected", payload: { deviceSn: "T8214", eventType: 3303, objects } },
     ]);
   });
 

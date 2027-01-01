@@ -32,7 +32,8 @@ export class FragmentRecording extends EventEmitter implements FragmentRecording
   private ended = false;
   private iterated = false;
   private held = false;
-  private readonly ready: Promise<void>;
+  /** Settles once the recording reads its source, or has ended before it could. Never rejects. */
+  readonly ready: Promise<void>;
 
   constructor(
     source: Promise<SharedLiveSource>,

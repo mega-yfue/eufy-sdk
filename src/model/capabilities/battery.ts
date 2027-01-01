@@ -28,6 +28,8 @@ export const BATTERY_PARAM = {
   BATTERY_TEMP: 1138,
   /** Battery health 0-100 (app `APP_CMD_DEV_BATTERY_HEALTHY_V2`). */
   BATTERY_HEALTH: 1198,
+  /** Battery health 0-100 (app `APP_CMD_DEV_BATTERY_HEALTHY`), read by a bundle building `BatteryHealthyParser("v1")`. */
+  BATTERY_HEALTH_V1: 1314,
   /** Charging-in-progress flag (app `APP_CMD_SET_POWER_CHARGE`). */
   POWER_CHARGE: 1293,
   /** Power **working mode** enum, e.g. optimal-battery / optimal-surveillance / custom (app `SET_INDOOR_POWER_MODE`). */
@@ -119,11 +121,14 @@ const POWER_SUPPLY_MODE = 6445;
  * Power tier of a camera for its live-media budget and standalone P2P session, as the app's live view decides
  * it: `"battery"` when it resolved the `battery` capability and has a cell, unless the description lists
  * `device_power_supply_mode` and the device reports it on 6445 as 2 (wired) or 5 (charger), its long-power
- * modes, or lists only `power_source_mode` and it reads 3 (AC). Without a description, the capability alone decides.
+ * modes, or lists only `power_source_mode` and it reads 3 (AC). A camera or station whose description does not list
+ * `device_is_battery_device` is `"wired"`: a missing flag reads false there. Without a description, the capability
+ * alone decides.
  * A budget on a mains camera kills a continuous stream once it runs out (45 s plus 10 s grace).
  */
 export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
   if (!ctx.capabilities?.has("battery")) return "wired";
+  if (describesCell(ctx) && !ctx.things?.properties.device_is_battery_device) return "wired";
   const raw = (p: number) => ctx.paramValue?.(p);
   const reported = raw(POWER_SUPPLY_MODE) !== undefined && ctx.things?.properties.device_power_supply_mode;
   const mode = reported ? thingRead("device_power_supply_mode", ctx, raw) : undefined;
@@ -133,6 +138,10 @@ export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
   return hasCell(ctx) && !longPower ? "battery" : "wired";
 }
 
+/** Whether the description settles if the device has a cell: only a camera's or a station's does. */
+const describesCell = (ctx: AvailabilityContext): boolean =>
+  !!ctx.things && (ctx.codec === "camera" || ctx.codec === "station");
+
 /**
  * Whether a camera or a station has a cell, as the app's `isBattery` reads `device_is_battery_device`: its reported
  * value, else the description's default. A description that does not list the flag has a cell when it lists
@@ -140,8 +149,8 @@ export function cameraPowerTier(ctx: AvailabilityContext): "wired" | "battery" {
  * recording settings a mains camera has. No description, or a device of another codec, hides nothing.
  */
 const hasCell = (ctx: AvailabilityContext): boolean => {
-  if (!ctx.things || (ctx.codec !== "camera" && ctx.codec !== "station")) return true;
-  if (!ctx.things.properties.device_is_battery_device) return !!ctx.things.properties.battery_value;
+  if (!describesCell(ctx)) return true;
+  if (!ctx.things?.properties.device_is_battery_device) return !!ctx.things?.properties.battery_value;
   return asBool(thingRead("device_is_battery_device", ctx, (p) => ctx.paramValue?.(p)));
 };
 
@@ -156,7 +165,8 @@ const hasCell = (ctx: AvailabilityContext): boolean => {
  * What is NOT here matters as much.
  *
  *  - `workingMode` and the three `record*` settings describe how hard the camera works, not what powers
- *    it, and a mains camera genuinely has them. They are the reason the capability stays attached.
+ *    it, and a mains camera may list some of them in its description. They are the reason the capability
+ *    stays attached.
  *  - `cameraInfo` (1103) is a number whose meaning is unevidenced. Gating it would assert it is a
  *    battery fact, which is the kind of claim this guard exists to stop making.
  *  - `powerSource` (1293) is gated on the product's description instead (`power_charge_mode`).
@@ -182,6 +192,13 @@ const chargeFrames = (ctx: AvailabilityContext) => Object.values(bundleEntry("po
 
 /** A bundle building `PowerChargeModeParser("v2")` sends 1350 {@link TEST_WIRING} and reads the value off its answer. */
 const readsTestWiring = (ctx: AvailabilityContext) => chargeFrames(ctx).some((f) => f.subCmd === TEST_WIRING);
+
+/**
+ * Whether the device reads its battery health on 1314. A bundle builds `BatteryHealthyParser` as `v2`, reading 1198
+ * only, or as `v1`, reading 1314 only; a device that reported 1314 and never 1198 is a `v1` one.
+ */
+const reportsHealthV1Only = (ctx: AvailabilityContext): boolean =>
+  !!ctx.paramIds?.has(BATTERY_PARAM.BATTERY_HEALTH_V1) && !ctx.paramIds.has(BATTERY_PARAM.BATTERY_HEALTH);
 
 /**
  * Apply {@link hasCell} to every member reading a {@link CELL_PARAMS} param, as the table is built.
@@ -333,7 +350,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
    * One of the three Customize-Recording settings, and the pair to `recordInterval`: this bounds how
    * long a clip runs, that bounds how soon the next may begin. Writing it on a device in another
    * working mode changes the stored setting but nothing observable, so set `workingMode` first. Gated
-   * on the device reporting 1249, since "has a battery" does not mean "speaks this setting".
+   * on the device reporting 1249, since "has a battery" does not mean "speaks this setting", and on its
+   * description listing `video_clip_length`: a mains camera can report 1249 without having the setting.
    */
   recordDuration: {
     param: BATTERY_PARAM.RECORD_DURATION,
@@ -341,6 +359,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     unit: "s",
     kind: "seconds",
     requires: [BATTERY_PARAM.RECORD_DURATION],
+    available: described("video_clip_length"),
     min: 0,
     description:
       "How long each motion-triggered recording runs, in seconds (1249 SET_RECORD_DURATION). Applies in the " +
@@ -350,7 +369,9 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
   /**
    * The motion re-arm gap: seconds of enforced quiet after a clip ends before another may start, so it
    * is the setting that decides how much a busy scene costs the battery. Same Customize-Recording
-   * scope and same per-param gate as `recordDuration`; the two are usually tuned together.
+   * scope as `recordDuration`, and the two are usually tuned together. Gated on the device reporting 1250
+   * and on its description listing `trigger_interval_time`: on a mains camera 1250 carries the notification
+   * interval (`notification_interval_time`) instead.
    */
   recordInterval: {
     param: BATTERY_PARAM.RECORD_INTERVAL,
@@ -358,6 +379,7 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     unit: "s",
     kind: "seconds",
     requires: [BATTERY_PARAM.RECORD_INTERVAL],
+    available: described("trigger_interval_time"),
     min: 0,
     description:
       "Minimum seconds the device waits after one recording before it will start another (1250 " +
@@ -367,12 +389,14 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
   /**
    * INVERTED on the wire (a disable flag): the app decodes `stop-early = (value === 0)` (Hermes
    * `motion_stop_end_early = asBooleanToIntString("0" === value)`), so raw 0 means the feature is ON.
+   * Gated on the device reporting 1251 and on its description listing `motion_stop_end_early`.
    */
   recordAutoStop: {
     param: BATTERY_PARAM.RECORD_AUTO_STOP,
     type: "bool",
     kind: "boolean",
     requires: [BATTERY_PARAM.RECORD_AUTO_STOP],
+    available: described("motion_stop_end_early"),
     invert: true,
     description:
       "Stop a recording as soon as motion ends, rather than running the full recordDuration (1251 " +
@@ -395,7 +419,8 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
   },
   /**
    * Remaining cell capacity as a percentage of new — a slow-moving ageing figure, NOT the current
-   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`.
+   * charge (`level` is that), which is why it takes its own flat name `batteryHealth`. The app
+   * writes nothing for a report of 0 on 1198, so the last reading stands; a 0 on 1314 is kept.
    */
   health: {
     param: BATTERY_PARAM.BATTERY_HEALTH,
@@ -403,7 +428,10 @@ const CAMERA_BATTERY_MEMBERS = cellGated({
     type: "number",
     unit: "%",
     kind: "percent",
-    description: "Battery health 0-100 (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2).",
+    readAvailable: (ctx) => !reportsHealthV1Only(ctx),
+    readAliases: [{ paramType: BATTERY_PARAM.BATTERY_HEALTH_V1, available: reportsHealthV1Only }],
+    skip: (raw, param) => param === BATTERY_PARAM.BATTERY_HEALTH && Number(raw) === 0,
+    description: "Battery health (1198 APP_CMD_DEV_BATTERY_HEALTHY_V2 1-100, 1314 APP_CMD_DEV_BATTERY_HEALTHY 0-100).",
   },
   /**
    * How much light the solar panel is currently harvesting. A bare `scalar` on purpose: only the zero

@@ -90,10 +90,10 @@ export interface EufyMegaOptions extends MegaClientConfig {
    */
   noBroadcast?: boolean;
   /**
-   * Camera wall: each live pull of a camera behind a station gets a connection of its own (a P2P connection, or a PM
-   * call on the station's RTC client), so several cameras on one station stream at once (default `true`). `false` holds one
-   * connection per station and streams one camera at a time on it, as the app does. A media connection carries that
-   * camera's media alone and closes with its pull.
+   * Camera wall: each live pull of a camera behind a station gets a connection of its own (a P2P connection, or an RTC
+   * client), so several cameras on one station stream at once (default `true`). `false` holds one connection per
+   * station and streams one camera at a time on it, as the app does. A media connection carries that camera's media
+   * alone and closes with its pull.
    */
   sessionPerCamera?: boolean;
   /**
@@ -101,8 +101,8 @@ export interface EufyMegaOptions extends MegaClientConfig {
    * the always-on event channels itself — FCM push + secure MQTT (if the account has appliances) — and
    * eagerly warms P2P only for **wired** stations (HomeBases / mains cameras). Battery cameras are reached when a
    * command, a stream, a pre-warm opted into via {@link EufyMegaOptions.prewarmEvents} or a {@link EufyMega.getDevices}
-   * params read needs them, and end their session themselves afterwards; a session that ends is reopened at once
-   * unless the station's model is on the app's no-reconnect list. The host calls no
+   * params read needs them, and end their session themselves afterwards; only a wired station's session is
+   * reopened when it ends. The host calls no
    * `connect*` — connectivity is transport-agnostic. Set `false` to manage nothing automatically
    * (advanced/testing).
    */

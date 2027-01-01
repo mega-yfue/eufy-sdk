@@ -4,6 +4,8 @@ import { bind } from "./bind.js";
 import { DeviceType } from "../../device-types.js";
 import { buildCommand, detectCapabilities } from "../index.js";
 import type { CommandContext } from "../types.js";
+import { propertiesOf } from "../members.js";
+import { commandReflection } from "../../../core/contracts.js";
 
 /** Audio capability (offline). Asserts the WRITE intents each action emits and the detection signal. */
 const ctx = (channel = 0, extra: Partial<CommandContext> = {}): CommandContext => ({
@@ -29,7 +31,13 @@ const at = (channel: number, model: string, extra: Partial<CommandContext> = {})
 describe("audio capability module", () => {
   it("declares the mic/speaker/volume schema", () => {
     expect(AUDIO.capability).toBe("audio");
-    expect(AUDIO.properties.map((p) => p.name)).toEqual(["microphone", "speaker", "speakerVolume", "audioRecording"]);
+    expect(AUDIO.properties.map((p) => p.name)).toEqual([
+      "microphone",
+      "speaker",
+      "speakerVolume",
+      "audioRecording",
+      "promptVolume",
+    ]);
   });
 
   it("detects cameras via mic/speaker params; the HomeBase family, but NOT NVRs", () => {
@@ -157,6 +165,31 @@ describe("audio capability module", () => {
         { value: 13 },
         { value: 26 },
       ]);
+      expect(sent.map(commandReflection)).toEqual([
+        { param: 1292, raw: "1" },
+        { param: 1292, raw: "13" },
+        { param: 1292, raw: "26" },
+      ]);
+    });
+
+    it("reads a reported 1292 as a percentage of the range the description lists", () => {
+      const described = parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: "T8010" },
+            properties: [
+              { identifier: "prompt_volume_value", data_type: { type: "int", specs: { min: 1, max: 26, step: 1 } } },
+            ],
+          },
+        ],
+      }).T8010!;
+      const spec = propertiesOf(AUDIO.members!, {
+        codec: "station",
+        deviceType: DeviceType.STATION,
+        things: described,
+      }).find((p) => p.name === "promptVolume")!;
+      expect(spec.decode!("13", 1292)).toBe(50);
+      expect(spec.decode!("26", 1292)).toBe(100);
     });
 
     it("a camera does NOT get the station actions", () => {

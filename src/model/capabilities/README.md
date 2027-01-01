@@ -70,7 +70,14 @@ without knowing the source:
 
 ```ts
 eufy.on(
-  "motion" | "doorbellPress" | "personDetected" | "lockState" | "contactState" | "batteryAlert" | "ptzNotify",
+  "motion" |
+    "doorbellPress" |
+    "personDetected" |
+    "lockState" |
+    "lockAlarm" |
+    "contactState" |
+    "batteryAlert" |
+    "ptzNotify",
   (ev) => {
     /* ev.deviceSn identifies it */
   },
@@ -91,7 +98,8 @@ events: [
   { source: "push", match: 3101, emit: "motion" }, // exact id
   { source: "push", match: 14, emit: "motion" }, // sensor PIR (CusPushEvent)
   { source: "poll", match: 1550, emit: "contactState" }, // a param that changed on a poll
-  { source: "push", match: [257, 771], emit: "lockState" }, // inclusive id range
+  { source: "push", match: [257, 512], emit: "lockState" }, // inclusive id range
+  { source: "push", match: [513, 522], emit: "lockAlarm" }, // the lock alarms, between two lockState ranges
   { source: "push", match: 6, emit: "batteryAlert", payload: { state: "low" } }, // static discriminator
 ];
 ```

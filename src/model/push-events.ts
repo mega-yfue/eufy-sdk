@@ -107,6 +107,19 @@ export enum HB3PairedDevicePushEvent {
   STRANGER_PERSON_DETECTION = 3112,
 }
 
+/** Detections just outside the picture, by the side they were on. `SPOTTED` is a person. */
+export enum OutOfViewPushEvent {
+  OUT_OF_VIEW_MOTION_LEFT = 3401,
+  OUT_OF_VIEW_MOTION_CENTER = 3402,
+  OUT_OF_VIEW_MOTION_RIGHT = 3403,
+  OUT_OF_VIEW_SPOTTED_LEFT = 3404,
+  OUT_OF_VIEW_SPOTTED_CENTER = 3405,
+  OUT_OF_VIEW_SPOTTED_RIGHT = 3406,
+  OUT_OF_VIEW_VEHICLE_LEFT = 3407,
+  OUT_OF_VIEW_VEHICLE_CENTER = 3408,
+  OUT_OF_VIEW_VEHICLE_RIGHT = 3409,
+}
+
 /** Lock action / status events. */
 export enum LockPushEvent {
   MANUAL_UNLOCK = 257,
@@ -159,6 +172,7 @@ export function detectionName(eventType: number): string {
     HB3PairedDevicePushEvent[eventType] ??
     DoorbellPushEvent[eventType] ??
     IndoorPushEvent[eventType] ??
+    OutOfViewPushEvent[eventType] ??
     `EVENT_${eventType}`
   );
 }

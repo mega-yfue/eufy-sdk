@@ -79,6 +79,79 @@ describe("doorbell actions", () => {
   });
 });
 
+describe("doorbell quick-response source", () => {
+  const thing = (actions: string[], properties: string[] = []) =>
+    parseThingsList({
+      things_list: [
+        {
+          profile: { product_code: "T8213" },
+          actions: actions.map((identifier) => ({ identifier })),
+          properties: properties.map((identifier) => ({ identifier, data_type: { type: "bool" } })),
+        },
+      ],
+    }).T8213!;
+  const row = (voice_id: number, voice_name: string) => ({
+    voice_id,
+    voice_name,
+    voice_path: `/user/quick_respone_diy//${voice_id}.aac`,
+  });
+  const clips = [
+    { voiceId: 1, name: "Leave it", path: "https://cloud.invalid/1", custom: false },
+    { voiceId: 9, name: "Cloud recording", path: "https://cloud.invalid/9", custom: true },
+  ];
+  const setup = (things: CommandContext["things"], fail: { local?: boolean; cloud?: boolean } = {}) => {
+    const p2pQuery = vi.fn(async () => {
+      if (fail.local) throw new Error("device silent");
+      return { voice_list: [row(100, "Leave it"), row(101, "Mine")] };
+    });
+    const voiceClips = vi.fn(async () => {
+      if (fail.cloud) throw new Error("cloud down");
+      return clips;
+    });
+    const media = { p2pQuery, voiceClips } as unknown as MediaProvider;
+    const { acts } = bind<DoorbellActions>("doorbell", { ...ctx, model: "T8213", things }, { media });
+    return { ids: async () => (await acts.quickResponses!()).map((r) => r.voiceId), acts, p2pQuery, voiceClips };
+  };
+  const LOCAL = "play_quickresponse_p2p";
+  const MERGE = "need_merge_quickresponse_list";
+
+  it("asks the device alone where the description offers its list, and without a description", async () => {
+    for (const things of [undefined, thing([LOCAL])]) {
+      const t = setup(things);
+      expect(await t.ids()).toEqual([100, 101]);
+      expect(t.voiceClips).not.toHaveBeenCalled();
+    }
+  });
+
+  it("asks the cloud alone, recordings included, where the description offers no device list", async () => {
+    for (const things of [thing(["play_quickresponse"]), thing([], [MERGE])]) {
+      const t = setup(things);
+      expect(await t.acts.quickResponses!()).toEqual<QuickResponse[]>([
+        { voiceId: 1, name: "Leave it", path: "https://cloud.invalid/1", custom: false },
+        { voiceId: 9, name: "Cloud recording", path: "https://cloud.invalid/9", custom: true },
+      ]);
+      expect(t.p2pQuery).not.toHaveBeenCalled();
+    }
+  });
+
+  it("merges the cloud's predefined responses before the device's, the cloud's winning a shared name", async () => {
+    expect(await setup(thing([LOCAL], [MERGE])).ids()).toEqual([1, 101]);
+  });
+
+  it("keeps to the cloud's predefined responses on a merging device with no device query bound", async () => {
+    const media = { voiceClips: async () => clips } as unknown as MediaProvider;
+    const { acts } = bind<DoorbellActions>("doorbell", { ...ctx, things: thing([LOCAL], [MERGE]) }, { media });
+    expect((await acts.quickResponses!()).map((r) => r.voiceId)).toEqual([1]);
+  });
+
+  it("answers the other source's list when one fails, and throws when both do", async () => {
+    const both = thing([LOCAL], [MERGE]);
+    expect(await setup(both, { local: true }).ids()).toEqual([1]);
+    expect(await setup(both, { cloud: true }).ids()).toEqual([100, 101]);
+    await expect(setup(both, { local: true, cloud: true }).ids()).rejects.toThrow("device silent");
+  });
+});
+
 describe.each([
   [
     "T8224",

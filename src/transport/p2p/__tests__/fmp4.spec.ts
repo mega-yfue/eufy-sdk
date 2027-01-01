@@ -207,6 +207,14 @@ describe("Fmp4Muxer audio", () => {
     expect(findBox(init!.init!, "mp4a")).toBeUndefined();
   });
 
+  it("continues video-only when an AAC-LC frame is not ADTS", () => {
+    const mux = new Fmp4Muxer({ audio: true, fragmentSeconds: 0 });
+    mux.push(kf("h264"), 1000);
+    expect(() => mux.pushAudio({ codec: "aac-lc", data: Buffer.from([0x21, 0x10, 0x05]) }, 1000)).not.toThrow();
+    const out = mux.push(kf("h264"), 1100)!;
+    expect(countType(out.data, "traf")).toBe(1);
+  });
+
   it("continues video-only when the declared AAC profile changes", () => {
     const mux = new Fmp4Muxer({ audio: true, fragmentSeconds: 0 });
     mux.push(kf("h264"), 1000);

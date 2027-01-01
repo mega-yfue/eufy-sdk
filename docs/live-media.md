@@ -21,6 +21,13 @@ to all of them. `cam.live()` twice, a `snapshotLive()` while a `recordFragments(
 `openReadable()` alongside a `live()` — all attach to the **same** shared source. There is exactly one
 start on the wire regardless of how many consumers attach.
 
+On a multi-lens camera over RTC, `view: 0` selects lens zero and omitting `view` can select the combined
+page. While a view has readers, requesting a different view of that camera returns a busy error.
+Release the last reader before switching lenses. The new view can start immediately, even during
+the previous view's linger period. Talkback without a selector can join the active view.
+While the first view is in use, `cam.snapshotLive()` for another view returns the cached still with
+`retained: true` if one is available. Without a cached still it reports `source-failed`.
+
 Consequences a host should rely on:
 
 - **Cheap re-use.** The motion-thumbnail → tap-to-watch flow attaches a snapshot then a live view
@@ -37,9 +44,9 @@ A camera behind a HomeBase reads the station's inbound feed, and the station **t
 the camera it belongs to**; the SDK matches on that, so each handle receives only its own camera's video and
 audio.
 
-Each camera's live pull opens a connection of its own to the station (a P2P connection, or a PM call on the
-station's RTC client), carrying that camera's media alone, closed with its pull, so several cameras behind one
-station stream at once. `sessionPerCamera: false` streams every camera over the station's one session instead, as
+Each camera's live pull opens a connection of its own to the station (a P2P connection, or an RTC client),
+carrying that camera's media alone, closed with its pull, so several cameras behind one station stream at once.
+`sessionPerCamera: false` streams every camera over the station's one session instead, as
 the app holds one connection per station serial. A pull lingering for a camera nobody watches is released when another camera starts, and a
 still asked for while a sibling is being watched yields: the retained image answers it.
 
@@ -77,7 +84,7 @@ stream.on("video", (frame) => {
   // frame.width, frame.height  what the station's frame header reported (see below — these change
   //                            within a session; `video-config` is the authority)
   // frame.keyframe  true on an IDR (a valid resync/segment boundary)
-  // frame.sourceTimestamp  optional source-reported u32 timestamp; unit/clock origin unspecified
+  // frame.sourceTimestamp  optional: the device's clock in Unix ms, as it stamped the frame
 });
 stream.on("audio", (frame) => {
   // frame.codec   "aac-lc" | "aac-eld" | "g711a"
@@ -101,15 +108,15 @@ detaches (after the linger window).
 
 ### Source timing and delivery timing
 
-P2P video and audio events preserve the source header's unsigned 32-bit `sourceTimestamp`.
+P2P and WebRTC private-media video and audio carry the device's Unix ms clock as `sourceTimestamp`.
 The field is optional because other transports may omit it.
 Object-mode `openReadable({ objectMode: true })` preserves video frame metadata;
 byte-mode `openReadable()` returns only video bytes.
 
-The field carries the source value unchanged. Its unit, clock origin and relation to
-capture/presentation time are unspecified; it is not an absolute timestamp or a
-cross-camera synchronization clock. The unsigned 32-bit value can wrap, and its
-clock can reset when the source session changes.
+The field carries the device's value unchanged, so it is not a cross-camera synchronization
+clock. It is not guaranteed to be continuous: a stream's audio can start several seconds behind
+its video and jump forward once, and a value can step back. A consumer pacing on it re-anchors
+at a jump instead of assuming continuity.
 
 ### The source reconfigures mid-session
 
@@ -121,8 +128,8 @@ model.
 
 Two things this does NOT establish. Whether the number of consumers influences it: a single-consumer
 session produced more changes than a two-consumer one, but on a different camera, so nothing here is a
-controlled comparison. And whether it can be pinned: see [NVR output resolution](#nvr-output-resolution)
-for the per-pull 1080p request available on supported NVR routes.
+controlled comparison. And whether it can be pinned: the app's live start asks for no resolution, and
+the only resolution control it offers is the camera's saved `streamingQuality`.
 
 An encoder cannot change input geometry mid-stream, so a caller adapting this source to a fixed output
 has to tear down and rebuild on every change. `video-config` is how it learns:
@@ -433,6 +440,11 @@ for (const row of rows) {
 A HomeBase 3 recording name is the bare `yyyyMMddHHmmss` stamp; a codec prefix, an extension or a full path
 rejects with reason `invalid-recording` before anything is sent.
 
+On a HomeBase 3, pass the row's `storage_path` as `storagePath` too. Without it the download asks the station's
+internal storage (`emmcdata`), so a recording kept on an installed drive (`hdd_dataN`) answers `no-data`. The
+path keeps the camera folder of the channel the camera recorded on, which is accepted after the camera moved to
+another channel.
+
 A standalone Wall Light Cam S100 is its own station: `session.queryRecordPage` on the camera's own session
 lists its recordings, each row's `storage_path` looks like `/user_data/Camera00/20260101120000.dat` and its
 `cipher_id` is 0, and the same derivation gives the recording name. Its recording name is also the bare
@@ -453,6 +465,34 @@ The download is confirmed on a HomeBase 2, a HomeBase 3 and a standalone Wall Li
 `downloadRecording` is absent on a camera attached to any other station and on any other standalone camera. A transfer that ends without the station's finish frame (it went quiet, ran
 past `timeoutMs`, or reached the size ceiling) rejects with reason `incomplete` rather than returning a
 partial recording.
+
+A download collects the whole recording before it answers, and a transfer past 32 MiB rejects `incomplete`. A
+4K camera passes that in about a minute. Pass a `sink` to take the streams as they decode instead: nothing is
+collected, so no size ceiling applies, and the answer carries the counts with an empty `video` and no `audio`.
+The sink is called synchronously, so a synchronous write keeps memory flat whatever the recording's length;
+`timeoutMs` still bounds the transfer. A sink download that rejects, `incomplete` included, has already handed the sink what
+decoded before it, so discard what it wrote.
+
+<!-- typecheck: host row -->
+
+```ts
+import { closeSync, openSync, writeSync } from "node:fs";
+
+const videoFile = openSync("clip.h265", "w");
+const audioFile = openSync("clip.aac", "w");
+try {
+  const clip = await cam?.downloadRecording?.({
+    recording: row.name,
+    cipherId: 0,
+    storagePath: row.storage_path,
+    timeoutMs: 300_000,
+    sink: { video: (unit) => writeSync(videoFile, unit), audio: (aac) => writeSync(audioFile, aac) },
+  });
+} finally {
+  closeSync(videoFile);
+  closeSync(audioFile);
+}
+```
 
 ## Talkback — audio the other way
 

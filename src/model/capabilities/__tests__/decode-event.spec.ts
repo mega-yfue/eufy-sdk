@@ -1,6 +1,7 @@
 import { decodeEvent, CAPABILITY_MODULES, buildEventIndex, resolveHits } from "../index.js";
 import type { CapabilityModule, InboundSignal } from "../types.js";
 import type { Capability } from "../../types.js";
+import { LockPushEvent } from "../../push-events.js";
 
 /** Barrel decodeEvent: the declarative index dispatch across all modules + escape-hatch path. */
 describe("decodeEvent — unified inbound dispatch", () => {
@@ -37,13 +38,40 @@ describe("decodeEvent — unified inbound dispatch", () => {
       expect(push(269)[0].payload).toMatchObject({ locked: false }); // TEMPORARY_PW_UNLOCK
     });
 
-    it("a non-transition lock event (alarm/status) still emits lockState but carries NO `locked`", () => {
-      // 513 = LOW_POWER, 769 = STATUS_CHANGE, 771 = LOCK_ONLINE — in range, but not a lock/unlock.
-      for (const et of [513, 769, 771]) {
+    it("a non-transition lock event (status) still emits lockState but carries NO `locked`", () => {
+      // 769 = STATUS_CHANGE, 771 = LOCK_ONLINE, 600 = unnamed — in range, but not a lock/unlock.
+      for (const et of [600, 769, 771]) {
         const p = push(et)[0];
         expect(p).toMatchObject({ event: "lockState" });
         expect(p.payload).not.toHaveProperty("locked");
       }
+    });
+
+    it("a lock alarm push (519) → lockAlarm named by its LockPushEvent, and no lockState", () => {
+      expect(push(519)).toEqual([
+        {
+          event: "lockAlarm",
+          payload: expect.objectContaining({ deviceSn: "D1", eventType: 519, alarm: "LOCK_MECHANICAL_ANOMALY" }),
+        },
+      ]);
+    });
+
+    it("every alarm id 513..522 → lockAlarm carrying its own LockPushEvent name", () => {
+      for (let et = 513; et <= 522; et++) {
+        expect(push(et)).toEqual([
+          { event: "lockAlarm", payload: expect.objectContaining({ alarm: LockPushEvent[et] }) },
+        ]);
+      }
+    });
+
+    it("a lock or unlock push (257..269) emits lockState alone", () => {
+      for (let et = 257; et <= 269; et++) expect(push(et).map((e) => e.event)).toEqual(["lockState"]);
+    });
+
+    it("does not let the raw push body overwrite the alarm name", () => {
+      expect(push(519, { payload: { alarm: "wire-wins" } })[0].payload).toMatchObject({
+        alarm: "LOCK_MECHANICAL_ANOMALY",
+      });
     });
 
     it("carries the thumbnail through", () => {
@@ -222,6 +250,7 @@ describe("the announced event vocabulary", () => {
         "cryingDetected",
         "dogDetected",
         "doorbellPress",
+        "lockAlarm",
         "lockState",
         "motion",
         "packageDelivered",
@@ -299,6 +328,15 @@ describe("decodeEvent — detection sub-events and station events", () => {
     expect(push(3106, ["motion", "doorbell"]).map((e) => e.event)).toEqual(["petDetection"]);
   });
 
+  it("decodes a detection just outside the picture as the same event as one inside it, on any side", () => {
+    const events = (from: number) => [0, 1, 2].map((side) => push(from + side).map((e) => e.event));
+    expect(events(3401)).toEqual([["motion"], ["motion"], ["motion"]]);
+    expect(events(3404)).toEqual([["personDetected"], ["personDetected"], ["personDetected"]]);
+    expect(events(3407)).toEqual([["vehicleDetected"], ["vehicleDetected"], ["vehicleDetected"]]);
+    expect(push(3400)).toEqual([]);
+    expect(push(3410)).toEqual([]);
+  });
+
   it("tags the dog sub-behaviours without inventing separate event names", () => {
     expect(push(3109)[0]).toMatchObject({ event: "dogDetected", payload: { kind: "lick" } });
     expect(push(3110)[0]).toMatchObject({ event: "dogDetected", payload: { kind: "poop" } });
@@ -335,6 +373,14 @@ describe("decodeEvent — detection sub-events and station events", () => {
     expect(alarm({ type: 4 })).toMatchObject({ phase: "triggered", type: 4 });
     expect(alarm({ type: 16 })).toMatchObject({ phase: "stopped", type: 16 });
     expect(alarm({})).toMatchObject({ phase: "triggered" });
+  });
+
+  it("ends the alarm on a keypad or hub stop, not only an app stop", () => {
+    const alarm = (type: number) =>
+      decodeEvent({ source: "push", eventType: 10, deviceSn: "T8000P0000000000", payload: { type } })[0].payload;
+
+    expect(alarm(15)).toMatchObject({ phase: "stopped", type: 15 });
+    expect(alarm(17)).toMatchObject({ phase: "stopped", type: 17 });
   });
 });
 

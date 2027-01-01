@@ -39,7 +39,12 @@
  * @module p2p/recording-download
  */
 import { createDecipheriv } from "node:crypto";
-import { RecordingDownloadError, type RecordingDownload, type VideoCodec } from "../../core/contracts.js";
+import {
+  RecordingDownloadError,
+  type RecordingDownload,
+  type RecordingSink,
+  type VideoCodec,
+} from "../../core/contracts.js";
 import { getImageKey } from "../http/decodeImageV1.js";
 import { sniffAnnexbCodec } from "./annexb.js";
 import { CommandType } from "./commands.js";
@@ -95,10 +100,10 @@ export interface RecordingStation {
   /**
    * The path the station stores the recording named `recording` of the camera on station channel `channel`
    * under. Answers `undefined` for a name the station could not hold. With `storagePath`, the path the station's
-   * own record names for the recording, it answers that path when it names the same camera folder, month and
-   * recording on a volume the station stores on, and `undefined` otherwise; a station whose record path is
-   * unconfirmed answers `undefined` for any `storagePath`. A request therefore never reaches outside the
-   * camera's own folder.
+   * own record names for the recording, it answers that path when it names a camera folder, not necessarily
+   * `channel`'s, and the month and name of `recording` on a volume the station stores on, and `undefined`
+   * otherwise; a station whose record path is unconfirmed answers `undefined` for any `storagePath`. A request
+   * therefore never reaches outside the station's camera folders.
    */
   readonly path: (channel: number, recording: string, storagePath?: string) => string | undefined;
   /**
@@ -159,7 +164,7 @@ export function homeBase2RecordingPath(channel: number, recording: string, stora
  * `emmcdata`, its internal storage, and `hdd_dataN`, an installed drive.
  */
 const HOMEBASE3_STORAGE_PATH =
-  /^\/zx\/(?:emmcdata|hdd_data\d{1,2})\/(Camera\d{2})\/(\d{6})\/(\d{14})\/(\d{14})\.zxvideo$/;
+  /^\/zx\/(?:emmcdata|hdd_data\d{1,2})\/Camera\d{2}\/(\d{6})\/(\d{14})\/(\d{14})\.zxvideo$/;
 
 /**
  * The path a HomeBase 3 stores a camera's recording under:
@@ -167,10 +172,11 @@ const HOMEBASE3_STORAGE_PATH =
  * `yyyyMMddHHmmss`, whatever the codec, and `<yyyyMM>` is its first six digits. Without `storagePath` the volume
  * is `emmcdata`, the station's internal storage. A station with a drive installed stores on `hdd_dataN` instead
  * and names that path in the row's `storage_path`; given as `storagePath`, it is answered when its volume is
- * `emmcdata` or `hdd_dataN` and its camera folder, month and both names are the ones built from `channel` and
- * `recording`. Answers `undefined` for any other name (a codec prefix, an extension or a path included), for a
- * channel {@link cameraFolder} refuses, and for a `storagePath` of any other shape. Both anchored tests let no
- * `..` or character outside that shape through.
+ * `emmcdata` or `hdd_dataN`, its camera folder is `Camera` and two digits, and its month and both names are the
+ * ones built from `recording`. The folder keeps the channel the camera had when it recorded, so it may differ
+ * from `channel` after the camera moved to another channel. Answers `undefined` for any other name (a codec
+ * prefix, an extension or a path included), for a channel {@link cameraFolder} refuses, and for a `storagePath`
+ * of any other shape. Both anchored tests let no `..` or character outside that shape through.
  */
 export function homeBase3RecordingPath(channel: number, recording: string, storagePath?: string): string | undefined {
   const folder = cameraFolder(channel);
@@ -179,7 +185,7 @@ export function homeBase3RecordingPath(channel: number, recording: string, stora
     return `/zx/emmcdata/${folder}/${recording.slice(0, 6)}/${recording}/${recording}.zxvideo`;
   }
   const m = HOMEBASE3_STORAGE_PATH.exec(storagePath);
-  if (!m || m[1] !== folder || m[2] !== recording.slice(0, 6) || m[3] !== recording || m[4] !== recording) {
+  if (!m || m[1] !== recording.slice(0, 6) || m[2] !== recording || m[3] !== recording) {
     return undefined;
   }
   return storagePath;
@@ -287,6 +293,10 @@ export interface RecordingTransfer {
  * {@link IDLE_END_MS} silence, on `timeoutMs` or on {@link MAX_TRANSFER_BYTES}. An abort rejects it at once
  * with the signal's reason. After a time bound, the byte ceiling or an abort, the transfer stops collecting
  * but keeps listening until the station finishes or goes quiet, and only then resolves `drained`.
+ *
+ * With `onFrame`, each of the recording's frames goes to it as it arrives, with the station's reply as read so
+ * far, and is not collected: `frames` resolves empty and the byte ceiling does not apply. An `onFrame` that
+ * throws rejects `frames` with its error, and the transfer stops collecting as after an abort.
  */
 export function receiveRecording(
   session: P2PSession,
@@ -298,6 +308,7 @@ export function receiveRecording(
     missingCode?: number;
     timeoutMs?: number;
     signal?: AbortSignal;
+    onFrame?: (frame: RecordingFrame, reply: Buffer | undefined) => void;
   },
 ): RecordingTransfer {
   let resolveFrames!: (frames: RecordingFrame[]) => void;
@@ -363,7 +374,17 @@ export function receiveRecording(
     received = true;
     lastFrameAt = Date.now();
     if (draining) return;
-    collected.push({ commandId: frame.commandId, signCode: frame.signCode, raw: Buffer.from(frame.raw) });
+    const recordingFrame = { commandId: frame.commandId, signCode: frame.signCode, raw: Buffer.from(frame.raw) };
+    if (request.onFrame) {
+      try {
+        request.onFrame(recordingFrame, replyBody);
+      } catch (error) {
+        deliver(error instanceof Error ? error : new Error(String(error)));
+        drain("failed");
+      }
+      return;
+    }
+    collected.push(recordingFrame);
     bytes += frame.raw.length;
     if (bytes >= MAX_TRANSFER_BYTES) drain(`reached ${MAX_TRANSFER_BYTES} bytes`);
   };
@@ -425,7 +446,7 @@ function openKeyframeHead(raw: Buffer, header: VideoFrameHeader, key: Buffer): B
 }
 
 /**
- * Decode a recording's frames, in arrival order, into elementary streams. `station` sets where a split
+ * Decodes a recording's frames, pushed in arrival order, into elementary streams. `station` sets where a split
  * picture continues ({@link RecordingStation.chunkBytes}) and whether the frames are sealed
  * ({@link RecordingStation.sealed}). On a sealed station a keyframe goes through one {@link VideoFrameDecoder}
  * under `eccPrivateKeyHex`, and audio opens under that decoder's current media key; a keyframe that does not
@@ -443,8 +464,115 @@ function openKeyframeHead(raw: Buffer, header: VideoFrameHeader, key: Buffer): B
  * frame that states a size is counted as the frame after the one before it, and the frames after it follow on
  * from there. A frame whose header states no size is passed over.
  *
- * Rejects with {@link RecordingDownloadError} `undecodable` when no video frame decodes, and on a sealed
- * station whose key is absent or not a P-256 key.
+ * With a `sink`, each access unit and each AAC frame goes to it as it decodes and is not kept, so
+ * {@link RecordingDecoder.finish} answers an empty `video` and no `audio`.
+ *
+ * The constructor throws {@link RecordingDownloadError} `undecodable` on a sealed station whose key is absent or
+ * not a P-256 key, and {@link RecordingDecoder.finish} when no video frame decoded.
+ */
+export class RecordingDecoder {
+  private readonly decoder: VideoFrameDecoder | undefined;
+  private readonly assembler: AccessUnitAssembler;
+  private readonly video: Buffer[] = [];
+  private readonly audio: Buffer[] = [];
+  private codec: VideoCodec | undefined;
+  private readonly numbers = new Set<number>();
+  private readonly receivedNumbers = new Set<number>();
+  private firstStamp: number | undefined;
+  private lastStamp: number | undefined;
+  private frameSize: string | undefined;
+  private shift = 0;
+  private sequence = 0;
+  private previous: VideoFrameHeader | undefined;
+  private pictures = 0;
+
+  constructor(
+    private readonly station: Pick<RecordingStation, "sealed" | "chunkBytes" | "keyframeHead" | "unnumbered">,
+    eccPrivateKeyHex?: string,
+    private readonly keyframeKey?: Buffer,
+    private readonly sink?: RecordingSink,
+  ) {
+    const eccPrivateKey = station.sealed ? Buffer.from(eccPrivateKeyHex ?? "", "hex") : undefined;
+    if (eccPrivateKey && eccPrivateKey.length !== 32) {
+      throw new RecordingDownloadError("undecodable", "the cipher key is not a P-256 key");
+    }
+    this.decoder = eccPrivateKey && new VideoFrameDecoder(eccPrivateKey);
+    this.assembler = new AccessUnitAssembler(undefined, station.chunkBytes);
+  }
+
+  /** Decode one frame of the recording, the next in arrival order. */
+  push({ commandId, raw }: Pick<RecordingFrame, "commandId" | "raw">): void {
+    const { station, decoder, keyframeKey } = this;
+    if (commandId === CommandType.CMD_VIDEO_FRAME) {
+      const header = parseVideoFrameHeader(raw);
+      if (!header) return;
+      if (station.unnumbered) {
+        if (!this.previous || !continuesAccessUnit(this.previous, header, station.chunkBytes)) {
+          this.sequence = this.pictures++ & 0xffff;
+        }
+        this.previous = header;
+      } else {
+        const size = header.width && header.height ? `${header.width}x${header.height}` : undefined;
+        if (header.keyframe && size && this.frameSize !== undefined && size !== this.frameSize) {
+          this.shift = (this.sequence + 1 - header.sequence) & 0xffff;
+        }
+        if (size) this.frameSize = size;
+        this.sequence = (header.sequence + this.shift) & 0xffff;
+      }
+      this.receivedNumbers.add(this.sequence);
+      const units = this.assembler.push(raw, (payload) => {
+        if (decoder && header.keyframe) return decoder.decodeFrame(payload)?.h264;
+        if (station.keyframeHead && header.keyframe)
+          return keyframeKey && openKeyframeHead(payload, header, keyframeKey);
+        return clearVideoPayload(payload, header);
+      });
+      for (const unit of units) {
+        if (this.sink) this.sink.video(unit.data);
+        else this.video.push(unit.data);
+        if (unit.keyframe) this.codec ??= sniffAnnexbCodec(unit.data);
+        this.numbers.add(this.sequence);
+        const stamp = raw.readUIntLE(0x0e, 6);
+        this.firstStamp ??= stamp;
+        this.lastStamp = stamp;
+      }
+    } else if (commandId === CommandType.CMD_AUDIO_FRAME) {
+      if (raw[5] !== AUDIO_CODEC_AAC_LC) return;
+      const mediaKey = decoder?.currentMediaKey;
+      const aac = decoder ? mediaKey && openSealedAudio(raw, mediaKey) : raw.subarray(AUDIO_HEADER_LEN);
+      if (!aac?.length) return;
+      if (this.sink) this.sink.audio(aac);
+      else this.audio.push(aac);
+    }
+  }
+
+  /** The recording decoded from the frames pushed so far. */
+  finish(): RecordingDownload {
+    if (!this.numbers.size) throw new RecordingDownloadError("undecodable", "no video frame of the recording decoded");
+    const ordered = [...this.numbers];
+    const received = [...this.receivedNumbers];
+    let missingFrames = this.receivedNumbers.size - this.numbers.size;
+    for (let i = 1; i < received.length; i++) {
+      const step = (received[i]! - received[i - 1]!) & 0xffff;
+      if (step > 1 && step < 0x8000) missingFrames += step - 1;
+    }
+    const span = ordered.length > 1 ? (ordered[ordered.length - 1]! - ordered[0]!) & 0xffff : 0;
+    const durationMs = (this.lastStamp ?? 0) - (this.firstStamp ?? 0);
+    return {
+      video: Buffer.concat(this.video),
+      ...(this.codec ? { codec: this.codec } : {}),
+      ...(this.audio.length ? { audio: Buffer.concat(this.audio) } : {}),
+      frames: ordered.length,
+      missingFrames,
+      durationMs,
+      fps: durationMs > 0 && span > 0 ? Math.round((span * 100_000) / durationMs) / 100 : 0,
+    };
+  }
+}
+
+/**
+ * Decode a recording's frames, in arrival order, into elementary streams, as {@link RecordingDecoder} does. Rejects
+ * with {@link RecordingDownloadError} `undecodable` when no video frame decodes, and on a sealed station whose key
+ * is absent or not a P-256 key.
  */
 export function decodeRecording(
   frames: readonly RecordingFrame[],
@@ -452,78 +580,7 @@ export function decodeRecording(
   eccPrivateKeyHex?: string,
   keyframeKey?: Buffer,
 ): RecordingDownload {
-  const eccPrivateKey = station.sealed ? Buffer.from(eccPrivateKeyHex ?? "", "hex") : undefined;
-  if (eccPrivateKey && eccPrivateKey.length !== 32) {
-    throw new RecordingDownloadError("undecodable", "the cipher key is not a P-256 key");
-  }
-  const decoder = eccPrivateKey && new VideoFrameDecoder(eccPrivateKey);
-  const assembler = new AccessUnitAssembler(undefined, station.chunkBytes);
-  const video: Buffer[] = [];
-  let codec: VideoCodec | undefined;
-  const audio: Buffer[] = [];
-  const numbers = new Set<number>();
-  const receivedNumbers = new Set<number>();
-  let firstStamp: number | undefined;
-  let lastStamp: number | undefined;
-  let frameSize: string | undefined;
-  let shift = 0;
-  let sequence = 0;
-  let previous: VideoFrameHeader | undefined;
-  let pictures = 0;
-  for (const { commandId, raw } of frames) {
-    if (commandId === CommandType.CMD_VIDEO_FRAME) {
-      const header = parseVideoFrameHeader(raw);
-      if (!header) continue;
-      if (station.unnumbered) {
-        if (!previous || !continuesAccessUnit(previous, header, station.chunkBytes)) sequence = pictures++ & 0xffff;
-        previous = header;
-      } else {
-        const size = header.width && header.height ? `${header.width}x${header.height}` : undefined;
-        if (header.keyframe && size && frameSize !== undefined && size !== frameSize) {
-          shift = (sequence + 1 - header.sequence) & 0xffff;
-        }
-        if (size) frameSize = size;
-        sequence = (header.sequence + shift) & 0xffff;
-      }
-      receivedNumbers.add(sequence);
-      const units = assembler.push(raw, (payload) => {
-        if (decoder && header.keyframe) return decoder.decodeFrame(payload)?.h264;
-        if (station.keyframeHead && header.keyframe)
-          return keyframeKey && openKeyframeHead(payload, header, keyframeKey);
-        return clearVideoPayload(payload, header);
-      });
-      for (const unit of units) {
-        video.push(unit.data);
-        if (unit.keyframe) codec ??= sniffAnnexbCodec(unit.data);
-        numbers.add(sequence);
-        const stamp = raw.readUIntLE(0x0e, 6);
-        firstStamp ??= stamp;
-        lastStamp = stamp;
-      }
-    } else if (commandId === CommandType.CMD_AUDIO_FRAME) {
-      if (raw[5] !== AUDIO_CODEC_AAC_LC) continue;
-      const mediaKey = decoder?.currentMediaKey;
-      const aac = decoder ? mediaKey && openSealedAudio(raw, mediaKey) : raw.subarray(AUDIO_HEADER_LEN);
-      if (aac?.length) audio.push(aac);
-    }
-  }
-  if (!video.length) throw new RecordingDownloadError("undecodable", "no video frame of the recording decoded");
-  const ordered = [...numbers];
-  const received = [...receivedNumbers];
-  let missingFrames = receivedNumbers.size - numbers.size;
-  for (let i = 1; i < received.length; i++) {
-    const step = (received[i]! - received[i - 1]!) & 0xffff;
-    if (step > 1 && step < 0x8000) missingFrames += step - 1;
-  }
-  const span = ordered.length > 1 ? (ordered[ordered.length - 1]! - ordered[0]!) & 0xffff : 0;
-  const durationMs = (lastStamp ?? 0) - (firstStamp ?? 0);
-  return {
-    video: Buffer.concat(video),
-    ...(codec ? { codec } : {}),
-    ...(audio.length ? { audio: Buffer.concat(audio) } : {}),
-    frames: ordered.length,
-    missingFrames,
-    durationMs,
-    fps: durationMs > 0 && span > 0 ? Math.round((span * 100_000) / durationMs) / 100 : 0,
-  };
+  const decoder = new RecordingDecoder(station, eccPrivateKeyHex, keyframeKey);
+  for (const frame of frames) decoder.push(frame);
+  return decoder.finish();
 }

@@ -143,6 +143,25 @@ describe("push handler announces one detection once", () => {
     expect((eufy as any).registry.dpParams.get(DOORBELL_SN)).toEqual({ 6000: "4" });
   });
 
+  it("announces a lock alarm push as lockAlarm, leaving the lock's state alone", async () => {
+    const { eufy, client } = await startedPush(["lock"]);
+    const dev = Device.fromRecord(DOORBELL_SN, { model: "T85L1", params: { 6000: "4" } });
+    dev.bindActions({ channel: 0, codec: "lock", paramIds: new Set([6000]) }, { dispatch: async () => {} });
+    (eufy as any).liveDevices.set(DOORBELL_SN, new WeakRef(dev));
+    const alarms = vi.fn();
+    const states = vi.fn();
+    eufy.on("lockAlarm", alarms);
+    eufy.on("lockState", states);
+
+    client.emit("push", push({ eventType: LockPushEvent.LOCK_MECHANICAL_ANOMALY }));
+
+    expect(alarms).toHaveBeenCalledWith(
+      expect.objectContaining({ deviceSn: DOORBELL_SN, eventType: 519, alarm: "LOCK_MECHANICAL_ANOMALY" }),
+    );
+    expect(states).not.toHaveBeenCalled();
+    expect(dev.lock?.()?.locked).toBe(true);
+  });
+
   it("emits doorbellPress for each of two presses", async () => {
     const { eufy, client } = await startedPush();
     const presses = vi.fn();

@@ -68,6 +68,15 @@ error surfaces. If the id might not exist, check its slot in `list?()` first (se
 `setDefault(id)` additionally sets the default to the preset the camera is **currently parked on** — so
 `goto(id)`, let the pan finish, then `setDefault(id)`. Sent with the camera elsewhere it has no effect.
 
+### The default angle brings the camera back
+
+A camera that pans back by itself after being moved is returning to its "default angle": the camera does it
+once the idle time has passed since the last move, and the app sends no trigger. The app turns it on or off on
+1700/6093 standalone or 1350/6211 otherwise, sets the idle time on 1700/6094 or 1350/6212 as an index for 10, 20,
+40, 60 (default), 120 or 300 s, and saves the current position as the angle on 1700/6092 or 1350/6210; the SDK
+sends none of these. `setDefault(id)` writes the default preset slot (1350/6242), a separate setting. Whether
+that slot and the default angle are the same position, and whether marking a slot turns the switch on, is unknown.
+
 ### Reading presets (live-only)
 
 `list()` and `image()` are request/reply reads, so they are present **only when the device is bound

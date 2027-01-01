@@ -80,6 +80,7 @@ export type {
 } from "./thing-description.js";
 import { DISPLAY } from "./display.js";
 import { LOCATE } from "./locate.js";
+import { NVR_RECORDING, type NvrRecordingActions } from "./nvr-recording.js";
 import { TREAT } from "./treat.js";
 import { INFO } from "./info.js";
 
@@ -110,7 +111,7 @@ import type { MowerActions } from "./mower.js";
 import type { LocateActions } from "./locate.js";
 import type { TreatActions } from "./treat.js";
 import type { DeviceInfo } from "./info.js";
-import type { CusPushAlarmType } from "../push-events.js";
+import type { CusPushAlarmType, LockPushEvent } from "../push-events.js";
 
 /** Every capability module, in a stable order (governs `mergeProperties`/`buildCommand` precedence). */
 const MODULES: CapabilityModule[] = [
@@ -140,6 +141,7 @@ const MODULES: CapabilityModule[] = [
   SUCTION,
   MOWER,
   LOCATE,
+  NVR_RECORDING,
   TREAT,
   DISPLAY,
   LINK,
@@ -742,8 +744,13 @@ export interface DeviceEventMap {
    * the push's alarm source or stop reason, absent when the push carried none.
    */
   alarm: PushSemanticEvent & { phase?: "triggered" | "delayed" | "stopped"; type?: CusPushAlarmType };
-  /** Lock (un)locked or a lock alarm fired. */
+  /** Lock (un)locked, or another lock push of the `LockPushEvent` range 257..771 outside 513..522. */
   lockState: PushSemanticEvent;
+  /**
+   * A lock alarm push (`LockPushEvent` 513..522). `alarm` is the `LockPushEvent` name of the id, e.g.
+   * `"LOCK_MECHANICAL_ANOMALY"` for 519; `eventType` carries the id itself.
+   */
+  lockAlarm: PushSemanticEvent & { alarm?: keyof typeof LockPushEvent };
   /**
    * Entry sensor opened/closed. Arrives via push (seconds) or cloud poll (minutes), which carry the
    * state under different raw keys — read `open`, which both normalise to. Absent when the signal
@@ -862,8 +869,10 @@ export interface DeviceActionMap {
   mower: MowerActions;
   /** RoboVac locate (find-robot beep): `locating`; `locate(on?)`. */
   locate: LocateActions;
-  /** Dog-camera treat launcher (read-only): `lastTossAt`. */
+  /** Dog-camera treat launcher: `lastTossAt`; `toss(distance)`, sent once and never resent. */
   treat: TreatActions;
+  /** Read-only NVR recording settings on an attached camera (`type` and `whenToRecord`). */
+  nvrRecording: NvrRecordingActions;
   /** Smart Display (read-only): `battery`. No display write is captured. */
   display: DisplayActions;
   /** Identity metadata (read-only): `{ manufacturer, model, serialNumber, name, deviceType?, firmwareVersion?, hardwareVersion? }`. */
@@ -1092,6 +1101,7 @@ export type {
   SuctionActions,
   MowerActions,
   LocateActions,
+  NvrRecordingActions,
   TreatActions,
 };
 /**
@@ -1116,6 +1126,7 @@ export { LOCATE_MEMBERS } from "./locate.js";
 export { TREAT_MEMBERS } from "./treat.js";
 export { LOCK_MEMBERS } from "./lock.js";
 export { MOTION_MEMBERS } from "./motion.js";
+export { NVR_RECORDING_MEMBERS } from "./nvr-recording.js";
 export { PTZ_MEMBERS } from "./ptz.js";
 export { RTSP_MEMBERS } from "./rtsp.js";
 export { SIREN_MEMBERS } from "./siren.js";

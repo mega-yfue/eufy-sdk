@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { PersistedSession, SessionStore } from "../../../core/store.js";
 import { downloadMediaResource } from "../media-download.js";
 import { MegaHttpClient, SessionExpiredError } from "../mega-client.js";
@@ -16,6 +18,7 @@ function sessionStore(): SessionStore {
   const session: PersistedSession = {
     userId: "synthetic-user",
     accountUserId: "synthetic-user",
+    account: createHash("sha256").update("user@example.invalid").digest("hex"),
     authToken: "synthetic-token",
     region: "us-pr",
     openudid: "0000000000000000",
