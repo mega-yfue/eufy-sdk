@@ -24,7 +24,7 @@ const ID_SUFFIX_OTHER = 100;
 
 /**
  * Derive the numeric id-suffix from the station `p2p_did` (`PREFIX-NUMBER-CHECK`): a digit-mixing seed used by the key
- * derivation, the sum of four digits of its number ({@link ID_SUFFIX_DIGITS}), the third counted twice below 5.
+ * derivation, the sum of four digits of its number, picked by the number's length, the third counted twice below 5.
  */
 export function getIdSuffix(p2pDid: string): number {
   const number = p2pDid.split("-")[1] ?? "";
