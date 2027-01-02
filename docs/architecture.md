@@ -73,7 +73,7 @@ the two optional links:
 import { PtzDirection } from "@mega-yfue/eufy-sdk";
 
 await dev.camera?.()?.on();
-await dev.ptz?.()?.rotate(PtzDirection.left, 1.0);
+await dev.ptz?.()?.rotate?.(PtzDirection.left, 1.0);
 ```
 
 Argument constants (`PtzDirection`, `ArmingMode`, `Watermark`, `VideoQuality`, …) are exported from the

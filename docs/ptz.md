@@ -16,9 +16,9 @@ Movement is **command-driven** — the camera has no "go to angle X" write; it s
 ```ts
 import { PtzDirection } from "@mega-yfue/eufy-sdk";
 
-await ptz.rotate(PtzDirection.left, 1.0); // step in a direction (optional zoom factor)
+await ptz.rotate?.(PtzDirection.left, 1.0); // step in a direction (optional zoom factor)
 await ptz.left(); // shorthands: left / right / up / down
-await ptz.up();
+await ptz.up?.();
 await ptz.rotate360?.(); // full 360° pan (room scan), on models with a captured 360 button
 
 await ptz.zoom?.(2); // digital zoom to a factor (no movement)
@@ -27,6 +27,10 @@ await ptz.zoom?.(1); // back to the full wide view
 
 `PtzDirection` is exported from the package — pass the named member so the choices autocomplete and
 can't drift.
+
+`left` and `right` are on every camera with `ptz`. The rest is optional: the dog cameras (T7200, T7203) only pan, so
+`rotate`, `up`, `down`, `setRotationSpeed` and `preset` are `undefined` on them. At the end of its range a dog camera
+refuses the step, and `left` or `right` rejects with a `CommandResultError` (code `-500`).
 
 Zoom is a **dual-lens** feature (a second telephoto camera). `zoom` is therefore present **only on
 cameras that have it** — it's `undefined` on a single-lens pan-tilt cam, so call it with `?.` (or check
@@ -41,7 +45,8 @@ A **preset** is a stored camera position (a slot the camera can snap back to). A
 live under the `preset()` sub-API:
 
 ```ts
-const preset = ptz.preset();
+const preset = ptz.preset?.();
+if (!preset) throw new Error("no presets on this camera");
 
 await preset.goto(3); // move to stored preset 3
 await preset.save(3); // save the CURRENT position into slot 3 (create or overwrite)
@@ -83,11 +88,11 @@ that slot and the default angle are the same position, and whether marking a slo
 to a live client** — call them with `?.`:
 
 ```ts
-const slots = (await ptz.preset().list?.()) ?? []; // [{ id, raw }, …], one per slot
+const slots = (await ptz.preset?.().list?.()) ?? []; // [{ id, raw }, …], one per slot
 const stored = slots.filter((s) => s.raw.enable !== 0); // an empty slot reports enable 0
 console.log(stored.map((s) => s.id)); // e.g. [0, 1, 3]
 
-const thumb = await ptz.preset().image?.(3); // { index, data } — data is a base64 JPEG
+const thumb = await ptz.preset?.().image?.(3); // { index, data } — data is a base64 JPEG
 if (thumb) console.log(`${thumb.data.length} bytes`);
 ```
 

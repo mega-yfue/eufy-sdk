@@ -34,7 +34,7 @@ const dev = await eufy.getDevice(sn);
 
 const stored = await dev.camera?.()?.snapshotStored?.(); // latest retained push JPEG
 const fresh = await dev.camera?.()?.snapshotLive?.(); // explicit fresh live capture
-await dev.ptz?.()?.rotate(PtzDirection.left);
+await dev.ptz?.()?.rotate?.(PtzDirection.left);
 await dev.light?.()?.setBrightness(60);
 
 eufy.on("motion", (e) => console.log(e.deviceSn, "saw something"));

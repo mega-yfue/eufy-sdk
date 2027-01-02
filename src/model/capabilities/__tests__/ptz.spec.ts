@@ -149,6 +149,48 @@ describe("ptz capability module", () => {
     });
   });
 
+  describe.each(["T7200", "T7203"])("a dog camera (%s)", (model) => {
+    const dogCtx: CommandContext = { ...ctx(2, [6015, 6016]), model };
+
+    it("is detected by its model, whatever it reports or its description lists, and behind a HomeBase too", () => {
+      expect(detectCapabilities({ model, params: {} }, "camera")).toContain("ptz");
+      expect(detectCapabilities({ model, params: {}, parentSn: "T8010P0000000000" }, "camera")).toContain("ptz");
+      expect(detectCapabilities({ model, things: described("open_live_stream") }, "camera")).toContain("ptz");
+      expect(resolveDevice({ model, deviceType: 74, params: {} }).capabilities).toContain("ptz");
+      const other = { model: "T0000", deviceType: 72, params: { 6016: "1" } };
+      expect(detectCapabilities(other, "camera")).not.toContain("ptz");
+    });
+
+    it("offers left and right alone, with a description too", () => {
+      expect(Object.keys(bind<PtzActions>("ptz", dogCtx).acts)).toEqual(["left", "right"]);
+      const things = described("ptz_action_control");
+      expect(Object.keys(bind<PtzActions>("ptz", { ...dogCtx, things }).acts)).toEqual(["left", "right"]);
+    });
+
+    // Written out rather than read from PTZ_ROTATE, so a swap in the table fails here.
+    it.each([
+      ["left", 1],
+      ["right", 2],
+    ] as const)("steps %s with one 1350 frame, rotate_type %i", async (direction, rotateType) => {
+      const { acts, sent } = bind<PtzActions>("ptz", dogCtx);
+      await acts[direction]();
+      expect(sent).toEqual([
+        { kind: "set-payload", cmd: 6030, payload: { cmd_type: 1, rotate_type: rotateType }, channel: 2 },
+      ]);
+    });
+
+    it.each([
+      ["rotate", "up"],
+      ["rotate", "left"],
+      ["rotationSpeed", 3],
+      ["gotoPreset", 1],
+      ["deletePreset", 1],
+      ["setDefaultPosition", 1],
+    ])("builds nothing for the %s intent with %s", (action, value) => {
+      expect(buildCommand(action, value, dogCtx)).toBeUndefined();
+    });
+  });
+
   describe("rotateCommand", () => {
     it("maps each direction to its rotate_type as a set-json intent (level chosen by transport)", () => {
       expect(rotateCommand(PtzDirection.left, ctx(3))).toEqual({
@@ -295,13 +337,13 @@ describe("ptz capability module", () => {
 
     it("actions dispatch rotate/zoom/preset through the sink", async () => {
       const { acts, sent } = bind<PtzActions>("ptz", zoomCtx(3));
-      await acts.rotate(PtzDirection.right);
+      await acts.rotate!(PtzDirection.right);
       await acts.left();
       await acts.zoom!(2);
-      await acts.preset().goto(4);
-      await acts.preset().save(7);
-      await acts.preset().delete(4);
-      await acts.preset().setDefault(4);
+      await acts.preset!().goto(4);
+      await acts.preset!().save(7);
+      await acts.preset!().delete(4);
+      await acts.preset!().setDefault(4);
       expect(sent[0]).toMatchObject({ kind: "set-json", data: { rotate_type: PTZ_ROTATE.right }, channel: 3 });
       expect(sent[1]).toMatchObject({ data: { rotate_type: PTZ_ROTATE.left } });
       expect(sent[2]).toMatchObject({ kind: "set-payload", cmd: PTZ_CMD.PTZ_ZOOM, payload: { dstZoom: 2 } });
@@ -385,7 +427,7 @@ describe("ptz capability module", () => {
     });
 
     it("preset().list is present only with a media provider and queries id 6034", async () => {
-      expect(bind<PtzActions>("ptz", ctx(3)).acts.preset().list).toBeUndefined();
+      expect(bind<PtzActions>("ptz", ctx(3)).acts.preset!().list).toBeUndefined();
 
       const calls: Array<{ param: number; data: Record<string, unknown> }> = [];
       const media = {
@@ -395,13 +437,13 @@ describe("ptz capability module", () => {
         },
       } as unknown as MediaProvider;
       const acts = bind<PtzActions>("ptz", ctx(3), { media: media }).acts;
-      const presets = await acts.preset().list!();
+      const presets = await acts.preset!().list!();
       expect(calls).toEqual([{ param: PTZ_CMD.PTZ_PRESET_QUERY, data: { value: 0 } }]);
       expect(presets).toEqual([{ id: 7, raw: { id: 7, name: "Gate" } }]);
     });
 
     it("preset().image is present only with a media provider and queries id 6097", async () => {
-      expect(bind<PtzActions>("ptz", ctx(3)).acts.preset().image).toBeUndefined();
+      expect(bind<PtzActions>("ptz", ctx(3)).acts.preset!().image).toBeUndefined();
 
       const calls: Array<{ param: number; data: Record<string, unknown> }> = [];
       const media = {
@@ -411,7 +453,7 @@ describe("ptz capability module", () => {
         },
       } as unknown as MediaProvider;
       const acts = bind<PtzActions>("ptz", ctx(3), { media: media }).acts;
-      const img = await acts.preset().image!(2);
+      const img = await acts.preset!().image!(2);
       expect(calls).toEqual([{ param: PTZ_CMD.PTZ_PRESET_PIC, data: { value: 2 } }]);
       expect(img).toEqual({ index: 2, data: "/9j/thumb" });
     });

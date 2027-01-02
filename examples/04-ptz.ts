@@ -4,7 +4,7 @@
  * Resolves a PT camera and steps it in a direction via the fluent `ptz()` accessor. Movement
  * is command-driven (the camera has no "go to angle" write; it steps): `rotate(dir, zoom)`, or the
  * shorthands `left()/right()/up()/down()`. The accessor is `undefined` on a device without PTZ, so
- * guard with `?.` (or check `dev.has("ptz")`).
+ * guard with `?.` (or check `dev.has("ptz")`). A camera that only pans has `left()` and `right()` alone.
  *
  * Stored **presets** live under the `preset()` sub-API — `preset().goto(id)` / `save(id)` (save the
  * current position into a slot) / `setDefault(id)` / `delete(id)`, plus the
@@ -36,7 +36,8 @@ async function main(): Promise<void> {
 
   if (mode === "preset") {
     // Preset workflow via the `preset()` namespace.
-    const preset = ptz.preset();
+    const preset = ptz.preset?.();
+    if (!preset) throw new Error(`${sn} has no presets`);
     const id = process.argv[4] ? Number(process.argv[4]) : 1;
 
     // Reads are live-only — guard with `?.`. `list()` returns [{ id, raw }], one per slot; an empty slot
@@ -55,9 +56,11 @@ async function main(): Promise<void> {
   } else {
     if (!isDirection(mode)) throw new Error(`bad direction "${mode}" — one of ${Object.keys(PtzDirection).join("|")}`);
     const zoom = process.argv[4] ? Number(process.argv[4]) : 1.0;
+    const step = ptz.rotate ? () => ptz.rotate!(mode, zoom) : ptz[mode];
+    if (!step) throw new Error(`${sn} cannot turn ${mode}`);
     console.log(`rotating ${mode} (zoom ${zoom}) …`);
-    await ptz.rotate(mode, zoom);
-    // equivalent shorthands: await ptz.left(); await ptz.up(); …
+    await step();
+    // equivalent shorthands: await ptz.left(); await ptz.up?.(); …
     // digital zoom without moving (dual-lens cams only, so it's optional): await ptz.zoom?.(2);
   }
 

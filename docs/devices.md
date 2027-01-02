@@ -53,7 +53,7 @@ import { PtzDirection, ArmingMode } from "@mega-yfue/eufy-sdk";
 await dev.camera?.()?.on(); // power on
 const stored = await dev.camera?.()?.snapshotStored?.(); // → Buffer; latest retained push JPEG
 const fresh = await dev.camera?.()?.snapshotLive?.(); // → { jpeg, width, height }; fresh live capture
-await dev.ptz?.()?.rotate(PtzDirection.left, 1.0); // PTZ step — see the PTZ guide
+await dev.ptz?.()?.rotate?.(PtzDirection.left, 1.0); // PTZ step — see the PTZ guide
 await dev.light?.()?.setBrightness(50); // spotlight 1–100
 await dev.lock?.()?.lock?.();
 await dev.lock?.()?.setAutoLock?.(true, 60); // enable, 60s delay
