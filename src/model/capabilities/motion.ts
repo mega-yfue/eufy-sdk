@@ -468,20 +468,24 @@ function reportsIndoorSwitch(ctx: AvailabilityContext): boolean {
 }
 
 /**
- * Reject a write on a device family its wire does not belong to.
+ * Whether the device is of the sensor family. A thing description names it by its `sensor_entry_test_mode` action;
+ * the codec answers only where no description is held.
+ */
+function isSensorFamily(ctx: AvailabilityContext): boolean {
+  return ctx.things ? "sensor_entry_test_mode" in ctx.things.actions : ctx.codec === "sensor";
+}
+
+/**
+ * Reject a camera write on a motion sensor.
  *
  * The two families do not share this capability's wire vocabulary: the one setting both take
- * answers a different id on each (see `MOTION_CMD.SENSOR_PIR_SENSITIVITY`), and the test-mode
- * pair exists only on sensors. Since P2P writes are fire-and-forget, a frame sent to the wrong family
+ * answers a different id on each (see `MOTION_CMD.SENSOR_PIR_SENSITIVITY`). Since P2P writes are fire-and-forget, a frame sent to the wrong family
  * is silently dropped while the call reports success — so a mismatched pairing throws instead.
- * A thing description names the sensor family by its `sensor_entry_test_mode` action; the codec
- * answers only where no description is held.
  */
-function requireFamily(action: string, ctx: CommandContext, verifiedOn: "camera" | "sensor"): void {
-  const isSensor = ctx.things ? "sensor_entry_test_mode" in ctx.things.actions : ctx.codec === "sensor";
-  if (isSensor === (verifiedOn === "sensor")) return;
+function requireFamily(action: string, ctx: CommandContext): void {
+  if (!isSensorFamily(ctx)) return;
   throw new Error(
-    `motion: ${action} write wire is verified only on a ${verifiedOn}, not this device [${describeDevice(ctx)}]`,
+    `motion: ${action} write wire is verified only on a camera, not this device [${describeDevice(ctx)}]`,
   );
 }
 
@@ -557,7 +561,7 @@ export const MOTION_MEMBERS = {
       "Motion/PIR detection enabled (param 1011 = CAMERA_PIR; a device reporting " +
       "INDOOR_MOTION_ENABLE 6040 reads and writes that instead).",
     write: (v, ctx) => {
-      requireFamily("motionDetection", ctx, "camera");
+      requireFamily("motionDetection", ctx);
       const on = asBool(v) ? 1 : 0;
       if (!reportsIndoorSwitch(ctx)) return setScalar(MOTION_CMD.CAMERA_PIR, on, ctx);
       return setJson(MOTION_CMD.INDOOR_MOTION_ENABLE, { status: on }, ctx);
@@ -603,7 +607,7 @@ export const MOTION_MEMBERS = {
       "vehicle, bit3 = pet, 0x8000 = all other motions (see AiDetectType / encodeAiDetectType). Write: " +
       "1350 SET_PAYLOAD, {ai_detect_type, channel}.",
     write: (v, ctx) => {
-      requireFamily("aiDetectType", ctx, "camera");
+      requireFamily("aiDetectType", ctx);
       const n = Number(v);
       if (!Number.isInteger(n) || n < 0) return undefined;
       return reflectCommand(
@@ -688,23 +692,22 @@ export const MOTION_MEMBERS = {
    * reported it.
    *
    * The write is the one asymmetric pair here — enter is a `1350` payload carrying the channel, leave is
-   * a direct-binary frame, and each is refused in the other's shape. Sensor-family only; a camera
-   * throws via `requireFamily`.
+   * a direct-binary frame, and each is refused in the other's shape. Offered on the sensor family
+   * only.
    */
   testMode: {
     param: MOTION_CMD.SENSOR_WORK_MODE,
     type: "bool",
     kind: "boolean",
+    available: isSensorFamily,
     description:
       "Whether a standalone motion sensor is in the app's user test mode — the only state in which it " +
       "reports detections over P2P. P2P-only: the cloud record " +
       "never carries this id, so it is present once the station has reported it and absent before that.",
-    write: (v, ctx) => {
-      requireFamily("setTestMode", ctx, "sensor");
-      return asBool(v)
+    write: (v, ctx) =>
+      asBool(v)
         ? setPayload(MOTION_CMD.SENSOR_ENTER_TEST_MODE, { channel: ctx.channel }, ctx)
-        : setScalar(MOTION_CMD.SENSOR_EXIT_TEST_MODE, EXIT_TEST_MODE_VALUE, ctx);
-    },
+        : setScalar(MOTION_CMD.SENSOR_EXIT_TEST_MODE, EXIT_TEST_MODE_VALUE, ctx),
   },
   /**
    * Seconds of notification silence remaining, `0` for none — and the reason this member has both a
@@ -725,7 +728,7 @@ export const MOTION_MEMBERS = {
       "Active snooze window in seconds, 0 = none. The device reports the whole snooze CONFIG base64+json; " +
       "the duration is lifted out of it on read.",
     write: (v, ctx) => {
-      requireFamily("snoozeTime", ctx, "camera");
+      requireFamily("snoozeTime", ctx);
       return snoozeCommand(v, ctx);
     },
   },
@@ -740,7 +743,7 @@ export const MOTION_MEMBERS = {
     description: "Restrict AI classification to night-time only (1719).",
     requires: [MOTION_CMD.HUMAN_ONLY_AT_NIGHT],
     write: (v, ctx) => {
-      requireFamily("humanOnlyAtNight", ctx, "camera");
+      requireFamily("humanOnlyAtNight", ctx);
       return setPayload(MOTION_CMD.HUMAN_ONLY_AT_NIGHT, { only_ai: asBool(v) ? 1 : 0 }, ctx, 0);
     },
   },
@@ -758,7 +761,7 @@ export const MOTION_MEMBERS = {
       "The read is object-OR-scalar, matching the app's own decode.",
     requires: [MOTION_CMD.LOITERING_DETECTION],
     write: (v, ctx) => {
-      requireFamily("loiteringDetection", ctx, "camera");
+      requireFamily("loiteringDetection", ctx);
       return setPayload(MOTION_CMD.LOITERING_DETECTION, { radar_wd_switch: asBool(v) ? 1 : 0 }, ctx, 0);
     },
   },
