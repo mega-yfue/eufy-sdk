@@ -1,8 +1,9 @@
 import { setJson, setPayload } from "./access.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import { bundled, bundleEntry, thingWrite } from "./bundle.js";
-import type { CapabilityModule, InboundSignal, CapabilityEvent, CommandContext } from "./types.js";
+import type { AvailabilityContext, CapabilityModule, InboundSignal, CapabilityEvent, CommandContext } from "./types.js";
 import type { Command } from "../../core/contracts.js";
+import { DeviceType } from "../device-types.js";
 
 /**
  * The P2P **feature-command ids** this pan-tilt capability drives. Capability-owned wire vocabulary
@@ -136,7 +137,7 @@ export type PtzPresetActions = {
 /**
  * Bound pan/tilt/zoom (PTZ) controls — the object returned by `dev.ptz()`. Movement is
  * command-driven (the camera has no "go to angle X" write; it steps in a direction). Preset operations
- * are grouped under {@link PtzPresetActions} via `preset()` (e.g. `dev.ptz().preset().goto(3)`).
+ * are grouped under {@link PtzPresetActions} via `preset()` (e.g. `dev.ptz?.()?.preset?.().goto(3)`).
  */
 export type PtzActions = Surface<typeof PTZ_MEMBERS>;
 
@@ -175,6 +176,12 @@ function hasZoomEvidence(ctx: CommandContext): boolean {
 
 const PRESET_EVIDENCE_PARAMS = [1029, 6090, 6091, 6092, 6210];
 
+/**
+ * False on a dog camera without a description, which is offered `left` and `right` alone: it pans and has no tilt,
+ * and its wires for step size, step speed and presets are not known.
+ */
+const beyondPan = (ctx: AvailabilityContext): boolean => !!ctx.things || ctx.deviceType !== DeviceType.DOG_CAMERA;
+
 /** Models whose app 360 button sends `rotate_type` 0; `rotate360` binds on these alone. */
 const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"]);
 
@@ -182,13 +189,17 @@ const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"
  * Pan-tilt rotate as a transport-neutral {@link Command}: the frame the product's bundle builds for
  * `ptz_action_control` (`cmd_type:1` = move, `zoom` the step, 1.0 by default), 1700/6030 on most cameras and
  * 1350/6030 on the T8423. A product whose bundle has no such write gets the 1700 one,
- * `{"cmd_type":1,"rotate_type":0..4,"zoom":1.0}` on the camera channel.
+ * `{"cmd_type":1,"rotate_type":0..4,"zoom":1.0}` on the camera channel; a dog camera gets 1350/6030,
+ * `{"cmd_type":1,"rotate_type":1|2,"zoom":1.0,"ivalue":-1,"transaction":<epoch ms>}`, 1 left and 2 right.
  */
 export function rotateCommand(direction: keyof typeof PTZ_ROTATE, ctx: CommandContext, zoom = 1.0): Command {
   const move = { cmdType: 1, rotateType: PTZ_ROTATE[direction], zoom };
+  const data = { cmd_type: 1, rotate_type: move.rotateType, zoom };
   return (
     thingWrite("ptz_action_control", JSON.stringify(move), ctx) ??
-    setJson(PTZ_CMD.PTZ_ROTATE, { cmd_type: 1, rotate_type: move.rotateType, zoom }, ctx)
+    (ctx.deviceType === DeviceType.DOG_CAMERA
+      ? setPayload(PTZ_CMD.PTZ_ROTATE, { ...data, ivalue: -1, transaction: String(Date.now()) }, ctx, 0)
+      : setJson(PTZ_CMD.PTZ_ROTATE, data, ctx))
   );
 }
 
@@ -348,6 +359,7 @@ export const PTZ_MEMBERS = {
     description:
       "Pan/tilt rotate speed: 1 = slow, 3 = mid, 5 = fast (PTZ_ROTATE_SPEED 6015), the app's " +
       "Slow/Mid/Fast control. 2 and 4 are the scale's shape, not app values. Absent until first written.",
+    available: beyondPan,
     write: (v, ctx) => {
       const n = Number(v);
       if (!Number.isInteger(n) || n < 1 || n > 5) return undefined;
@@ -369,6 +381,7 @@ export const PTZ_MEMBERS = {
       (direction: PtzDirection, zoom = 1.0): Promise<void> =>
         sink.dispatch(rotateCommand(direction, ctx, zoom)),
     "Rotate a step in a direction.",
+    beyondPan,
   ),
   /** Rotate one step left. */
   left: method(
@@ -390,6 +403,7 @@ export const PTZ_MEMBERS = {
       (): Promise<void> =>
         sink.dispatch(rotateCommand("up", ctx)),
     "Rotate up.",
+    beyondPan,
   ),
   /** Rotate one step down. */
   down: method(
@@ -397,6 +411,7 @@ export const PTZ_MEMBERS = {
       (): Promise<void> =>
         sink.dispatch(rotateCommand("down", ctx)),
     "Rotate down.",
+    beyondPan,
   ),
 
   /** Pan a full 360° (room scan). */
@@ -465,6 +480,7 @@ export const PTZ_MEMBERS = {
           return p;
         },
       "The preset sub-API: goto/save/setDefault/delete, plus list/image when bound.",
+      beyondPan,
     ),
     answers: true,
   },
@@ -481,9 +497,10 @@ export const PTZ: CapabilityModule = {
    * A member's `write` moves one named value, so it cannot name them, and dropping this would silently
    * remove `setProperty("gotoPreset", 2)` from the low-level path. Each case delegates to the same
    * builder the fluent method uses, so the two cannot drift. Zoom carries the same dual-lens gate the
-   * fluent `zoom` member does.
+   * fluent `zoom` member does, and all of them the gate of `rotate` and `preset`.
    */
   buildCommand(action: string, value: boolean | number | string, ctx: CommandContext): Command | undefined {
+    if (!beyondPan(ctx)) return undefined;
     if (action === "rotate" && isDirection(value)) return rotateCommand(value, ctx);
     if (typeof value === "number") {
       if (action === "zoom") return hasZoomEvidence(ctx) ? zoomCommand(value, ctx) : undefined;
@@ -498,13 +515,17 @@ export const PTZ: CapabilityModule = {
   /**
    * The app offers pan and tilt where the product's description lists `ptz_action_control`, the action
    * its bundle sends as `INDOOR_ROTATE` (6030); a fixed SoloCam or a video smart lock reports preset
-   * params and lists none. Without a description, a preset param is the evidence. Never the device's name: that is what its owner typed.
+   * params and lists none. Without a description, a preset param is the evidence, or the motion-tracking param on a
+   * dog camera that is its own station. Never the device's name: that is what its owner typed.
    */
   detection: {
     detect: (record) =>
       record.things
         ? "ptz_action_control" in record.things.actions
-        : PRESET_EVIDENCE_PARAMS.some((p) => Object.hasOwn(record.params ?? {}, p)),
+        : PRESET_EVIDENCE_PARAMS.some((p) => Object.hasOwn(record.params ?? {}, p)) ||
+          (record.deviceType === DeviceType.DOG_CAMERA &&
+            !record.parentSn &&
+            Object.hasOwn(record.params ?? {}, PTZ_CMD.MOTION_TRACK)),
   },
   emits: ["ptzNotify"],
   /**

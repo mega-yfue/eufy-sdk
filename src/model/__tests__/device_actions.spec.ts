@@ -31,7 +31,7 @@ describe("Device.bindActions → fluent device.<cap>() accessors", () => {
 
     expect(dev.ptz?.()).toBeDefined(); // has ptz
     expect(dev.light?.()).toBeUndefined(); // no spotlight → no light
-    await dev.ptz?.()!.rotate(PtzDirection.left);
+    await dev.ptz?.()!.rotate!(PtzDirection.left);
     expect(sent[0]).toMatchObject({ kind: "set-json" });
   });
 });
