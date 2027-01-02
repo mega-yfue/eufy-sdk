@@ -56,7 +56,8 @@ function makeDeps(
   return {
     ...(logger ? { logger } : {}),
     mega: {
-      auth: { userId: "u1", authToken: "t" },
+      // A session whose login reply carried both ids: member records state the account's `user_id`, `u1`.
+      auth: { userId: "ap1", authToken: "t", accountUserId: "u1" },
       getDskKeys: vi.fn().mockResolvedValue({}),
       getCiphers,
     } as unknown as P2PRouterDeps["mega"],
@@ -71,11 +72,11 @@ function makeDeps(
 }
 
 describe("P2PCommandRouter.ensureStation — the account a station is connected under", () => {
-  /** esiotkit's `IUser.getUid`: the record's admin whatever the member, the own id only without one. */
+  /** `IUser.getUid` is `AnkerAccountManager.e`: the admin only for a member record of the signed-in user. */
   it.each([
     ["a shared member's record, the owner", { member_user_id: "u1", member_type: 1 }, "0".repeat(40)],
-    ["a member_type 2 record, the owner", { member_user_id: "u1", member_type: 2 }, "0".repeat(40)],
-    ["another user's member record, the owner", { member_user_id: "u2", member_type: 1 }, "0".repeat(40)],
+    ["a member_type 2 record, the user's own id", { member_user_id: "u1", member_type: 2 }, "u1"],
+    ["another user's member record, the user's own id", { member_user_id: "u2", member_type: 1 }, "u1"],
     ["a record stating no admin, the user's own id", { admin_user_id: "", member_user_id: "u1" }, "u1"],
   ])("quotes for %s", async (_, member, expected) => {
     const getCiphers = vi.fn().mockResolvedValue([{ cipher_id: 97, ecc_private_key: "cafebabe" }]);

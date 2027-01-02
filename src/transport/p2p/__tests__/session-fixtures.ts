@@ -111,7 +111,7 @@ export function routerWithSession(
   const accountId = opts.accountId ?? ACCOUNT_ID;
   const deps: P2PRouterDeps = {
     // Signed in as the record's admin, as an owner is: the account id the router quotes is theirs either way.
-    mega: { auth: { userId: accountId } } as unknown as P2PRouterDeps["mega"],
+    mega: { auth: { userId: accountId, accountUserId: accountId } } as unknown as P2PRouterDeps["mega"],
     listDevices: () => [
       {
         sn: DEVICE_SN,

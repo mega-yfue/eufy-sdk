@@ -1194,7 +1194,7 @@ export class EufyMega extends EventEmitter {
       stationSn,
       attached: stationSn !== sn,
       adminUserId: adminUserIdOf(target.raw),
-      stationAccountId: memberAccountId(raw, this.mega.auth?.userId),
+      stationAccountId: memberAccountId(raw, this.mega.auth?.accountUserId),
       did,
       lic,
       host,

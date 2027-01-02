@@ -81,7 +81,7 @@ describe("a door-lock pass-through actuation", () => {
       },
     };
     const deps: P2PRouterDeps = {
-      mega: { auth: { userId: ME } } as unknown as P2PRouterDeps["mega"],
+      mega: { auth: { userId: ME, accountUserId: ME } } as unknown as P2PRouterDeps["mega"],
       listDevices: () => [station, lock] as never,
       ensureDevices: async () => {},
       onConnect: () => {},
