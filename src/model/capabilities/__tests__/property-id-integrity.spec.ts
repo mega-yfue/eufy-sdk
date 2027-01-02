@@ -68,6 +68,9 @@ const SHARED_READS = new Set<number>([
   1103, // battery-low
 ]);
 
+/** A second control on a value its own module already reads, which `Device` feeds beside the first. */
+const SECOND_CONTROLS = new Set(["camera.autoNightVision"]);
+
 type Mod = CapabilityModule & { line?: string };
 
 /** A detect-only module bound to one codec reads that codec's id space; its detection cannot say so. */
@@ -112,7 +115,7 @@ describe("property id integrity (cross-module)", () => {
       const codecs = detection?.codecs ?? DETECT_ONLY_CODECS[cap] ?? [];
       const spaces = new Set(codecs.map((c) => namespaceForCodec(c)));
       const space = spaces.size === 1 ? [...spaces][0] : line;
-      for (const p of (m as Mod).properties ?? []) {
+      for (const p of ((m as Mod).properties ?? []).filter((p) => !SECOND_CONTROLS.has(`${cap}.${p.name}`))) {
         const key = `${line}/${space}:${p.paramType}`;
         owners.set(key, [...(owners.get(key) ?? []), `${cap}.${p.name}`]);
       }
