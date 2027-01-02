@@ -249,7 +249,7 @@ interface SensitivityScale {
   readParam: number;
   readProperty: string;
   writeId: number;
-  form: "payload" | "direct" | "control";
+  form: "payload" | "direct" | "control" | "bare";
   ladder: readonly number[];
 }
 
@@ -321,6 +321,34 @@ const SENSITIVITY_SCALES: readonly SensitivityScale[] = [
 ];
 
 /**
+ * Wall lights: five rising steps on the shared id, written as the bare number under the control-payload wrapper.
+ * They report exactly what the payload family reports, so the product decides and not the report.
+ */
+const WALL_LIGHT_SCALE: SensitivityScale = {
+  readParam: MOTION_CMD.MOTION_SENSITIVITY,
+  readProperty: "motionSensitivity",
+  writeId: MOTION_CMD.MOTION_SENSITIVITY,
+  form: "bare",
+  ladder: [1, 2, 3, 4, 5],
+};
+
+/** The app names only the ends of this picker. */
+const WALL_LIGHT_STEPS: Record<number, string> = { 1: "1 (Low)", 2: "2", 3: "3", 4: "4", 5: "5 (High)" };
+
+/** The T81A0's bundle states no usable value; the app's own wall light screen writes it, on a standalone light only. */
+const isT81A0 = (ctx: AvailabilityContext): boolean => (ctx.things?.productCode ?? ctx.model) === "T81A0";
+
+/** Whether the device takes its sensitivity the way {@link WALL_LIGHT_SCALE} writes it. */
+function writesBareSensitivity(ctx: AvailabilityContext): boolean {
+  if (isT81A0(ctx)) return !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined);
+  const frames = Object.values(bundleEntry("detection_sensitivity", ctx)?.write ?? {});
+  return (
+    frames.length > 0 &&
+    frames.every((f) => f.subCmd === MOTION_CMD.MOTION_SENSITIVITY && typeof f.payload === "number")
+  );
+}
+
+/**
  * Whether a scale's ladder is its own fingerprint — a value from it identifies the scale, because no
  * other scale here contains those numbers. An identity ladder (1..N) is shared, so it identifies
  * nothing and its scale is matched on which id the device reports instead.
@@ -337,6 +365,8 @@ function isDistinctive(scale: SensitivityScale): boolean {
  * else's id is not mistaken for it. The rest match on the id being present at all.
  */
 function scaleFor(ctx: CommandContext, read?: CapabilityStateReader): SensitivityScale | undefined {
+  if (isT81A0(ctx) && !writesBareSensitivity(ctx)) return undefined;
+  if (writesBareSensitivity(ctx)) return ctx.paramIds.has(WALL_LIGHT_SCALE.readParam) ? WALL_LIGHT_SCALE : undefined;
   const value = (scale: SensitivityScale) => read?.(scale.readProperty)?.value;
   for (const scale of SENSITIVITY_SCALES) {
     if (!isDistinctive(scale)) continue;
@@ -436,7 +466,7 @@ function snoozeCommand(value: unknown, ctx: CommandContext): Command | undefined
  * that scale offers.
  *
  * The frame shape comes from the device's scale, not from the value: an indoor camera takes a
- * control-payload carrying an index, a doorbell or solo camera a `1350` payload naming the setting, a
+ * control-payload carrying an index, a wall light the same wrapper with the bare number, a doorbell or solo camera a `1350` payload naming the setting, a
  * T8114 or a PIR sensor a direct scalar. Shared by the property write and the fluent call so the two
  * cannot drift.
  */
@@ -445,6 +475,7 @@ function sensitivityCommand(step: unknown, scale: SensitivityScale, ctx: Command
   if (!Number.isInteger(n) || n < 1 || n > scale.ladder.length) return undefined;
   const value = scale.ladder[n - 1]!;
   if (scale.form === "direct") return setScalar(scale.writeId, value, ctx);
+  if (scale.form === "bare") return setJson(scale.writeId, value, ctx);
   if (scale.form === "control") return setJson(scale.writeId, { index: value }, ctx);
   return setPayload(scale.writeId, { sensitivity: value, channel: ctx.channel }, ctx, 0);
 }
@@ -570,6 +601,8 @@ export const MOTION_MEMBERS = {
    * means nothing on its own — each family reports its ladder under a different id and two run
    * inverted. The meaningful value is the STEP, resolved across all four by `sensitivityStep()` in
    * `actions()`. This id is both the read and the write for the five-step rising scale.
+   *
+   * On a wall light the raw number is the app's own step, so there it is a setting with five choices.
    */
   motionSensitivity: {
     param: MOTION_CMD.MOTION_SENSITIVITY,
@@ -578,7 +611,11 @@ export const MOTION_MEMBERS = {
     unexposed: true,
     description:
       "Motion sensitivity, raw wire value (1-indexed; the app's own picker UI is 0-indexed — see " +
-      "MOTION_CMD.MOTION_SENSITIVITY).",
+      "MOTION_CMD.MOTION_SENSITIVITY). Settable on the wall lights, from 1 (least sensitive) to 5.",
+    enumValuesFor: (ctx) => (writesBareSensitivity(ctx) ? WALL_LIGHT_STEPS : undefined),
+    unverifiedFor: (ctx) => !writesBareSensitivity(ctx),
+    requires: [MOTION_CMD.MOTION_SENSITIVITY],
+    write: (v, ctx) => sensitivityCommand(v, WALL_LIGHT_SCALE, ctx),
   },
   /**
    * 1298 holds the detailed AI-type BITMASK (`0x30000` enabled-base | type bits, e.g.
