@@ -1183,7 +1183,13 @@ export type { PtzPresetActions, ZoomRegion, PtzPreset, PtzPresetImage } from "./
 export { ArmingMode } from "./arming.js";
 export type { AlarmDelayConfig, AlarmDelayCountdown, AlarmDelayDeviceAction, AlarmDelaySeconds } from "./arming.js";
 export { PtzDirection } from "./ptz.js";
-export { AiDetectType, encodeAiDetectType, decodeAiDetectType, type AiDetectFlags } from "./motion.js";
+export {
+  AiDetectType,
+  IndoorDetectType,
+  encodeAiDetectType,
+  decodeAiDetectType,
+  type AiDetectFlags,
+} from "./motion.js";
 
 // The typed semantic-event surface (payload types + the DeviceEventMap projection are declared
 // above and exported by their `export interface` declarations).
