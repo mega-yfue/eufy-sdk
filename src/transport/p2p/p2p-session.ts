@@ -76,7 +76,9 @@ import { noopLogger, type Logger } from "../../core/logger.js";
 import {
   CMD_DATABASE,
   CMD_DATABASE_IMAGE,
+  localPageQuery,
   readRecordDay,
+  type RecordDayCmd,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
   fullTableQuery,
@@ -1626,18 +1628,7 @@ export class P2PSession extends EventEmitter {
     return this.readDatabase("history_record_info", {
       accountId: opts.accountId,
       innerCmd: DB_QUERY.QUERY_LOCAL,
-      query: {
-        count: opts.count ?? 20,
-        start_date: opts.startDate,
-        end_date: opts.endDate,
-        start_time: opts.startTime ?? "0",
-        event_type: 0,
-        ai_type: 0,
-        storage_cloud: -1,
-        trigger_type: 0,
-        detection_type: 0,
-        flag: 0,
-      },
+      query: localPageQuery(opts),
     });
   }
 
@@ -1651,16 +1642,22 @@ export class P2PSession extends EventEmitter {
    * reaches the day before. A row at either end can belong to the neighbouring day. Rejects as
    * {@link readDatabase} does, on any page, and on a page that does not move back; `timeoutMs` bounds each
    * page's reply.
+   *
+   * `cmd` 10017 reads a station that does not take 10011: pages by time as {@link queryRecordPage} does, a failed
+   * one asked once more.
    */
   async readRecordDay(opts: {
     accountId?: string;
     day: string;
+    cmd?: RecordDayCmd;
     timeoutMs?: number;
     signal?: AbortSignal;
   }): Promise<unknown[]> {
-    const { accountId, day, timeoutMs, signal } = opts;
-    return readRecordDay(day, (table, innerCmd, query) =>
-      this.readDatabase(table, { accountId, innerCmd, query, timeoutMs, signal }),
+    const { accountId, day, cmd, timeoutMs, signal } = opts;
+    return readRecordDay(
+      day,
+      (table, innerCmd, query) => this.readDatabase(table, { accountId, innerCmd, query, timeoutMs, signal }),
+      cmd,
     );
   }
 

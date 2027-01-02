@@ -7,8 +7,7 @@ import { EufyMega } from "../eufy-mega.js";
  * station, which transport and which account id, and hand the read to that transport, which owns assembling
  * the reply and is specced with it. These cover the facade's half: a station on an RTC route reads over its
  * data channel, a table on any other station over its P2P session, an image only on an RTC route, a storage
- * report on a T8030 or T8N00, a day of history only on a station whose description reads it with cmd 10011,
- * and all refuse a station they cannot name.
+ * report on a T8030 or T8N00, a day of history with the cmd the station's description names, and all refuse a station they cannot name.
  */
 const HUB = "T8010P0000000000";
 const T9000 = "T9000P0000000001";
@@ -152,17 +151,24 @@ describe("readStationHistory", () => {
     const { eufy, readRecordDay } = harness();
     const { signal } = new AbortController();
     expect(await eufy.readStationHistory(HB3, "20260410", { signal })).toEqual(ROWS);
-    expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", signal });
+    expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({
+      accountId: "ADMIN-0000",
+      day: "20260410",
+      cmd: 10011,
+      signal,
+    });
   });
 
   it("reads the same day over RTC when the description names cmd 10011", async () => {
     const { eufy, rtcDay, readRecordDay } = harness();
     const signal = new AbortController().signal;
     expect(await eufy.readStationHistory(T9000, "20260410", { signal, timeoutMs: 500 })).toEqual(ROWS);
-    expect(rtcDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stationSn: T9000 }), "20260410", {
-      signal,
-      timeoutMs: 500,
-    });
+    expect(rtcDay).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ stationSn: T9000 }),
+      "20260410",
+      { signal, timeoutMs: 500 },
+      10011,
+    );
     expect(readRecordDay).not.toHaveBeenCalled();
   });
 
@@ -175,9 +181,16 @@ describe("readStationHistory", () => {
     expect(await eufy.readStationHistory(T9000, "20260410")).toEqual(rows);
   });
 
-  it("refuses a station whose description does not name cmd 10011 and one with no session", async () => {
+  it("reads a station whose description names no cmd with 10017, over either transport", async () => {
     const { eufy, readRecordDay, rtcDay } = harness();
-    await expect(eufy.readStationHistory(HUB, "20260410")).rejects.toThrow(/does not read its history with cmd 10011/);
+    await eufy.readStationHistory(HUB, "20260410");
+    expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", cmd: 10017 });
+    await eufy.readStationHistory(NVR, "20260410");
+    expect(rtcDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stationSn: NVR }), "20260410", {}, 10017);
+  });
+
+  it("refuses a station with no session", async () => {
+    const { readRecordDay, rtcDay } = harness();
     const { eufy: sessionless } = harness({ session: null });
     await expect(sessionless.readStationHistory(HB3, "20260410")).rejects.toThrow(/no P2P session/);
     expect(readRecordDay).not.toHaveBeenCalled();

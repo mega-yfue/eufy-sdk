@@ -63,6 +63,7 @@ import {
   fullTableQuery,
   STORAGE_INFO_QUERY,
   readRecordDay,
+  type RecordDayCmd,
 } from "../p2p/database-wire.js";
 import { openReadableFromConsumer } from "../p2p/readable-egress.js";
 import { SharedLiveSource, attachUnlessAborted, type Consumer } from "../p2p/shared-live-source.js";
@@ -320,13 +321,14 @@ export class RtcCommandRouter {
     return this.readDatabase(route, table, DB_QUERY.FULL_TABLE, fullTableQuery(), opts);
   }
 
-  /** One station-local day of recording rows over the data channel, one timeout per page. */
+  /** One station-local day of recording rows over the data channel, read with `cmd`, one timeout per page. */
   readRecordDay(
     route: RtcRoute,
     day: string,
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
+    cmd?: RecordDayCmd,
   ): Promise<unknown[]> {
-    return readRecordDay(day, (table, cmd, query) => this.readDatabase(route, table, cmd, query, opts));
+    return readRecordDay(day, (table, inner, query) => this.readDatabase(route, table, inner, query, opts), cmd);
   }
 
   /** A table or one page, matched by the station's echoed transaction. */
