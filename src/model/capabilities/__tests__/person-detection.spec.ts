@@ -22,6 +22,17 @@ describe("person_detection capability module", () => {
     ]);
   });
 
+  it("advertises them on a lock whose description lists detections as a trigger, and on no other lock", () => {
+    const lock = (...identifiers: string[]) =>
+      detectCapabilities(
+        { params: {}, things: { properties: Object.fromEntries(identifiers.map((id) => [id, {}])) } } as never,
+        "lock",
+      );
+    expect(lock("automation_detect_trigger_type")).toContain("person_detection");
+    expect(lock("motion_detection_status", "detection_type_set")).not.toContain("person_detection");
+    expect(detectCapabilities({ params: {} }, "lock")).not.toContain("person_detection");
+  });
+
   it("emits a doorbell's 3303 as personDetected, with the names it recognised", () => {
     const objects = { names: ["Alice"] };
     const events = decodeEvent({ source: "push", deviceSn: "T8214", eventType: 3303, payload: { objects } } as never);
