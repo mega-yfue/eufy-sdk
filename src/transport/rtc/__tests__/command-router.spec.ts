@@ -673,7 +673,7 @@ describe("RtcCommandRouter on the native layers", () => {
 
   /** The `XZYH` command of the ANKE frame in the `i`th APP packet the PM agent wrote, opened under the PM key. */
   function sent(agent: { write: { mock: { calls: unknown[][] } } }, i: number) {
-    const p = agent.write.mock.calls[i]![0] as Buffer;
+    const p = agent.write.mock.calls.map(([d]) => d as Buffer).filter((d) => d[1] === 204)[i]!;
     const x = p.subarray(32, 32 + p.readUInt32LE(24));
     let body = x.subarray(16);
     if (x[10] === 0x0a) {
