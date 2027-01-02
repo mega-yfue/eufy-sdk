@@ -6,8 +6,12 @@
  * @module
  */
 
-/** The bits of each detection type, as the app's `doMotionDetectionTypeToCMDValue_NVR_V2` sums them. */
-const TYPE_BITS = [0x30000, 0x3, 0x4, 0x8, 0x8000, 0x40000];
+import { reflectCommand, type Command } from "../../core/contracts.js";
+import { NVR_TYPES, thingWrite } from "./bundle.js";
+import type { CommandContext } from "./types.js";
+
+/** The param that holds the detection rule, or on other cameras the detection mask. */
+export const AI_DETECT_TYPE = 1298;
 
 /** A stored rule; fields beyond these are not sent. */
 interface DetectionRule extends Record<string, unknown> {
@@ -18,9 +22,9 @@ interface DetectionRule extends Record<string, unknown> {
 export const hasDetectionRule = (model: string | undefined, stationSerial: string | undefined): boolean =>
   /^(T8E00|T8P10)/.test(model ?? "") && /^T8N00/.test(stationSerial ?? "");
 
-/** The types a mask holds whole, other bits dropped, as the app reads a mask and writes it back. */
-const wholeTypes = (mask: number): number =>
-  TYPE_BITS.reduce((sum, bits) => ((mask & bits) === bits ? sum + bits : sum), 0);
+/** The types a mask holds whole, other bits dropped, as the app reads a mask. */
+const typesIn = (mask: number): string[] =>
+  Object.entries(NVR_TYPES).flatMap(([type, bits]) => ((mask & bits) === bits ? [type] : []));
 
 /** The rule a raw 1298 value holds, `undefined` for a bare mask or any other shape. */
 function parseRule(raw: string | undefined): DetectionRule | undefined {
@@ -34,27 +38,29 @@ function parseRule(raw: string | undefined): DetectionRule | undefined {
 }
 
 /**
- * The 1298 value to keep when `next` is reported over `previous`. After a write the cloud lists the bare mask for a
- * while: the mask is then put into the rule known before, so the fields it leaves out are not lost.
+ * `params` as reported, a bare mask completed from the rule known before. After a write the cloud lists only the
+ * mask for a while, so the fields it leaves out would be lost.
  */
-export function keepDetectionRule(previous: string | undefined, next: string): string {
-  const rule = /^\d+$/.test(next) ? parseRule(previous) : undefined;
-  return rule ? JSON.stringify({ ...rule, ai_detect_type: Number(next) }) : next;
+export function keepDetectionRule<T extends Record<number, string>>(
+  params: T,
+  previous: (param: number) => string | undefined,
+): T {
+  const next = params[AI_DETECT_TYPE];
+  const rule = next !== undefined && /^\d+$/.test(next) ? parseRule(previous(AI_DETECT_TYPE)) : undefined;
+  return rule ? { ...params, [AI_DETECT_TYPE]: JSON.stringify({ ...rule, ai_detect_type: Number(next) }) } : params;
 }
 
 /**
- * The whole rule to send for a new detection mask, `undefined` for a mask that is not a sum of whole types.
+ * The write of a camera's whole rule with a new detection mask, `undefined` for a mask that is not a sum of whole
+ * types. Success leaves the rule as sent on {@link AI_DETECT_TYPE}.
  *
  * @throws When no complete rule is known, or the camera follows the recorder's shared rule, which its own types do
  * not change.
  */
-export function detectionRuleWith(
-  raw: string | undefined,
-  mask: number,
-  channel: number,
-): Record<string, number> | undefined {
-  if (wholeTypes(mask) !== mask) return undefined;
-  const rule = parseRule(raw);
+export function detectionRuleWrite(mask: number, ctx: CommandContext): Command | undefined {
+  const types = typesIn(mask);
+  if (types.reduce((sum, type) => sum + NVR_TYPES[Number(type)]!, 0) !== mask) return undefined;
+  const rule = parseRule(ctx.paramValue?.(AI_DETECT_TYPE));
   const [on, global, notify] = [rule?.ai_switch, rule?.ai_use_global, rule?.ai_notification].map((v) =>
     v === undefined || v === null || v === "" ? Number.NaN : Number(v),
   ) as [number, number, number];
@@ -66,5 +72,15 @@ export function detectionRuleWith(
     throw new Error(
       "aiDetectType: the camera follows the recorder's shared detection rule, so its own types have no effect",
     );
-  return { ai_detect_type: mask, ai_switch: on, ai_use_global: global, ai_notification: wholeTypes(notify), channel };
+  const input = {
+    ai_detect_type: types.join(","),
+    ai_switch: on,
+    ai_use_global: global,
+    ai_notification: typesIn(notify).join(","),
+    channel: ctx.channel,
+  };
+  const command = thingWrite("device_motion_detection", JSON.stringify(input), ctx);
+  if (command?.kind !== "set-payload") return undefined;
+  const { transaction: _, ...sent } = command.payload as Record<string, unknown>;
+  return reflectCommand(command, { param: AI_DETECT_TYPE, raw: JSON.stringify(sent) });
 }

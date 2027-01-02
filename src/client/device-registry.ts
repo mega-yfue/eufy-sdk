@@ -120,9 +120,6 @@ const polledState = (device: EufyDevice): PolledState => ({
   params: { ...device.params },
 });
 
-/** The param a PoE camera on an NVR keeps its detection rule on. */
-const AI_DETECT_TYPE = 1298;
-
 /** One `{param_type, param_value, update_time}` entry as the cloud delivers it, in either param list. */
 interface RawParam {
   param_type?: number;
@@ -740,9 +737,8 @@ export class DeviceRegistry {
 
   /** `params` as reported for this device, a bare detection mask completed from the rule known before. */
   keepRule<T extends Record<number, string>>(device: EufyDevice | undefined, params: T): T {
-    const next = params[AI_DETECT_TYPE];
-    if (!device || next === undefined || !hasDetectionRule(device.model, device.stationSn)) return params;
-    return { ...params, [AI_DETECT_TYPE]: keepDetectionRule(this.paramOf(device.sn, AI_DETECT_TYPE), next) };
+    if (!device || !hasDetectionRule(device.model, device.stationSn)) return params;
+    return keepDetectionRule(params, (param) => this.paramOf(device.sn, param));
   }
 
   /** Whether this device has reported any realtime state yet. */

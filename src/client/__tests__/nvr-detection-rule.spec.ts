@@ -85,12 +85,17 @@ const frame = (ai_detect_type: number, ai_notification = 0x30003) => ({
   mValue3: 0,
   payload: { ai_detect_type, ai_switch: 1, ai_use_global: 0, ai_notification, channel: 2 },
 });
+/** The frame as sent: the rule with the app's `transaction`, which is not kept. */
+const sentFrame = (ai_detect_type: number) => {
+  const { payload, ...rest } = frame(ai_detect_type);
+  return { ...rest, payload: { ...payload, transaction: expect.stringMatching(/^\d+$/) as string } };
+};
 
 describe("aiDetectType on a PoE camera behind an NVR", () => {
   it.each(["T8E00", "T8P10"])("sends a %s its whole rule on its own channel", async (model) => {
     const f = await fixture(rule(), { model });
     await f.write(NO_PERSON);
-    expect(f.sent()).toEqual([expect.objectContaining(frame(NO_PERSON))]);
+    expect(f.sent()).toEqual([expect.objectContaining(sentFrame(NO_PERSON))]);
     expect(f.stored()).toEqual(frame(NO_PERSON).payload);
   });
 
@@ -101,7 +106,7 @@ describe("aiDetectType on a PoE camera behind an NVR", () => {
     await f.internals.registry.pollChanges();
     expect(f.stored()).toEqual(frame(NO_PERSON).payload);
     await f.write(ALL);
-    expect(f.sent()[1]).toMatchObject(frame(ALL));
+    expect(f.sent()[1]).toMatchObject(sentFrame(ALL));
   });
 
   it("takes the mask from a bare report and the whole rule once the cloud lists it again", async () => {
