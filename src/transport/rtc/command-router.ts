@@ -77,6 +77,11 @@ import { RtcSignalClient, type RtcSignalOptions, type RtcToken } from "./signal-
 const STATION_CHANNEL = 255;
 /** One bound for login, data channel and media ICE; the app's per-request `time_out` is not pinned. */
 const CONNECT_TIMEOUT_MS = 20_000;
+/**
+ * How long after its last command a battery station stays connected, as long as the app keeps its connections after the
+ * user leaves it.
+ */
+const BATTERY_KEEP_MS = 120_000;
 
 /** Where a command goes: the station's RTC inputs, and whether it addresses the station or a device on it. */
 export interface RtcRoute {
@@ -127,6 +132,8 @@ export interface RtcCommandRouterDeps {
    */
   tokens?: { get(key: string): RtcToken | undefined; set(key: string, token: RtcToken): void };
   logger?: Logger;
+  /** Whether the station itself runs on a battery, so that an open data channel keeps it from sleeping. */
+  onBattery?: (stationSn: string) => boolean;
   onError?: (e: Error) => void;
   /** ffmpeg for the live still (`ffmpeg` on PATH by default). */
   ffmpegPath?: string;
@@ -139,6 +146,7 @@ export interface RtcCommandRouterDeps {
 }
 
 interface Station {
+  sn: string;
   signal: RtcSignalClient;
   ready: Promise<void>;
   counter: RtcCommandCounter;
@@ -147,8 +155,10 @@ interface Station {
   data?: RtcDataChannel;
   /** How many live views are using the data channel. */
   views: number;
-  /** Whether a command has used the data channel, which keeps it open after the views end. */
+  /** Whether a command has used the data channel, which keeps it open after the views end ({@link RtcCommandRouter.keep}). */
   kept: boolean;
+  /** Ends {@link kept} on a battery station. */
+  keptTimer?: NodeJS.Timeout;
   /** The app's PRIV1 `call_fail_count` and `scall_sleep` end (ms): see {@link RtcCommandRouter.dataChannel}. */
   fails: number;
   sleepUntil: number;
@@ -239,7 +249,7 @@ export class RtcCommandRouter {
    */
   async dispatchCommand(route: RtcRoute, cmd: Command): Promise<boolean> {
     const { id, body, channel } = this.frame(route, cmd);
-    this.station(route).kept = true;
+    this.keep(this.station(route));
     const data = await this.dataChannel(route);
     const code = replyCode(await data.command(id, body, channel));
     if (code !== 0) throw new CommandResultError(route.stationSn, id, code, 20_000);
@@ -454,17 +464,17 @@ export class RtcCommandRouter {
    * ({@link RtcCommandRouterDeps.onFrame}); the reply only carries a code.
    */
   async getParams(route: RtcRoute, channel: number): Promise<void> {
-    this.station(route).kept = true;
+    this.keep(this.station(route));
     const data = await this.dataChannel(route);
     await data.command(CommandType.CMD_CAMERA_INFO, GET_PARAMS_BODY, channel);
   }
 
   /**
-   * Bring the station's data channel up now, so a command fires without a cold connect. The station stays connected
-   * until {@link close}, so the disposer has nothing to release.
+   * Bring the station's data channel up now, so a command fires without a cold connect. It stays up as after a
+   * command ({@link keep}), so the disposer has nothing to release.
    */
   keepWarm(route: RtcRoute): () => void {
-    this.station(route).kept = true;
+    this.keep(this.station(route));
     this.dataChannel(route).catch((e: unknown) => this.deps.onError?.(e instanceof Error ? e : new Error(String(e))));
     return () => undefined;
   }
@@ -660,6 +670,7 @@ export class RtcCommandRouter {
     });
     ready.catch(() => undefined);
     const st: Station = {
+      sn,
       signal,
       ready,
       counter: { word: 0x01020304 },
@@ -759,10 +770,30 @@ export class RtcCommandRouter {
   }
 
   /**
+   * Keep the station's data channel open for the next command. The channel's heartbeat keeps a battery station awake,
+   * so there it closes {@link BATTERY_KEEP_MS} after the last command, or with the last view if that is later.
+   */
+  private keep(st: Station): void {
+    st.kept = true;
+    clearTimeout(st.keptTimer);
+    if (!this.deps.onBattery?.(st.sn)) return;
+    st.keptTimer = setTimeout(() => {
+      st.kept = false;
+      if (!st.views) this.closeData(st);
+    }, BATTERY_KEEP_MS);
+    st.keptTimer.unref();
+  }
+
+  private closeData(st: Station): void {
+    st.data?.close();
+    st.data = undefined;
+  }
+
+  /**
    * Keep the station's data channel open during a live view. Without that channel's heartbeat, a battery station
    * silently drops the PM call after about 24 s. If the channel closes during the view, it is opened again. If it
    * doesn't connect, the view carries on without it. The returned function closes the channel when the last view ends,
-   * so a battery station can sleep, unless a command has used it.
+   * so a battery station can sleep, unless a command is keeping it open ({@link keep}).
    */
   private holdDataChannel(route: RtcRoute, st: Station): () => void {
     const held = new AbortController();
@@ -779,8 +810,7 @@ export class RtcCommandRouter {
       if (held.signal.aborted) return;
       held.abort();
       if (--st.views || st.kept) return;
-      st.data?.close();
-      st.data = undefined;
+      this.closeData(st);
     };
   }
 
@@ -814,7 +844,7 @@ export class RtcCommandRouter {
   ): Promise<T> {
     const cmd = cmds[0];
     const timeoutMs = opts.timeoutMs ?? DB_TABLE_TIMEOUT_MS;
-    this.station(route).kept = true;
+    this.keep(this.station(route));
     const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(opts.signal ? [opts.signal] : [])]);
     const data = await this.dataChannel(route, opts.signal);
     return new Promise<T>((resolve, reject) => {
@@ -1034,7 +1064,7 @@ export class RtcCommandRouter {
           ? inner !== undefined && inner >= 1000 && inner <= 1002 && (type || floor)
           : cmd === 1004 && (type || solo);
     const send = async () => {
-      st.kept = true;
+      this.keep(st);
       const release = this.hold(st);
       try {
         const window = frame.timeoutMs ? AbortSignal.timeout(frame.timeoutMs) : undefined;
@@ -1070,6 +1100,7 @@ export class RtcCommandRouter {
   private drop(key: string): void {
     const st = this.stations.get(key);
     this.stations.delete(key);
+    clearTimeout(st?.keptTimer);
     st?.data?.close();
     st?.signal.close();
   }

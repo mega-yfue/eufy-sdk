@@ -433,6 +433,7 @@ export class EufyMega extends EventEmitter {
       ffmpegPath: opts.ffmpegPath,
       onError: (e) => this.reportError(e),
       onFrame: (stationSn, f) => this.onP2PFrame(stationSn, f),
+      onBattery: (stationSn) => this.stationPower(stationSn) === "battery",
       sessionPerCamera: opts.sessionPerCamera ?? true,
     });
     this.mqtt = new MqttCommandRouter({
