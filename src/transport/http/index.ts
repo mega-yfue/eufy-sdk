@@ -1,7 +1,6 @@
 export * from "./mega-client.js";
 export { randomPhoneModel, randomUserAgent } from "./phone-model.js";
 export * from "./decodeImageV1.js";
-export * from "./decodeImageV2.js";
 // A v8 image is opened only through `EufyMega.decodeV8Image` and the owner's vault password; no SDK path hands a
 // caller the vault private key, so the key-taking decoder stays internal.
 export type { V8VaultOutcome } from "./decodeImageV8Vault.js";

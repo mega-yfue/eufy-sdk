@@ -13,12 +13,7 @@ your own account.
 - **Node.js 22.20+, 24.5+ or 26** — the client uses `node --env-file` and native fetch-era APIs, and
   decoding E2E camera video needs an OpenSSL with implicit RSA rejection, which those releases bundle.
 - **Runtime dependencies — two:** `mqtt` and `protobufjs`. Everything else is Node built-ins (`fetch`,
-  `node:crypto`, `BigInt`). A v2 push thumbnail is reconstructed synchronously, so it blocks the Node.js
-  event loop while it runs — but no frame is decoded or re-encoded: the frame geometry and the contrast
-  correction are read out of the thumbnail's entropy-coded scan one MCU at a time, and the picture
-  handed back is the camera's own scan under a rebuilt header. A synthetic 1176×880 thumbnail takes
-  about 60 ms and no measurable resident memory on one Node 22 test host; timing varies by image and
-  hardware.
+  `node:crypto`, `BigInt`).
 - **`ffmpeg` — optional.** Needed only for the convenience decode/mux sinks: JPEG
   `snapshotLive()` and the one-shot `record(seconds)` buffer. The core paths — `live()`, `openReadable()`, `recordFragments()`
   (CMAF fMP4), and the passive stored `snapshotStored()` — need no ffmpeg. Resolved on `PATH` by
