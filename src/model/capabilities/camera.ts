@@ -183,6 +183,9 @@ const NIGHT_VISION = bundled(["nightvision_type_new", "nightvision_type"], CAMER
   ctx.model === "T8217" ? {} : NIGHT_VISION_NAMES,
 );
 
+/** The bool `nightvision_type`, as each product's settings bundle writes and reads it. */
+const AUTO_NIGHT_VISION = bundled(["nightvision_type"], CAMERA_CMD.NIGHT_VISION_TYPE);
+
 /**
  * A camera-codec device whose product description, when fetched, lists one of `identifiers`: a video
  * lock is camera codec too, and its description leaves out the settings it does not have.
@@ -364,6 +367,17 @@ export const CAMERA_MEMBERS = {
     description:
       "Night-vision mode as the app's own value for the product, named as the app titles it, written and " +
       "read as the product's settings bundle does.",
+  },
+  /** The settings screen's switch, a control of its own where the live view's modes are `nightvision_type_new`. */
+  autoNightVision: {
+    type: "bool",
+    kind: "boolean",
+    ...AUTO_NIGHT_VISION,
+    available: (ctx: AvailabilityContext) =>
+      ctx.things?.properties.nightvision_type?.type === "bool" &&
+      !!ctx.things.properties.nightvision_type_new &&
+      AUTO_NIGHT_VISION.available(ctx),
+    description: "The settings screen's night-vision switch, written and read as the product's settings bundle does.",
   },
   /**
    * Live-view quality as the app's own value for the product, the pair to

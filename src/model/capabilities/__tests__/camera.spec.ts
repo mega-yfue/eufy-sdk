@@ -103,6 +103,7 @@ describe("camera capability module", () => {
       "soundDetectionType",
       "notificationStyle",
       "nightVision",
+      "autoNightVision",
       "streamingQuality",
       "recordingQuality",
       "antiTheftDetection",
@@ -224,6 +225,41 @@ describe("camera capability module", () => {
       expect(() => buildCommand("nightVision", 104, at("T8170"))).toThrow(
         /nightVision: 104 is not a valid value \(must be one of 100\/102\/103\)/,
       );
+    });
+  });
+
+  describe("the settings screen's night-vision switch beside nightvision_type_new", () => {
+    const BOTH = things({
+      nightvision_type: "bool",
+      nightvision_type_new: ["100=night_vision_off", "103=night_vision_spotlight"],
+    });
+    const offered = (description: ThingDescription) =>
+      Device.fromRecord("TEST-SN", { model: "T81A0", params: { 1277: "1" }, things: of("T81A0", description) });
+
+    it("reads and writes the bool as its own member, and leaves the list on nightVision", () => {
+      const dev = offered(BOTH);
+      expect(dev.getProperty("autoNightVision")?.value).toBe(true);
+      expect(dev.properties.find((p) => p.name === "nightVision")?.enumValues).toEqual({
+        100: "Off",
+        103: "Spotlights",
+      });
+      const attached = at("T81A0", { ...ATTACHED, things: BOTH });
+      expect(buildCommand("autoNightVision", true, attached)).toMatchObject({ payload: { night_sion: 1 } });
+      expect(buildCommand("autoNightVision", true, at("T81A0", { things: BOTH }))).toMatchObject({
+        param: 1277,
+        data: 1,
+      });
+    });
+
+    it("reads the switch where the bundle reads it on 1013, beside nightVision", () => {
+      const dev = Device.fromRecord("TEST-SN", { model: "T8111", params: { 1013: "1" }, things: of("T8111", BOTH) });
+      expect(dev.getProperty("autoNightVision")?.value).toBe(true);
+      expect(dev.getProperty("nightVision")).toBeDefined();
+    });
+
+    it("is absent where the description lists only one of the two", () => {
+      for (const description of [AUTO_NIGHT_VISION, DESCRIBED])
+        expect(offered(description).properties.find((p) => p.name === "autoNightVision")).toBeUndefined();
     });
   });
 

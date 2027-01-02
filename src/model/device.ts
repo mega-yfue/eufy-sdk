@@ -175,11 +175,11 @@ export class Device {
   /** propertyName → spec, for applyParams. */
   private specByName!: ReadonlyMap<string, PropertySpec>;
   /**
-   * paramType → { spec, invert } for applyParams. Includes each spec's own `paramType` (invert
+   * paramType → the { spec, invert } it feeds, for applyParams. Includes each spec's own `paramType` (invert
    * from the spec) plus any `readAliases` (invert from the alias) so a property that rides
    * different wire ids across device families still resolves to one named value.
    */
-  private specByParam!: ReadonlyMap<number, { spec: PropertySpec; invert: boolean }>;
+  private specByParam!: ReadonlyMap<number, readonly { spec: PropertySpec; invert: boolean }[]>;
   /**
    * Params a resolved capability declares that this device's schema does not carry — withheld by a
    * member's gate, so not named from the param dictionary either. See {@link Device.applyParams}.
@@ -238,13 +238,17 @@ export class Device {
     this.source = resolved.source;
     this.capSet = new Set(resolved.capabilities);
     this.specByName = new Map(resolved.properties.map((p) => [p.name, p]));
-    const byParam = new Map<number, { spec: PropertySpec; invert: boolean }>();
+    const byParam = new Map<number, { spec: PropertySpec; invert: boolean }[]>();
     for (const p of resolved.properties) {
-      // Own param first (wins on conflict), then read-aliases. First writer wins so an earlier
-      // capability's own param is never clobbered by a later capability's alias.
-      if (!byParam.has(p.paramType)) byParam.set(p.paramType, { spec: p, invert: p.invert ?? false });
+      // Own param first, then read-aliases. First writer wins, so an earlier capability's own param is
+      // never clobbered by a later capability's alias; a second property with the same own param is a
+      // second control on that value and is fed too.
+      const fed = byParam.get(p.paramType);
+      const entry = { spec: p, invert: p.invert ?? false };
+      if (!fed) byParam.set(p.paramType, [entry]);
+      else if (fed[0]!.spec.paramType === p.paramType && fed[0]!.spec.name !== p.name) fed.push(entry);
       for (const a of p.readAliases ?? [])
-        if (!byParam.has(a.paramType)) byParam.set(a.paramType, { spec: p, invert: a.invert ?? false });
+        if (!byParam.has(a.paramType)) byParam.set(a.paramType, [{ spec: p, invert: a.invert ?? false }]);
     }
     this.specByParam = byParam;
     this.withheld = new Set([...claimedParams(resolved.capabilities)].filter((pt) => !byParam.has(pt)));
@@ -408,13 +412,16 @@ export class Device {
    */
   applyParams(params: RawParams, ts: number = Date.now()): string[] {
     const changed: string[] = [];
-    for (const [rawKey, rawVal] of Object.entries(params)) {
+    // A param a second control owns too feeds each of them, in declaration order.
+    const fed = Object.entries(params).flatMap(([k, v]) =>
+      (this.specByParam.get(Number(k)) ?? [undefined]).map((hit) => [k, v, hit] as const),
+    );
+    for (const [rawKey, rawVal, hit] of fed) {
       const pt = Number(rawKey);
       if (!Number.isFinite(pt)) continue;
       // Naming precedence: a capability's PropertySpec (curated) → the param dictionary (all
       // known ids in this namespace) → `unknown_<pt>` passthrough (never dropped). The dict def is
       // always consulted (even when a capability spec exists) because `encoding` lives there.
-      const hit = this.specByParam.get(pt);
       const spec = hit?.spec;
       if (spec?.skip?.(rawVal, pt)) continue;
       const def = this.withheld.has(pt) ? undefined : paramDef(this.namespace, pt);
