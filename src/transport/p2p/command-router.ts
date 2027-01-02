@@ -1759,7 +1759,7 @@ export class P2PCommandRouter {
       stationAdmin:
         typeof stationAdminId !== "string"
           ? "unstated"
-          : stationAdminId === this.deps.mega.auth?.userId
+          : stationAdminId === this.deps.mega.auth?.accountUserId
             ? "self"
             : "other",
       ...(stationModel ? { stationModel } : {}),

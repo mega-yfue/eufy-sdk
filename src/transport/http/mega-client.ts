@@ -615,9 +615,9 @@ export class MegaHttpClient {
   }
 
   get auth(): { userId: string; authToken: string; accountUserId: string } | undefined {
-    if (!this.auth_) return undefined;
-    const { userId, authToken, accountUserId } = this.auth_;
-    return { userId, authToken, accountUserId: accountUserId ?? userId };
+    return (
+      this.auth_ && { userId: this.auth_.userId, authToken: this.auth_.authToken, accountUserId: this.gtokenUserId() }
+    );
   }
 
   /** The active region shard (e.g. `"eu-pr"`, `"us-pr"`), set after {@link login} or a region override. */
