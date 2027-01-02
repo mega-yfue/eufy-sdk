@@ -2,7 +2,7 @@ import { SIREN, SIREN_MEMBERS, SIREN_PARAM, SirenVolume, HubAlarmTone, type Sire
 import { DeviceType } from "../../device-types.js";
 import { bind } from "./bind.js";
 import { parseThingsList } from "../thing-description.js";
-import { buildActions, detectCapabilities } from "../index.js";
+import { buildActions, buildCommand, detectCapabilities } from "../index.js";
 import type { CommandContext } from "../types.js";
 import { propertiesOf } from "../members.js";
 import { commandReflection, type Command } from "../../../core/contracts.js";
@@ -42,13 +42,56 @@ describe("siren capability module", () => {
       "alarmDuration",
       "doNotDisturb",
       "alarmVolume",
+      "alarmVolumeLevel",
       "hubAlarmTone",
     ]);
   });
 
+  describe("a wall light's alarm volume (6347)", () => {
+    const wall = (model: string, extra: Partial<CommandContext> = {}, levels?: string[]) => {
+      const eunmList = (levels ?? []).map((associatedValue, i) => ({
+        value: String(i),
+        associatedValue,
+        desc: ["Low", "Medium", "High"][i],
+        isDefault: 0,
+      }));
+      const listed = { identifier: "audio_alert_volume", data_type: { type: "ienum", specs: { eunmList } } };
+      const things = parseThingsList({
+        things_list: [{ profile: { product_code: model }, properties: levels ? [listed] : [{ identifier: "other" }] }],
+      })[model]!;
+      return {
+        channel: 0,
+        codec: "camera",
+        model,
+        things,
+        paramIds: new Set([6347]),
+        capabilities: new Set(["siren"]),
+        ...extra,
+      } as CommandContext;
+    };
+    const spec = (c: CommandContext) => propertiesOf(SIREN_MEMBERS, c).find((p) => p.name === "alarmVolumeLevel");
+    const HB3 = { stationSerial: "T8030P0000000000", homeBaseAttached: true };
+
+    it.each([
+      ["the levels a description lists", wall("T81A0", {}, ["1", "2", "3"]), "Medium"],
+      ["them on a HomeBase too", wall("T81A0", HB3, ["1", "2", "3"]), "Medium"],
+      ["a standalone T84A1 the same three", wall("T84A1"), "Mid"],
+    ])("offers %s and writes the bare level", (_, c, middle) => {
+      expect(spec(c)).toMatchObject({ writable: true, enumValues: { 1: "Low", 2: middle, 3: "High" } });
+      for (const data of [1, 3])
+        expect(buildCommand("alarmVolumeLevel", data, c)).toMatchObject({ kind: "set-json", param: 6347, data });
+      expect(() => buildCommand("alarmVolumeLevel", 4, c)).toThrow();
+    });
+
+    it("offers none to a T84A1 on a HomeBase, nor to a product that lists none", () => {
+      expect(spec(wall("T84A1", HB3))).toBeUndefined();
+      expect(spec(wall("T8210"))).toBeUndefined();
+    });
+  });
+
   it("pins the exact ids a real siren reports — a fabricated id must fail here", () => {
     const ids = SIREN.properties.map((p) => p.paramType);
-    expect(ids).toEqual([61008, 1825, 61006, 1828, 1235, 1281]);
+    expect(ids).toEqual([61008, 1825, 61006, 1828, 1235, 6347, 1281]);
     expect(ids).not.toContain(1300); // old guessed switch
     expect(ids).not.toContain(1230); // old guessed volume
     expect([

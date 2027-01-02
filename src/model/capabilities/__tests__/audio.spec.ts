@@ -1,4 +1,4 @@
-import { AUDIO, AUDIO_CMD, type AudioActions } from "../audio.js";
+import { AUDIO, AUDIO_CMD, AUDIO_MEMBERS, type AudioActions } from "../audio.js";
 import { parseThingsList } from "../thing-description.js";
 import { bind } from "./bind.js";
 import { DeviceType } from "../../device-types.js";
@@ -35,9 +35,59 @@ describe("audio capability module", () => {
       "microphone",
       "speaker",
       "speakerVolume",
+      "speakerVolumeLevel",
       "audioRecording",
       "promptVolume",
     ]);
+  });
+
+  describe("speaker levels (6342)", () => {
+    /** `model` described with its speaker options as `[ui value, wire value, name]`. */
+    const light = (model: string, options: [string, string, string][], extra: Partial<CommandContext> = {}) => {
+      const eunmList = options.map(([value, associatedValue, desc]) => ({
+        value,
+        associatedValue,
+        desc,
+        isDefault: 0,
+      }));
+      const speaker_volume = { identifier: "speaker_volume", data_type: { type: "ienum", specs: { eunmList } } };
+      const described = parseThingsList({
+        things_list: [{ profile: { product_code: model }, properties: [speaker_volume] }],
+      })[model]!;
+      return ctx(0, { model, paramIds: new Set([6342, 1230]), things: described, ...extra });
+    };
+    const LEVELS: [string, string, string][] = [
+      ["2", "1", "Low"],
+      ["1", "2", "Medium"],
+      ["0", "3", "High"],
+    ];
+    const PERCENTS: [string, string, string][] = [
+      ["2", "70", "Low"],
+      ["1", "80", "Medium"],
+      ["0", "100", "High"],
+    ];
+    const names = (c: CommandContext) => propertiesOf(AUDIO_MEMBERS, c).map((p) => p.name);
+
+    it.each([undefined, "T8030P0000000000"])(
+      "replace the percentage where the bundle writes them (station %s)",
+      (sn) => {
+        const c = light("T84A1", LEVELS, { stationSerial: sn, homeBaseAttached: sn !== undefined });
+        expect(names(c)).toContain("speakerVolumeLevel");
+        expect(names(c)).not.toContain("speakerVolume");
+        const spec = propertiesOf(AUDIO_MEMBERS, c).find((p) => p.name === "speakerVolumeLevel");
+        expect(spec).toMatchObject({ writable: true, enumValues: { 1: "Low", 2: "Medium", 3: "High" } });
+        for (const data of [1, 2, 3])
+          expect(buildCommand("speakerVolumeLevel", data, c)).toMatchObject({ kind: "set-json", param: 6342, data });
+        for (const bad of [0, 4]) expect(() => buildCommand("speakerVolumeLevel", bad, c)).toThrow();
+      },
+    );
+
+    it("leave the percentage where the bundle sends other values than the description lists, or none on 6342", () => {
+      for (const model of ["T81A0", "T8113", "T8122"]) {
+        expect(names(light(model, PERCENTS))).toContain("speakerVolume");
+        expect(names(light(model, PERCENTS))).not.toContain("speakerVolumeLevel");
+      }
+    });
   });
 
   it("detects cameras via mic/speaker params; the HomeBase family, but NOT NVRs", () => {

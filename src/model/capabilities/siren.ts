@@ -1,7 +1,7 @@
 import { asBool, coerceEnumValue, enumLabels, isStationSerial } from "../../core/util.js";
 import { HOMEBASE_TYPES, isHomeBase } from "../device-family.js";
 import { BATTERY_PARAM } from "./battery.js";
-import { coercePercent, percentToLevel, setPayload, setStationScalar } from "./access.js";
+import { coercePercent, isCameraCodec, percentToLevel, setJson, setPayload, setStationScalar } from "./access.js";
 import { bundled, thingRead, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
@@ -28,6 +28,8 @@ export const SIREN_CMD = {
   HUB_SPK_VOLUME: 1235,
   /** HomeBase alarm-tone selection (app `APP_CMD_HUB_ALARM_TONE`). */
   HUB_ALARM_TONE: 1281,
+  /** Alarm volume of a wall light, a level 1-3 (app `AUDIO_VOLUME_VALUE`). */
+  WALL_LIGHT_ALERT_VOLUME: 6347,
 } as const;
 
 /** The station broadcast channel the HomeBase alarm volume rides. */
@@ -292,6 +294,26 @@ export const SIREN_MEMBERS = {
         raw: String(level),
       });
     },
+  },
+  /**
+   * The alarm volume of a wall light, in the levels its description lists. The T84A1's lists none: the app's own wall
+   * light screen offers it there, on a standalone light only.
+   */
+  alarmVolumeLevel: {
+    param: SIREN_CMD.WALL_LIGHT_ALERT_VOLUME,
+    type: "number",
+    kind: "enum",
+    enumValues: enumLabels(SirenVolume),
+    enumValuesFor: listedVolumes,
+    available: (ctx: AvailabilityContext) =>
+      isCameraCodec(ctx) &&
+      (!!listedVolumes(ctx) || (ctx.model === "T84A1" && !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined))),
+    requires: [SIREN_CMD.WALL_LIGHT_ALERT_VOLUME],
+    description: "Alarm volume as a level: 1 low, 2 medium, 3 high (6347 AUDIO_VOLUME_VALUE).",
+    write: (v, ctx) =>
+      Number(v) in (listedVolumes(ctx) ?? enumLabels(SirenVolume))
+        ? setJson(SIREN_CMD.WALL_LIGHT_ALERT_VOLUME, Number(v), ctx)
+        : undefined,
   },
   /** HomeBase alarm tones, the ones the product's description lists (`alarm_tones_mode`), else both. */
   alarmTone: {
