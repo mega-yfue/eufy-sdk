@@ -72,9 +72,9 @@ const settled = (e: unknown) =>
 
 /**
  * A v8 decoder for one account. Each vault's key is asked for at most once at a time, and the server's settled
- * answer to the key call is kept for the decoder's life: the key, the attempt limit, a refusal, an answer without a
- * key and a key the password does not open. A wrong password therefore costs one attempt per vault, not one per
- * image. The vault list, which spends no attempt, is asked again on the next image, and so is the key after any
+ * answer to the hint or key call is kept for the decoder's life: the key, the attempt limit, a refusal, an answer
+ * without a key and a key the password does not open. A wrong password therefore costs one attempt per vault, not one
+ * per image. The vault list, which spends no attempt, is asked again on the next image, and so is the key after any
  * other failure.
  */
 export function createV8VaultDecoder(deps: V8VaultDeps): (blob: Buffer) => Promise<V8VaultOutcome> {
