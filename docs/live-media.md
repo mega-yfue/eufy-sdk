@@ -501,9 +501,10 @@ try {
 
 ### A station's recording history
 
-Use `eufy.readStationHistory(stationSn, "20260410", { signal })` on a station whose description
-selects the day query. The date is local to the station. It reads pages of 50 records over P2P or RTC,
-including a repeated boundary once. A neighbouring day can contribute a row. Both transports
+Use `eufy.readStationHistory(stationSn, "20260410", { signal })`. The date is local to the station. It reads
+over P2P or RTC, in pages of 50 records on a station whose description selects the day query (a HomeBase 3, a
+recorder) and of 20 on any other, including a repeated boundary once. A camera that is its own station is read
+on the camera itself, which wakes a battery one. Not every model is confirmed to answer. A neighbouring day can contribute a row. Both transports
 return the station's recording rows, including recordings from cameras that have since been removed.
 Each page has its own timeout. Pass an abort signal to bound the entire read.
 

@@ -350,6 +350,24 @@ describe("RtcCommandRouter on the native layers", () => {
     router.close();
   });
 
+  it("reads a day with 10017 over RTC when asked to", async () => {
+    const { router, data } = layers();
+    const rows = [{ record_id: 7, start_time: "2026-12-31 10:00:00" }];
+    data.command.mockImplementation(async (_cmd, body) => {
+      const { transaction } = JSON.parse(body as string).payload;
+      const reply = JSON.stringify({ transaction, data: [{ table_name: "history_record_info", payload: rows }] });
+      queueMicrotask(() => data.emit("notify", 1306, Buffer.from(reply), head(1306, 255)));
+      return u32(0);
+    });
+    await expect(router.readRecordDay(ROUTE, "20261231", { timeoutMs: 100 }, 10017)).resolves.toEqual(rows);
+    expect(JSON.parse(data.command.mock.calls[0]![1] as string).payload).toMatchObject({
+      cmd: 10017,
+      table: "history_record_info",
+      payload: { count: 20, start_time: "0", start_date: "20261231", end_date: "20270101" },
+    });
+    router.close();
+  });
+
   it("names a read unanswered when the data channel connects only after its timeout", async () => {
     const { router, signal, data } = layers();
     signal.loggedIn = false;

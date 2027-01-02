@@ -269,6 +269,67 @@ describe("P2PSession.readRecordDay", () => {
     expect(queries.length).toBeGreaterThan(60);
   });
 
+  it("pages a 10017 day by time, its boundary row once, and asks a page that failed once more", async () => {
+    const s = session();
+    const rows = Array.from({ length: 21 }, (_, i) => ({
+      record_id: 40 - i,
+      start_time: `2026-01-02 10:00:${59 - i}`,
+    }));
+    const pages = [
+      new Error("sent no complete history_record_info"),
+      rows.slice(0, 20),
+      rows.slice(19),
+      rows.slice(20),
+    ];
+    const read = vi.spyOn(s, "readDatabase").mockImplementation(async () => {
+      const page = pages.shift()!;
+      if (page instanceof Error) throw page;
+      return [{ table_name: "history_record_info", payload: page }];
+    });
+    expect(await s.readRecordDay({ accountId: "ADMIN-0000", day: "20260102", cmd: 10017 })).toEqual(rows);
+    const query = { start_date: "20260102", end_date: "20260103", count: 20 };
+    expect(read.mock.calls.map(([, opts]) => opts)).toMatchObject(
+      ["0", "0", "20260102100040", "20260102100039"].map((start_time) => ({
+        innerCmd: 10017,
+        query: { ...query, start_time },
+      })),
+    );
+  });
+
+  it.each([
+    ["the boundary row alone", 1],
+    ["no row", 0],
+  ])("reads a 10017 day on past pages shorter than asked, until one holds %s", async (_, repeated) => {
+    const s = session();
+    const rows = Array.from({ length: 7 }, (_, i) => ({ record_id: 40 - i, start_time: `2026-01-02 10:00:${59 - i}` }));
+    const pages = [rows.slice(0, 3), rows.slice(3 - repeated, 6), rows.slice(6 - repeated), rows.slice(7 - repeated)];
+    const read = vi
+      .spyOn(s, "readDatabase")
+      .mockImplementation(async () => [{ table_name: "history_record_info", payload: pages.shift()! }]);
+    expect(await s.readRecordDay({ day: "20260102", cmd: 10017 })).toEqual(rows);
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    ["twice by default", { cmd: 10017 } as const, 2],
+    ["as often as it is told", { cmd: 10017, tries: 3 } as const, 3],
+    ["once on 10011", { tries: 3 }, 1],
+  ])("asks a page that gets no reply %s", async (_, opts, asked) => {
+    const s = session();
+    const read = vi.spyOn(s, "readDatabase").mockRejectedValue(new Error("no reply"));
+    await expect(s.readRecordDay({ day: "20260102", ...opts })).rejects.toThrow("no reply");
+    expect(read).toHaveBeenCalledTimes(asked);
+  });
+
+  it("does not ask a 10017 page again that the station refuses", async () => {
+    const s = session();
+    const asked = vi.spyOn(s, "readDatabase");
+    const read = s.readRecordDay({ day: "20260102", cmd: 10017, tries: 3 });
+    chunk(s, JSON.stringify({ mIntRet: -6006, data: [] }));
+    await expect(read).rejects.toThrow("history_record_info refused: -6006");
+    expect(asked).toHaveBeenCalledOnce();
+  });
+
   it("rejects when the station refuses a page", async () => {
     const s = session();
     const read = s.readRecordDay({ day: "20260102" });

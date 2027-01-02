@@ -29,6 +29,7 @@ import { P2PCommandRouter } from "../transport/p2p/command-router.js";
 import { RtcCommandRouter, type RtcRoute } from "../transport/rtc/command-router.js";
 import { jpegGeometry } from "../transport/p2p/media.js";
 import type { PowerTier } from "../transport/p2p/session-manager.js";
+import { DB_QUERY } from "../transport/p2p/database-wire.js";
 import { MqttCommandRouter, parseFf09Notify } from "../transport/mqtt/command-router.js";
 import { decodeFf09Notify } from "../transport/ff09.js";
 import { TuyaCommandRouter } from "../transport/tuya/command-router.js";
@@ -225,6 +226,9 @@ export interface EufyMega {
   off<E extends EufyMegaEvent>(event: E, listener: (...args: EufyMegaEventMap[E]) => void): this;
   emit<E extends EufyMegaEvent>(event: E, ...args: EufyMegaEventMap[E]): boolean;
 }
+
+/** The stations whose day of history the app always reads with inner cmd 10011. */
+const AI_HISTORY_STATION = /^(T8030|T8040|T9000|T8N00|T8025|T7000)/;
 
 /** Station models whose storage report {@link EufyMega.readStationStorage} reads. */
 const STORAGE_REPORT_MODELS: ReadonlySet<string> = new Set(["T8030", "T8N00"]);
@@ -2202,20 +2206,22 @@ export class EufyMega extends EventEmitter {
    * The rows a station's `history_record_info` table holds for one `day` (`yyyyMMdd`, station-local), read
    * page by page over the station's transport. Rows can belong to cameras since removed from the station.
    *
-   * Read on a station whose product description names inner cmd 10011 in `query_event_list_cmd`, as the app
-   * picks this read. A row at either end can belong to the neighbouring day. `opts.timeoutMs` bounds each
-   * page's reply and `opts.signal` ends the whole read. Rejects as {@link readStationTable} does, on a station
-   * whose description does not name 10011, and on a page that does not move back.
+   * Read with inner cmd 10011 on a station whose product description names it in `query_event_list_cmd` and on a T8030,
+   * T8040, T9000, T8N00, T8025 or T7000, else with 10017, as the app picks this read; a 10017 page that gets no
+   * reply is asked as often in all as the description's `device_query_event_retry_time` says, twice where it says nothing. A camera that is its own station is read on the camera itself, which wakes a battery one. A row at either
+   * end can belong to the neighbouring day. `opts.timeoutMs` bounds each page's reply and `opts.signal` ends the whole read. Rejects as
+   * {@link readStationTable} does, and on a page that does not move back.
    */
   async readStationHistory(stationSn: string, day: string, opts: StationReadOptions = {}): Promise<unknown[]> {
     const { station, accountId, route } = await this.stationReadTarget("readStationHistory", stationSn);
-    if (this.registry.thingDefault(station, "query_event_list_cmd") !== "10011")
-      throw new Error(`readStationHistory: ${station} does not read its history with cmd 10011`);
-    if (route) return this.rtc.readRecordDay(route, day, opts);
+    const named = this.registry.thingDefault(station, "query_event_list_cmd") === "10011";
+    const cmd = named || AI_HISTORY_STATION.test(station) ? DB_QUERY.COMBINATION_WITH_AI : DB_QUERY.QUERY_LOCAL;
+    const tries = Number(this.registry.thingDefault(station, "device_query_event_retry_time")) || undefined;
+    if (route) return this.rtc.readRecordDay(route, day, opts, cmd, tries);
     await this.p2p.ensureStation(station, opts.signal);
     const session = this.p2p.getSessions().get(station);
     if (!session) throw new Error(`readStationHistory: no P2P session for ${station}`);
-    return session.readRecordDay({ accountId, day, ...opts });
+    return session.readRecordDay({ accountId, day, cmd, tries, ...opts });
   }
 
   /**
