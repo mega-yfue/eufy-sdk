@@ -8,9 +8,12 @@
  *    serial is the image's station serial (bytes 16..32), and it is that user's vault for the image's `pincode_id`.
  *    `get_safebox_etoe_pincode_list` names each vault as `(user_id, pincode_id)`, so an account that also sees
  *    another owner's shared station lists that owner's vaults too.
- * 2. `get_safebox_etoe_key` with `{ user_id, pincode_id, password: sha256hex(vaultPassword) }` answers the vault's
- *    `private_key`, base64. The app shows code 110001 as its attempt-limit hint (`encrypt_find_key_error_limit_hint`).
- * 3. For a vault other than `pincode_id` 1, `private_key` is AES-128-CBC under the password padded with `"0"` to 16
+ * 2. `get_safebox_etoe_hint` with the same `user_id` and `pincode_id` and no password. The app asks it before the key,
+ *    and asks no key when it fails.
+ * 3. `get_safebox_etoe_key` with `{ transaction: "", user_id, pincode_id, password: sha256hex(vaultPassword) }` answers
+ *    the vault's `private_key`, base64. The app shows code 110001 as its attempt-limit hint
+ *    (`encrypt_find_key_error_limit_hint`).
+ * 4. For a vault other than `pincode_id` 1, `private_key` is AES-128-CBC under the password padded with `"0"` to 16
  *    characters, zero IV, PKCS7 (`AESUtils.h`, "decryptKeyByCBC"), and the whole plaintext is the 32-byte P-256
  *    scalar. The app sealed it from a 32-byte scalar, so a 48-byte `private_key` opens to exactly 32 bytes only under
  *    the right password: any other password would need all 16 padding bytes to come out as `0x10`.
@@ -19,7 +22,7 @@
  */
 import { createDecipheriv, createHash } from "node:crypto";
 import { decodeImageV8, isV8Image } from "./decodeImageV8.js";
-import { MegaApiError } from "./mega-client.js";
+import { MegaApiError, transactionStamp } from "./mega-client.js";
 
 /** The signed security-app POST a vault decoder needs, so it stays decoupled from the client. */
 interface V8VaultDeps {
@@ -60,7 +63,7 @@ function unwrapVaultKey(wrapped: Buffer, password: string): string | undefined {
 }
 
 /**
- * Whether a failed key call is the server's settled answer: the attempt limit, or a refusal that came back with
+ * Whether a failed hint or key call is the server's settled answer: the attempt limit, or a refusal that came back with
  * HTTP 200. A request with no answer, a non-200 status (a rate limit, a captcha cooldown, a server error) and a
  * thrown non-API error are asked again.
  */
@@ -83,7 +86,7 @@ export function createV8VaultDecoder(deps: V8VaultDeps): (blob: Buffer) => Promi
     try {
       const list = await deps.post<{ list?: { user_id?: string; pincode_id?: number }[] }>(
         "/v3/app/cloud/get_safebox_etoe_pincode_list",
-        {},
+        { transaction: transactionStamp() },
       );
       const entries = Array.isArray(list) ? list : (list?.list ?? []);
       return entries.some((v) => v.pincode_id === pincodeId && v.user_id === userId)
@@ -103,7 +106,13 @@ export function createV8VaultDecoder(deps: V8VaultDeps): (blob: Buffer) => Promi
     }
     let res: { private_key?: string };
     try {
+      await deps.post("/v3/app/cloud/get_safebox_etoe_hint", {
+        transaction: transactionStamp(),
+        user_id: userId,
+        pincode_id: pincodeId,
+      });
       res = await deps.post("/v3/app/cloud/get_safebox_etoe_key", {
+        transaction: "",
         user_id: userId,
         pincode_id: pincodeId,
         password: sha256hex(deps.vaultPassword),

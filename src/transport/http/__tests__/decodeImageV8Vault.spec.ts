@@ -45,12 +45,13 @@ const refused = (code: number) =>
   new MegaApiError(`/v3/app/cloud/get_safebox_etoe_key failed (200/${code})`, code, 200);
 
 /**
- * A fake security-app POST answering the vault list and the key, recording every call. `keyErrors` and `listErrors`
- * are thrown in turn by the key and list calls, one per call, before they answer.
+ * A fake security-app POST answering the vault list, the hint and the key, recording every call. `listErrors`,
+ * `hintErrors` and `keyErrors` are thrown in turn by their calls, one per call, before they answer.
  */
 function cloud(
   v: ReturnType<typeof vault>,
   opts: {
+    hintErrors?: Error[];
     keyErrors?: Error[];
     listErrors?: Error[];
     userId?: string;
@@ -58,6 +59,7 @@ function cloud(
   } = {},
 ) {
   const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const hintErrors = [...(opts.hintErrors ?? [])];
   const keyErrors = [...(opts.keyErrors ?? [])];
   const listErrors = [...(opts.listErrors ?? [])];
   const post = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
@@ -66,6 +68,11 @@ function cloud(
       const e = listErrors.shift();
       if (e) throw e;
       return { list: opts.vaults ?? [{ user_id: opts.userId ?? "eufy-user", pincode_id: PIN }] } as T;
+    }
+    if (path.endsWith("get_safebox_etoe_hint")) {
+      const e = hintErrors.shift();
+      if (e) throw e;
+      return { user_id: "eufy-user", pincode_id: PIN, pincode_hint: "hint" } as T;
     }
     const e = keyErrors.shift();
     if (e) throw e;
@@ -88,13 +95,35 @@ describe("createV8VaultDecoder", () => {
       { user_id: "other-owner", pincode_id: PIN },
       { user_id: "vault-owner", pincode_id: PIN },
     ];
-    const { post, keyCalls } = cloud(v, { vaults });
+    const { post, calls } = cloud(v, { vaults });
     const adminUserOf = (serial: string) => (serial === "T8010P000000000E" ? "vault-owner" : undefined);
     const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf });
     expect(await decode(v8(pub(v)))).toEqual({ jpeg: JPEG });
-    expect(keyCalls().map((c) => c.body)).toEqual([
-      { user_id: "vault-owner", pincode_id: PIN, password: createHash("sha256").update(PASSWORD).digest("hex") },
+    const stamp = expect.stringMatching(/^\d+$/);
+    const password = createHash("sha256").update(PASSWORD).digest("hex");
+    expect(calls).toEqual([
+      { path: "/v3/app/cloud/get_safebox_etoe_pincode_list", body: { transaction: stamp } },
+      {
+        path: "/v3/app/cloud/get_safebox_etoe_hint",
+        body: { transaction: stamp, user_id: "vault-owner", pincode_id: PIN },
+      },
+      {
+        path: "/v3/app/cloud/get_safebox_etoe_key",
+        body: { transaction: "", user_id: "vault-owner", pincode_id: PIN, password },
+      },
     ]);
+  });
+
+  it("asks no key when the hint is refused, and names the hint call", async () => {
+    const v = vault();
+    const hintErrors = [new MegaApiError("/v3/app/cloud/get_safebox_etoe_hint failed (200/100062)", 100062, 200)];
+    const { post, keyCalls } = cloud(v, { hintErrors });
+    const decode = createV8VaultDecoder({ post, vaultPassword: PASSWORD, adminUserOf: admin });
+    expect(await decode(v8(pub(v)))).toEqual({
+      phase: "fetch",
+      detail: "/v3/app/cloud/get_safebox_etoe_hint failed (200/100062)",
+    });
+    expect(keyCalls()).toHaveLength(0);
   });
 
   it("asks nothing when no device names the station's admin", async () => {

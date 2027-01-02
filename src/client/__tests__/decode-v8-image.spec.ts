@@ -22,6 +22,7 @@ describe("decodeV8Image", () => {
     ]);
     const post = vi.spyOn((eufy as any).mega, "securityAppPost").mockImplementation(async (path: unknown) => {
       if (String(path).endsWith("get_safebox_etoe_pincode_list")) return { list: [{ user_id: "u", pincode_id: 10 }] };
+      if (String(path).endsWith("get_safebox_etoe_hint")) return {};
       throw new MegaApiError("get_safebox_etoe_key failed (200/110001)", 110001, 200);
     });
     expect(await eufy.decodeV8Image(V8)).toMatchObject({ phase: "locked" });

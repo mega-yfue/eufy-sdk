@@ -339,7 +339,7 @@ function deviceSnOf(body: unknown): string | undefined {
 type LoginChallenge = { verifyCode?: string; captchaId?: string; answer?: string };
 
 /** The `transaction` the app's `Transactions.c()` stamps on a request: the monotonic clock in nanoseconds. */
-const transactionStamp = () => String(process.hrtime.bigint());
+export const transactionStamp = () => String(process.hrtime.bigint());
 
 const pbkdf2Async = promisify(pbkdf2);
 
