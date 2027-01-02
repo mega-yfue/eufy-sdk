@@ -496,7 +496,7 @@ describe("motion — the thing description over the codec", () => {
     expect(pet(things(["motion_detection_status"]))).toBe(false);
 
     const sensorDescribed = { ...ctx([]), things: things([], ["sensor_entry_test_mode"]) };
-    await expect(bindMotion(sensorDescribed).setTestMode(true)).resolves.toBeUndefined();
+    await expect(bindMotion(sensorDescribed).setTestMode!(true)).resolves.toBeUndefined();
     await expect(bindMotion(sensorDescribed).setDetection(true)).rejects.toThrow(/verified only on a camera/);
   });
 });
@@ -516,7 +516,7 @@ describe("motion — sensor test mode", () => {
 
   it("enters with the channel inside the payload, which is what the device requires", async () => {
     const { actions, sent } = bind("sensor");
-    await actions.setTestMode(true);
+    await actions.setTestMode!(true);
     expect(sent[0]).toMatchObject({
       kind: "set-payload",
       cmd: MOTION_CMD.SENSOR_ENTER_TEST_MODE,
@@ -526,7 +526,7 @@ describe("motion — sensor test mode", () => {
 
   it("leaves through the direct-binary shape, not the payload one", async () => {
     const { actions, sent } = bind("sensor");
-    await actions.setTestMode(false);
+    await actions.setTestMode!(false);
     expect(sent[0]).toMatchObject({
       kind: "set-param",
       stationAccount: true,
@@ -534,15 +534,12 @@ describe("motion — sensor test mode", () => {
     });
   });
 
-  /**
-   * A REJECTION, not a synchronous throw: `requireFamily` throws while building the command, and
-   * `bindMembers` converts that so every derived setter keeps one Promise contract — a caller chaining
-   * `.catch()` would miss a sync throw entirely.
-   */
-  it("refuses both on a camera — the pair exists only on sensors", async () => {
-    const { actions } = bind("camera");
-    await expect(actions.setTestMode(true)).rejects.toThrow(/verified only on a sensor/);
-    await expect(actions.setTestMode(false)).rejects.toThrow(/verified only on a sensor/);
+  it("is offered on a sensor only", () => {
+    const offered = (c: CommandContext) => propertiesOf(MOTION_MEMBERS, c).some((p) => p.name === "testMode");
+    expect(offered(ctx("sensor"))).toBe(true);
+    expect(offered(ctx("camera"))).toBe(false);
+    expect(bind("camera").actions.setTestMode).toBeUndefined();
+    expect(intent("testMode", true, ctx("camera"))).toBeUndefined();
   });
 });
 

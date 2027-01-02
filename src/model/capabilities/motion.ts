@@ -468,18 +468,23 @@ function reportsIndoorSwitch(ctx: AvailabilityContext): boolean {
 }
 
 /**
+ * Whether the device is of the sensor family. A thing description names it by its `sensor_entry_test_mode` action;
+ * the codec answers only where no description is held.
+ */
+function isSensorFamily(ctx: AvailabilityContext): boolean {
+  return ctx.things ? "sensor_entry_test_mode" in ctx.things.actions : ctx.codec === "sensor";
+}
+
+/**
  * Reject a write on a device family its wire does not belong to.
  *
  * The two families do not share this capability's wire vocabulary: the one setting both take
  * answers a different id on each (see `MOTION_CMD.SENSOR_PIR_SENSITIVITY`), and the test-mode
  * pair exists only on sensors. Since P2P writes are fire-and-forget, a frame sent to the wrong family
  * is silently dropped while the call reports success — so a mismatched pairing throws instead.
- * A thing description names the sensor family by its `sensor_entry_test_mode` action; the codec
- * answers only where no description is held.
  */
 function requireFamily(action: string, ctx: CommandContext, verifiedOn: "camera" | "sensor"): void {
-  const isSensor = ctx.things ? "sensor_entry_test_mode" in ctx.things.actions : ctx.codec === "sensor";
-  if (isSensor === (verifiedOn === "sensor")) return;
+  if (isSensorFamily(ctx) === (verifiedOn === "sensor")) return;
   throw new Error(
     `motion: ${action} write wire is verified only on a ${verifiedOn}, not this device [${describeDevice(ctx)}]`,
   );
@@ -688,13 +693,14 @@ export const MOTION_MEMBERS = {
    * reported it.
    *
    * The write is the one asymmetric pair here — enter is a `1350` payload carrying the channel, leave is
-   * a direct-binary frame, and each is refused in the other's shape. Sensor-family only; a camera
-   * throws via `requireFamily`.
+   * a direct-binary frame, and each is refused in the other's shape. Offered on the sensor family
+   * only.
    */
   testMode: {
     param: MOTION_CMD.SENSOR_WORK_MODE,
     type: "bool",
     kind: "boolean",
+    available: isSensorFamily,
     description:
       "Whether a standalone motion sensor is in the app's user test mode — the only state in which it " +
       "reports detections over P2P. P2P-only: the cloud record " +
