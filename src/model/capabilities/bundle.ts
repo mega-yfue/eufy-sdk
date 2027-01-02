@@ -345,7 +345,35 @@ export function bundleEntry(identifier: string, ctx: AvailabilityContext): Bundl
     : lockService
       ? ownStationWrite(identifier, frames(memberOf(entry?.write, "hb2")), model)
       : undefined;
-  return entry || own ? { write: own, read, override: entry?.override } : undefined;
+  const selected = entry || own ? { write: own, read, override: entry?.override } : undefined;
+  return infraredUnlisted(identifier, ctx)
+    ? withInfrared(selected, bundleEntry("nightvision_type", ctx)?.write?.["1"])
+    : selected;
+}
+
+/** `nightvision_type_new`'s infrared mode, raw 1 on its param. */
+const INFRARED: ThingMember = { value: "102", desc: "night_vision_infrared", isDefault: false };
+
+/**
+ * Whether the description lists `nightvision_type_new` without {@link INFRARED} beside a bool `nightvision_type`. The
+ * bool's on is then that mode: its bundle stores 1 for it, which the `_new` table reads as 102.
+ */
+function infraredUnlisted(identifier: string, ctx: AvailabilityContext): boolean {
+  const listed = ctx.things?.properties;
+  return (
+    identifier === "nightvision_type_new" &&
+    listed?.nightvision_type?.type === "bool" &&
+    !!listed.nightvision_type_new?.members.length &&
+    !listed.nightvision_type_new.members.some((m) => m.value === INFRARED.value)
+  );
+}
+
+/** `entry` with {@link INFRARED} written as `on`, the bool's on frame, and read from raw 1. */
+function withInfrared(entry: BundleEntry | undefined, on: BundleFrame | undefined): BundleEntry | undefined {
+  const maps = entry?.read?.map;
+  if (!on || !maps) return entry;
+  const map = Object.fromEntries(Object.entries(maps).map(([p, m]) => [p, { ...m, "1": INFRARED.value }]));
+  return { ...entry, write: { ...entry.write, [INFRARED.value]: on }, read: { ...entry.read!, map } };
 }
 
 /**
@@ -1943,7 +1971,10 @@ export function bundled(
   const listed = (ctx: AvailabilityContext): ThingMember[] | undefined => {
     const i = id(ctx);
     const property = i === undefined ? undefined : ctx.things!.properties[i]!;
-    if (property?.type !== "bool") return property?.members.filter((m) => /^-?\d+$/.test(m.value)) as ThingMember[];
+    if (property?.type !== "bool") {
+      const members = property?.members.filter((m) => /^-?\d+$/.test(m.value));
+      return members && infraredUnlisted(i!, ctx) ? [...members, INFRARED] : members;
+    }
     return ["Off", "On"].map((desc, value) => ({ value: String(value), desc, isDefault: false }));
   };
   /** Whether this device's bundle frame for `value` is one the SDK can send. */
