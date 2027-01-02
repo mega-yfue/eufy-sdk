@@ -81,7 +81,7 @@ const CALL: RtcCallSdp = {
 };
 
 /** Fake native layers: a signal client that logs in at once, a connected data channel, a connected PM ICE. */
-function layers(onFrame?: RtcCommandRouterDeps["onFrame"], sessionPerCamera?: boolean) {
+function layers(onFrame?: RtcCommandRouterDeps["onFrame"], sessionPerCamera?: boolean, battery = false) {
   const signal = Object.assign(new EventEmitter(), {
     start: vi.fn(async () => void queueMicrotask(() => signal.emit("login", "contact"))),
     call: vi.fn(() => ({ uuid: "pm-call", ...CALL })),
@@ -104,6 +104,7 @@ function layers(onFrame?: RtcCommandRouterDeps["onFrame"], sessionPerCamera?: bo
     userId: () => "synthetic-user",
     appId: "0123456789abcdef",
     onFrame,
+    onBattery: () => battery,
     sessionPerCamera,
     layers: { signal: () => signal as unknown as RtcSignalClient, priv1, pmIce },
   });
@@ -639,6 +640,44 @@ describe("RtcCommandRouter on the native layers", () => {
       vi.useRealTimers();
       router.close();
     }
+  });
+
+  it("closes a battery station's data channel two minutes after its last command, and a wired one's never", async () => {
+    vi.useFakeTimers();
+    for (const battery of [true, false]) {
+      const { router, data, priv1 } = layers(undefined, undefined, battery);
+      const read = async () => {
+        const sent = router.getParams(ROUTE, 0);
+        await vi.advanceTimersByTimeAsync(1);
+        await sent;
+      };
+      await read();
+      await vi.advanceTimersByTimeAsync(119_000);
+      await router.dispatchCommand(ROUTE, { kind: "set-param", param: 1145, value: 1, channel: 3 });
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(data.close).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(battery ? 1_000 : 3_600_000);
+      expect(data.close).toHaveBeenCalledTimes(battery ? 1 : 0);
+      await read();
+      expect(priv1).toHaveBeenCalledTimes(battery ? 2 : 1);
+      router.close();
+    }
+  });
+
+  it("leaves a battery station's data channel open for a live view that outlasts the last command", async () => {
+    const { router, data, agent } = layers(undefined, undefined, true);
+    const starting = router.mediaProviderFor(ROUTE).live();
+    await vi.waitFor(() => expect(agent.write).toHaveBeenCalled());
+    showView(agent);
+    const view = await starting;
+    vi.useFakeTimers();
+    await router.getParams(ROUTE, 0);
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(data.close).not.toHaveBeenCalled();
+    view.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(data.close).toHaveBeenCalledOnce();
+    router.close();
   });
 
   it("opens the data channel again if it closes during a live view", async () => {
