@@ -28,10 +28,9 @@ await ptz.zoom?.(1); // back to the full wide view
 `PtzDirection` is exported from the package — pass the named member so the choices autocomplete and
 can't drift.
 
-`left` and `right` are on every camera with `ptz`. The rest is optional: a dog camera without a product description
-pans only, so `rotate`, `up`, `down`, `setRotationSpeed` and `preset` are `undefined` on it. `dev.has("ptz")` is true
-there when it reports the motion-tracking param (6016) and is not attached to a HomeBase. At the end of its range the camera
-refuses the step, and `left` or `right` rejects with a `CommandResultError` (code `-500` on a T7200).
+`left` and `right` are on every camera with `ptz`. The rest is optional: the dog cameras (T7200, T7203) only pan, so
+`rotate`, `up`, `down`, `setRotationSpeed` and `preset` are `undefined` on them. At the end of its range a dog camera
+refuses the step, and `left` or `right` rejects with a `CommandResultError` (code `-500`).
 
 Zoom is a **dual-lens** feature (a second telephoto camera). `zoom` is therefore present **only on
 cameras that have it** — it's `undefined` on a single-lens pan-tilt cam, so call it with `?.` (or check

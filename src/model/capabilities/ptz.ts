@@ -3,7 +3,6 @@ import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import { bundled, bundleEntry, thingWrite } from "./bundle.js";
 import type { AvailabilityContext, CapabilityModule, InboundSignal, CapabilityEvent, CommandContext } from "./types.js";
 import type { Command } from "../../core/contracts.js";
-import { DeviceType } from "../device-types.js";
 
 /**
  * The P2P **feature-command ids** this pan-tilt capability drives. Capability-owned wire vocabulary
@@ -176,11 +175,11 @@ function hasZoomEvidence(ctx: CommandContext): boolean {
 
 const PRESET_EVIDENCE_PARAMS = [1029, 6090, 6091, 6092, 6210];
 
-/**
- * False on a dog camera without a description, which is offered `left` and `right` alone: it pans and has no tilt,
- * and its wires for step size, step speed and presets are not known.
- */
-const beyondPan = (ctx: AvailabilityContext): boolean => !!ctx.things || ctx.deviceType !== DeviceType.DOG_CAMERA;
+/** A dog camera, by the two models the app shows its pan arrows on. It has no tilt and is offered `left` and `right` alone. */
+const isDogCamera = ({ model }: Pick<AvailabilityContext, "model">): boolean => model === "T7200" || model === "T7203";
+
+/** The gate of every movement beyond `left` and `right`. */
+const beyondPan = (ctx: AvailabilityContext): boolean => !isDogCamera(ctx);
 
 /** Models whose app 360 button sends `rotate_type` 0; `rotate360` binds on these alone. */
 const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"]);
@@ -189,17 +188,15 @@ const ROTATE360_MODELS: ReadonlySet<string> = new Set(["T8410", "T8170", "T8E00"
  * Pan-tilt rotate as a transport-neutral {@link Command}: the frame the product's bundle builds for
  * `ptz_action_control` (`cmd_type:1` = move, `zoom` the step, 1.0 by default), 1700/6030 on most cameras and
  * 1350/6030 on the T8423. A product whose bundle has no such write gets the 1700 one,
- * `{"cmd_type":1,"rotate_type":0..4,"zoom":1.0}` on the camera channel; a dog camera gets 1350/6030,
- * `{"cmd_type":1,"rotate_type":1|2,"zoom":1.0,"ivalue":-1,"transaction":<epoch ms>}`, 1 left and 2 right.
+ * `{"cmd_type":1,"rotate_type":0..4,"zoom":1.0}` on the camera channel. A dog camera always gets 1350/6030,
+ * `{"cmd_type":1,"rotate_type":1|2}`, 1 left and 2 right.
  */
 export function rotateCommand(direction: keyof typeof PTZ_ROTATE, ctx: CommandContext, zoom = 1.0): Command {
   const move = { cmdType: 1, rotateType: PTZ_ROTATE[direction], zoom };
-  const data = { cmd_type: 1, rotate_type: move.rotateType, zoom };
+  if (isDogCamera(ctx)) return setPayload(PTZ_CMD.PTZ_ROTATE, { cmd_type: 1, rotate_type: move.rotateType }, ctx);
   return (
     thingWrite("ptz_action_control", JSON.stringify(move), ctx) ??
-    (ctx.deviceType === DeviceType.DOG_CAMERA
-      ? setPayload(PTZ_CMD.PTZ_ROTATE, { ...data, ivalue: -1, transaction: String(Date.now()) }, ctx, 0)
-      : setJson(PTZ_CMD.PTZ_ROTATE, data, ctx))
+    setJson(PTZ_CMD.PTZ_ROTATE, { cmd_type: 1, rotate_type: move.rotateType, zoom }, ctx)
   );
 }
 
@@ -500,7 +497,7 @@ export const PTZ: CapabilityModule = {
    * fluent `zoom` member does, and all of them the gate of `rotate` and `preset`.
    */
   buildCommand(action: string, value: boolean | number | string, ctx: CommandContext): Command | undefined {
-    if (!beyondPan(ctx)) return undefined;
+    if (isDogCamera(ctx)) return undefined;
     if (action === "rotate" && isDirection(value)) return rotateCommand(value, ctx);
     if (typeof value === "number") {
       if (action === "zoom") return hasZoomEvidence(ctx) ? zoomCommand(value, ctx) : undefined;
@@ -515,17 +512,15 @@ export const PTZ: CapabilityModule = {
   /**
    * The app offers pan and tilt where the product's description lists `ptz_action_control`, the action
    * its bundle sends as `INDOOR_ROTATE` (6030); a fixed SoloCam or a video smart lock reports preset
-   * params and lists none. Without a description, a preset param is the evidence, or the motion-tracking param on a
-   * dog camera that is its own station. Never the device's name: that is what its owner typed.
+   * params and lists none. Without a description, a preset param is the evidence. A dog camera has it by its model.
+   * Never the device's name: that is what its owner typed.
    */
   detection: {
     detect: (record) =>
-      record.things
+      isDogCamera(record) ||
+      (record.things
         ? "ptz_action_control" in record.things.actions
-        : PRESET_EVIDENCE_PARAMS.some((p) => Object.hasOwn(record.params ?? {}, p)) ||
-          (record.deviceType === DeviceType.DOG_CAMERA &&
-            !record.parentSn &&
-            Object.hasOwn(record.params ?? {}, PTZ_CMD.MOTION_TRACK)),
+        : PRESET_EVIDENCE_PARAMS.some((p) => Object.hasOwn(record.params ?? {}, p))),
   },
   emits: ["ptzNotify"],
   /**

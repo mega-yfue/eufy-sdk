@@ -149,23 +149,22 @@ describe("ptz capability module", () => {
     });
   });
 
-  describe("a dog camera without a description", () => {
-    const record = { model: "T0000", deviceType: 72, params: { 6016: "1" } };
-    const dogCtx: CommandContext = { ...ctx(2, [6016]), model: "T0000", deviceType: 72 };
+  describe.each(["T7200", "T7203"])("a dog camera (%s)", (model) => {
+    const dogCtx: CommandContext = { ...ctx(2, [6015, 6016]), model };
 
-    it("is detected from the motion-tracking param, on its own station", () => {
-      expect(detectCapabilities(record, "camera")).toContain("ptz");
-      expect(detectCapabilities({ ...record, params: {} }, "camera")).not.toContain("ptz");
-      expect(detectCapabilities({ ...record, deviceType: 31 }, "camera")).not.toContain("ptz");
-      expect(detectCapabilities({ ...record, parentSn: "T8010P0000000000" }, "camera")).not.toContain("ptz");
-      expect(detectCapabilities({ ...record, things: described("open_live_stream") }, "camera")).not.toContain("ptz");
+    it("is detected by its model, whatever it reports or its description lists, and behind a HomeBase too", () => {
+      expect(detectCapabilities({ model, params: {} }, "camera")).toContain("ptz");
+      expect(detectCapabilities({ model, params: {}, parentSn: "T8010P0000000000" }, "camera")).toContain("ptz");
+      expect(detectCapabilities({ model, things: described("open_live_stream") }, "camera")).toContain("ptz");
+      expect(resolveDevice({ model, deviceType: 74, params: {} }).capabilities).toContain("ptz");
+      const other = { model: "T0000", deviceType: 72, params: { 6016: "1" } };
+      expect(detectCapabilities(other, "camera")).not.toContain("ptz");
     });
 
-    it("offers left and right alone, until a description says what it has", () => {
-      const reported = { ...dogCtx, paramIds: new Set([6015, 6016]) };
-      expect(Object.keys(bind<PtzActions>("ptz", reported).acts)).toEqual(["left", "right"]);
-      const { acts } = bind<PtzActions>("ptz", { ...reported, things: described("ptz_action_control") });
-      expect(Object.keys(acts)).toEqual(expect.arrayContaining(["rotate", "up", "down", "preset"]));
+    it("offers left and right alone, with a description too", () => {
+      expect(Object.keys(bind<PtzActions>("ptz", dogCtx).acts)).toEqual(["left", "right"]);
+      const things = described("ptz_action_control");
+      expect(Object.keys(bind<PtzActions>("ptz", { ...dogCtx, things }).acts)).toEqual(["left", "right"]);
     });
 
     // Written out rather than read from PTZ_ROTATE, so a swap in the table fails here.
@@ -176,19 +175,7 @@ describe("ptz capability module", () => {
       const { acts, sent } = bind<PtzActions>("ptz", dogCtx);
       await acts[direction]();
       expect(sent).toEqual([
-        {
-          kind: "set-payload",
-          cmd: 6030,
-          payload: {
-            cmd_type: 1,
-            rotate_type: rotateType,
-            zoom: 1,
-            ivalue: -1,
-            transaction: expect.stringMatching(/^\d{13}$/),
-          },
-          channel: 2,
-          mValue3: 0,
-        },
+        { kind: "set-payload", cmd: 6030, payload: { cmd_type: 1, rotate_type: rotateType }, channel: 2 },
       ]);
     });
 
