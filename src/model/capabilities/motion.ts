@@ -44,6 +44,10 @@ export const MOTION_CMD = {
    * display.
    */
   MOTION_SENSITIVITY: 1276,
+  /** A wall light's push notification for a person (app `CMD_WALL_LIGHT_NOTIFICATION_TYPE_HUMAN`), 1 = on. */
+  WALL_LIGHT_NOTIFY_HUMAN: 6335,
+  /** A wall light's push notification for any other motion (app `CMD_WALL_LIGHT_NOTIFICATION_TYPE_ALL`), 1 = on. */
+  WALL_LIGHT_NOTIFY_OTHER: 6337,
   /**
    * PIR sensitivity on a standalone motion **sensor** (app `APP_CMD_MOTION_SENSOR_SET_PIR_SENSITIVITY`).
    * The same user-facing setting as {@link MOTION_SENSITIVITY}, under a DIFFERENT id — a camera takes
@@ -319,6 +323,19 @@ const SENSITIVITY_SCALES: readonly SensitivityScale[] = [
     ladder: [1, 2, 3, 4, 5],
   },
 ];
+
+/** The products whose app writes the two wall light notification switches; others list them without a write. */
+const NOTIFYING_WALL_LIGHTS: ReadonlySet<string> = new Set(["T81A0", "T84A1"]);
+
+/** One of a wall light's notification switches: the bare 0 or 1 under the control-payload wrapper. */
+const wallLightNotification = <P extends number>(param: P) => ({
+  param,
+  type: "bool" as const,
+  kind: "boolean" as const,
+  available: (ctx: AvailabilityContext) => NOTIFYING_WALL_LIGHTS.has(ctx.model ?? ""),
+  requires: [param] as const,
+  write: (v: boolean | number | string, ctx: CommandContext) => setJson(param, asBool(v) ? 1 : 0, ctx),
+});
 
 /**
  * Whether a scale's ladder is its own fingerprint — a value from it identifies the scale, because no
@@ -743,6 +760,19 @@ export const MOTION_MEMBERS = {
       requireFamily("humanOnlyAtNight", ctx, "camera");
       return setPayload(MOTION_CMD.HUMAN_ONLY_AT_NIGHT, { only_ai: asBool(v) ? 1 : 0 }, ctx, 0);
     },
+  },
+  /**
+   * Whether a wall light sends a push for a person. Events are decoded from those pushes, so switching this off can
+   * end them too.
+   */
+  humanNotification: {
+    ...wallLightNotification(MOTION_CMD.WALL_LIGHT_NOTIFY_HUMAN),
+    description: "Push notification when a person is detected (6335 CMD_WALL_LIGHT_NOTIFICATION_TYPE_HUMAN).",
+  },
+  /** Whether a wall light sends a push for any other motion, with the same effect on events. */
+  otherMotionNotification: {
+    ...wallLightNotification(MOTION_CMD.WALL_LIGHT_NOTIFY_OTHER),
+    description: "Push notification for motion other than a person (6337 CMD_WALL_LIGHT_NOTIFICATION_TYPE_ALL).",
   },
   /**
    * The app reads it as `typeof v === "object" ? v.radar_wd_switch : v`, so the stored value may be a
