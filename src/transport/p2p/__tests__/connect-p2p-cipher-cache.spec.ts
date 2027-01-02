@@ -56,7 +56,8 @@ function makeDeps(
   return {
     ...(logger ? { logger } : {}),
     mega: {
-      auth: { userId: "u1", authToken: "t" },
+      // A session whose login reply carried both ids: member records state the account's `user_id`, `u1`.
+      auth: { userId: "ap1", authToken: "t", accountUserId: "u1" },
       getDskKeys: vi.fn().mockResolvedValue({}),
       getCiphers,
     } as unknown as P2PRouterDeps["mega"],

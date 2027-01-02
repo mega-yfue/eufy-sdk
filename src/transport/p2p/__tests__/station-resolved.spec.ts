@@ -42,7 +42,9 @@ describe("the station a call resolves", () => {
   });
 
   it("states the signed-in account as the station's administrator where it is", async () => {
-    expect(await resolved({ mega: { auth: { userId: ACCOUNT_ID } } as never })).toMatchObject({ stationAdmin: "self" });
+    expect(
+      await resolved({ mega: { auth: { userId: "passport", accountUserId: ACCOUNT_ID } } as never }),
+    ).toMatchObject({ stationAdmin: "self" });
   });
 
   it("states another administrator apart from an unstated one", async () => {

@@ -11,7 +11,8 @@ export function adminUserIdOf(raw: unknown): string | undefined {
 /**
  * The account id the app sends for a device record (`AnkerAccountManager.e`, and `.u` on the station's record): its
  * `member.admin_user_id` when it states one, `member_type` is not 2 and `member_user_id` is the signed-in user,
- * else the signed-in user's own id (`""` signed out). @internal
+ * else the signed-in user's own id (`""` signed out). `ownUserId` is the login reply's `user_id`, the id member records
+ * state, not the `ap_cloud_user_id` a session may hold beside it. @internal
  */
 export function memberAccountId(raw: unknown, ownUserId: string | undefined): string {
   const member = (raw as { member?: Record<string, unknown> } | undefined)?.member;

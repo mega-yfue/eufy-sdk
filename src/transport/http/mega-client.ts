@@ -614,8 +614,10 @@ export class MegaHttpClient {
     return saved.account === accountKey(this.cfg.email);
   }
 
-  get auth(): { userId: string; authToken: string } | undefined {
-    return this.auth_ ? { userId: this.auth_.userId, authToken: this.auth_.authToken } : undefined;
+  get auth(): { userId: string; authToken: string; accountUserId: string } | undefined {
+    return (
+      this.auth_ && { userId: this.auth_.userId, authToken: this.auth_.authToken, accountUserId: this.gtokenUserId() }
+    );
   }
 
   /** The active region shard (e.g. `"eu-pr"`, `"us-pr"`), set after {@link login} or a region override. */

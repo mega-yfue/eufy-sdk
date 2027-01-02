@@ -76,7 +76,7 @@ function harness(script: (index: number) => { echo?: number; status?: number }) 
     register: false,
     deps: {
       mega: {
-        auth: { userId: ACCOUNT_ID },
+        auth: { userId: ACCOUNT_ID, accountUserId: ACCOUNT_ID },
         getDevicePublicKey: vi.fn(async () => devicePublicKey.toString("hex").slice(2)),
       } as never,
       listDevices: () =>
