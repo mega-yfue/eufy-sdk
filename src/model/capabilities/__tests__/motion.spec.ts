@@ -676,6 +676,26 @@ describe("motion — sensitivity scales resolved from reported state", () => {
       expect(sent).toEqual([frame(4)]);
     });
 
+    it("keeps the setting on a T84A1 behind a HomeBase, and offers a T81A0 there no write at all", async () => {
+      const attached = (model: string) => ({
+        ...wall(model),
+        stationSerial: "T8030P0000000000",
+        homeBaseAttached: true,
+      });
+      expect(intent("motionSensitivity", 2, attached("T84A1"))).toMatchObject(frame(2));
+      expect(spec(attached("T81A0"))).toMatchObject({ kind: "scalar", writable: false, enumValues: undefined });
+      expect(() => intent("motionSensitivity", 2, attached("T81A0"))).toThrow();
+      const sent: unknown[] = [];
+      const a = MOTION.actions!({
+        ctx: attached("T81A0"),
+        sink: { dispatch: async (c: unknown) => void sent.push(c) } as never,
+        read: ((n: string) => (n === "motionSensitivity" ? { value: 3 } : undefined)) as never,
+      }) as never as MotionActions;
+      expect(a.sensitivityStep()).toBeUndefined();
+      await expect(a.setSensitivityStep(4)).rejects.toThrow();
+      expect(sent).toEqual([]);
+    });
+
     it("leaves every other product's raw value read-only", () => {
       const other = wall("T8210");
       expect(spec(other)).toMatchObject({ kind: "scalar", writable: false, enumValues: undefined });

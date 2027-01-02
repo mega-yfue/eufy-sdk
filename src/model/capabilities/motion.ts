@@ -331,13 +331,22 @@ const WALL_LIGHT_SCALE: SensitivityScale = {
   form: "bare",
   ladder: [1, 2, 3, 4, 5],
 };
-const WALL_LIGHTS: ReadonlySet<string> = new Set(["T81A0", "T84A1"]);
 
 /** The app names only the ends of this picker. */
 const WALL_LIGHT_STEPS: Record<number, string> = { 1: "1 (Low)", 2: "2", 3: "3", 4: "4", 5: "5 (High)" };
 
+/** The T81A0's bundle states no usable value; the app's own wall light screen writes it, on a standalone light only. */
+const isT81A0 = (ctx: AvailabilityContext): boolean => (ctx.things?.productCode ?? ctx.model) === "T81A0";
+
 /** Whether the device takes its sensitivity the way {@link WALL_LIGHT_SCALE} writes it. */
-const isWallLight = (ctx: AvailabilityContext): boolean => WALL_LIGHTS.has(ctx.model ?? "");
+function writesBareSensitivity(ctx: AvailabilityContext): boolean {
+  if (isT81A0(ctx)) return !(ctx.homeBaseAttached ?? ctx.stationSerial !== undefined);
+  const frames = Object.values(bundleEntry("detection_sensitivity", ctx)?.write ?? {});
+  return (
+    frames.length > 0 &&
+    frames.every((f) => f.subCmd === MOTION_CMD.MOTION_SENSITIVITY && typeof f.payload === "number")
+  );
+}
 
 /**
  * Whether a scale's ladder is its own fingerprint — a value from it identifies the scale, because no
@@ -356,7 +365,8 @@ function isDistinctive(scale: SensitivityScale): boolean {
  * else's id is not mistaken for it. The rest match on the id being present at all.
  */
 function scaleFor(ctx: CommandContext, read?: CapabilityStateReader): SensitivityScale | undefined {
-  if (isWallLight(ctx)) return ctx.paramIds.has(WALL_LIGHT_SCALE.readParam) ? WALL_LIGHT_SCALE : undefined;
+  if (isT81A0(ctx) && !writesBareSensitivity(ctx)) return undefined;
+  if (writesBareSensitivity(ctx)) return ctx.paramIds.has(WALL_LIGHT_SCALE.readParam) ? WALL_LIGHT_SCALE : undefined;
   const value = (scale: SensitivityScale) => read?.(scale.readProperty)?.value;
   for (const scale of SENSITIVITY_SCALES) {
     if (!isDistinctive(scale)) continue;
@@ -602,8 +612,8 @@ export const MOTION_MEMBERS = {
     description:
       "Motion sensitivity, raw wire value (1-indexed; the app's own picker UI is 0-indexed — see " +
       "MOTION_CMD.MOTION_SENSITIVITY). Settable on the wall lights, from 1 (least sensitive) to 5.",
-    enumValuesFor: (ctx) => (isWallLight(ctx) ? WALL_LIGHT_STEPS : undefined),
-    unverifiedFor: (ctx) => !isWallLight(ctx),
+    enumValuesFor: (ctx) => (writesBareSensitivity(ctx) ? WALL_LIGHT_STEPS : undefined),
+    unverifiedFor: (ctx) => !writesBareSensitivity(ctx),
     requires: [MOTION_CMD.MOTION_SENSITIVITY],
     write: (v, ctx) => sensitivityCommand(v, WALL_LIGHT_SCALE, ctx),
   },
