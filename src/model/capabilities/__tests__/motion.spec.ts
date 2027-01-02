@@ -3,6 +3,7 @@ import {
   MOTION_CMD,
   MOTION_MEMBERS,
   AiDetectType,
+  IndoorDetectType,
   encodeAiDetectType,
   decodeAiDetectType,
   decodeRadarWdSwitch,
@@ -46,6 +47,7 @@ describe("motion capability module", () => {
       "motionSensitivity",
       "aiDetectType",
       "motionDetectionType",
+      "indoorDetectionTypes",
       "soloSensitivity",
       "indoorSensitivity",
       "pirSensitivityRaw",
@@ -116,6 +118,95 @@ describe("motion capability module", () => {
       const other = { ...standalone, model: "T8124R", things: { ...c.things!, productCode: "T8124R" } };
       expect(intent("motionDetectionType", 6, { ...c, ...other }), "1298 there").toBeUndefined();
       expect(offered({ ...c, ...other })).toBe(false);
+    });
+  });
+
+  describe("indoorDetectionTypes (6045), as the product's bundle writes it", () => {
+    const HB3 = "T8030P0000000000";
+    const PARENT_IS_AI = {
+      condition_list: [
+        {
+          conditions: [
+            { qualifier: "RE", type: "parent_sn", value: "^T8030.*$" },
+            { prop_id: "ai_empower", qualifier: "=", type: "associated_field", value: "1" },
+          ],
+        },
+      ],
+    };
+    const option = (o: string) => {
+      const [value, associatedValue, desc] = o.split("=");
+      return { value, associatedValue, desc };
+    };
+    const camera = (model: string, options: string[], params: Record<number, string>, parentSn?: string) => {
+      const types = (identifier: string, list: string[], read_conditions = {}) => ({
+        identifier,
+        access_mode: "RW",
+        read_conditions,
+        data_type: { type: "tenum", specs: { eunmList: list.map(option) } },
+      });
+      const things = parseThingsList({
+        things_list: [
+          {
+            profile: { product_code: model },
+            properties: [
+              types("detection_type_set", options),
+              types("detection_type_set__v1", ["1=3=Human Detection", "3=8=Pet"], PARENT_IS_AI),
+              { identifier: "ai_empower", data_type: { type: "int", specs: { defaultValue: "0" } } },
+            ],
+          },
+        ],
+      })[model]!;
+      const dev = Device.fromRecord(`${model}P0000000000`, { model, params, parentSn, things });
+      const facts = { serial: `${model}P0000000000`, stationSerial: parentSn, params };
+      const c: CommandContext = {
+        ...ctx(Object.keys(params).map(Number), 1),
+        model,
+        things: resolveThing(things, facts),
+        stationSerial: parentSn,
+        homeBaseAttached: parentSn !== undefined,
+      };
+      const sent: Command[] = [];
+      dev.bindActions(c, { dispatch: async (cmd) => void sent.push(cmd) });
+      return { dev, c, sent };
+    };
+    const SEPARATE = ["1=1=Human Detection", "3=2=Pet", "4=4=All Other Motions"];
+    const EITHER = ["5=1=Human Only", "6=5=All Motions"];
+    const NO_PET = ["1=1=Human Detection", "4=4=All Other Motions"];
+
+    it("reads the reported bits and writes any combination of separate types", async () => {
+      const { dev, c, sent } = camera("T8410", SEPARATE, { 6045: "5" });
+      const acts = dev.motion!()!;
+      expect(acts.indoorDetectionTypes).toBe(IndoorDetectType.human | IndoorDetectType.otherMotions);
+      for (const type of [1, 2, 3, 4, 5, 6, 7])
+        expect(intent("indoorDetectionTypes", type, c)).toMatchObject({
+          kind: "set-json",
+          param: 6045,
+          data: { type },
+          channel: 1,
+        });
+      await acts.setIndoorDetectionTypes!(3);
+      expect(commandReflection(sent[0]!)).toEqual({ param: 6045, raw: "3" });
+    });
+
+    it("refuses none, and a type the product does not list", () => {
+      const refused = (model: string, options: string[], value: number) =>
+        expect(() => intent("indoorDetectionTypes", value, camera(model, options, { 6045: "1" }).c)).toThrow();
+      for (const value of [0, 8, 9, 1.5]) refused("T8410", SEPARATE, value);
+      for (const value of [2, 3, 7]) refused("T8414", NO_PET, value);
+      for (const value of [2, 4, 7]) refused("T8422", EITHER, value);
+      for (const value of [1, 5])
+        expect(intent("indoorDetectionTypes", value, camera("T8422", EITHER, { 6045: "1" }).c)).toBeDefined();
+    });
+
+    it("leaves a camera on an AI HomeBase to aiDetectType, and is absent where the bundle writes another param", () => {
+      const offered = (c: CommandContext) =>
+        propertiesOf(MOTION_MEMBERS, c).some((p) => p.name === "indoorDetectionTypes");
+      const params = { 6045: "5", 1298: "196611" };
+      expect(offered(camera("T8410", SEPARATE, params, "T8010P0000000000").c)).toBe(true);
+      expect(offered(camera("T8410", SEPARATE, { ...params, 1299: "0" }, HB3).c)).toBe(true);
+      expect(offered(camera("T8410", SEPARATE, { ...params, 1299: "1" }, HB3).c)).toBe(false);
+      expect(offered(camera("T8425", SEPARATE, params).c)).toBe(false);
+      expect(offered({ ...camera("T8410", SEPARATE, params).c, things: undefined })).toBe(false);
     });
   });
 

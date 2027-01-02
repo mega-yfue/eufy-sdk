@@ -8,7 +8,7 @@ import {
   securityPushIs,
 } from "../push-events.js";
 import { describeDevice, setJson, setJsonRaw, setPayload, setScalar } from "./access.js";
-import { bundled, bundleEntry } from "./bundle.js";
+import { bundled, bundleEntry, frameCommand } from "./bundle.js";
 import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
 import { DeviceType } from "../device-types.js";
 import type {
@@ -99,6 +99,11 @@ export const MOTION_CMD = {
    */
   DETECTION_TYPE: 1252,
   /**
+   * What an indoor camera detects, one bit per type ({@link IndoorDetectType}), in the `1700` envelope as `{type}`
+   * (app `INDOOR_SET_MOTION_DETECTION_TYPE`).
+   */
+  INDOOR_DETECTION_TYPE: 6045,
+  /**
    * Notification **snooze** — temporarily silence motion/detection notifications for N seconds. A
    * **bare JSON frame, NOT a `1350`/`1700`
    * envelope** — outer P2P cmd IS `1271` itself, plaintext exactly `{account_id,...}` (see
@@ -172,6 +177,13 @@ export const AiDetectType = {
    * The product bundles' `detection_type_set` reads it as its own option, beside human, vehicle and pet.
    */
   otherMotions: 0x8000,
+} as const;
+
+/** The bits of `indoorDetectionTypes` (6045). A different layout from {@link AiDetectType}, with no enabled base. */
+export const IndoorDetectType = {
+  human: 0x1,
+  pet: 0x2,
+  otherMotions: 0x4,
 } as const;
 
 /**
@@ -522,6 +534,27 @@ function writesDetectionType(ctx: AvailabilityContext): boolean {
 }
 
 /**
+ * The product's `detection_type_set` frame, where its description lists the types and every frame it has is on
+ * {@link MOTION_CMD.INDOOR_DETECTION_TYPE}.
+ */
+function indoorDetectionFrame(ctx: AvailabilityContext) {
+  if (!ctx.things?.properties.detection_type_set) return undefined;
+  const frames = Object.values(bundleEntry("detection_type_set", ctx)?.write ?? {});
+  return frames.every((f) => f.subCmd === MOTION_CMD.INDOOR_DETECTION_TYPE) ? frames[0] : undefined;
+}
+
+/**
+ * Whether the product offers `value` on {@link MOTION_CMD.INDOOR_DETECTION_TYPE}: the value of one option, or the
+ * sum of several where each option is a single bit, as the app lets them be ticked together. Never none.
+ */
+function offersIndoorDetection(value: number, ctx: AvailabilityContext): boolean {
+  const options = (ctx.things?.properties.detection_type_set?.members ?? []).map((o) => Number(o.wireValue));
+  if (options.includes(value)) return true;
+  const separate = options.every((o) => o > 0 && (o & (o - 1)) === 0);
+  return separate && value > 0 && (value & ~options.reduce((all, o) => all | o, 0)) === 0;
+}
+
+/**
  * `motion` — PIR / motion detection. `motionDetection` (1011), `motionSensitivity` (see
  * `MOTION_CMD.MOTION_SENSITIVITY`), and `snoozeTime` (see `MOTION_CMD.SNOOZE_TIME`) are
  * all verified: read AND write.
@@ -625,6 +658,24 @@ export const MOTION_MEMBERS = {
     description:
       "Which motions trigger a detection, humans only or all motions, as the app's own value for the product " +
       "(its description names each), written and read as the product's settings bundle does (param 1252).",
+  },
+  /** What an indoor camera detects, as the bits it reports and the app writes. */
+  indoorDetectionTypes: {
+    param: MOTION_CMD.INDOOR_DETECTION_TYPE,
+    type: "number",
+    kind: "scalar",
+    available: (ctx: AvailabilityContext) => indoorDetectionFrame(ctx) !== undefined,
+    description:
+      "Which motions an indoor camera detects, added together: 1 = human, 2 = pet, 4 = all other motions " +
+      "(see IndoorDetectType). A product accepts only the types its description lists (param 6045).",
+    write: (v, ctx) => {
+      const n = Number(v);
+      const frame = indoorDetectionFrame(ctx);
+      if (!frame || !Number.isInteger(n) || !offersIndoorDetection(n, ctx)) return undefined;
+      const payload = { ...(frame.payload as Record<string, unknown>), type: n };
+      const command = frameCommand({ ...frame, payload }, n, ctx);
+      return command && reflectCommand(command, { param: MOTION_CMD.INDOOR_DETECTION_TYPE, raw: String(n) });
+    },
   },
   /**
    * The raw sensitivity a solo camera REPORTS — and only reports: its scale writes to

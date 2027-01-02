@@ -188,6 +188,11 @@ What you don't get is labels. Whether five steps read as "low/medium/high" is pr
 detection distances the vendor app shows are only known for the PIR sensor — so a host renders a
 position, not a name.
 
+An indoor camera that lets you choose what it detects offers `dev.motion?.()?.indoorDetectionTypes`, the chosen
+types added together (`IndoorDetectType`: 1 human, 2 pet, 4 all other motions). `setIndoorDetectionTypes(5)` detects
+people and other motions. It rejects 0 and any type the product doesn't offer. Behind a HomeBase with AI detection on,
+the same choice is `aiDetectType`.
+
 An NVR camera reports two independent settings through `dev.nvrRecording?.()`. The
 `type` getter reads the recording mode (2 for event-based, 3 for continuous).
 `whenToRecord` reads the recorder’s time selection (0 for Always, 1 for Schedule, 3 for Never).
