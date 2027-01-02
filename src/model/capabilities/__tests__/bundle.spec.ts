@@ -427,16 +427,32 @@ describe("frameCommand on the other transports", () => {
     expect(frameCommand({ ...frame, type: "json" }, 1, ctx("T8531")), "json").toBeUndefined();
   });
   it("follows a P2P rename with the app's own update_device_info call", () => {
-    const name: BundleFrame = {
+    const name = (parent: string, integrated: boolean): BundleFrame => ({
       cmd: 1217,
       body: "native",
       layout: 0x2d9cb4,
       channel: 255,
       payload: { deviceName: "$value" },
       valueKey: "deviceName",
-      after: { transport: "http", path: "app/devicemanage/update_device_info" },
-    };
-    expect(frameCommand(name, "Garden", ctx("T8114", { stationSerial: "T8010P0000000000" }))).toMatchObject({
+      after: {
+        transport: "http",
+        method: "POST",
+        domain: "DeviceManage",
+        path: "/app/devicemanage/update_device_info",
+        headers: { "app-tab": "eufy_security" },
+        body: {
+          device_sn: "$sn",
+          parent_sn: parent,
+          station_sn: parent,
+          device_name: "$value",
+          category: "eufy_security",
+          is_integrated: integrated,
+        },
+      },
+    });
+    expect(
+      frameCommand(name("$station", false), "Garden", ctx("T8114", { stationSerial: "T8010P0000000000" })),
+    ).toMatchObject({
       kind: "p2p-string",
       next: {
         kind: "cloud-request",
@@ -454,7 +470,9 @@ describe("frameCommand on the other transports", () => {
         },
       },
     });
-    expect(frameCommand(name, "Hub", ctx("T8114"))).toMatchObject({ next: { body: { is_integrated: true } } });
+    expect(frameCommand(name("$sn", true), "Hub", ctx("T8114"))).toMatchObject({
+      next: { body: { is_integrated: true } },
+    });
   });
   it("carries a cloud call's method, domain, query and headers", () => {
     const frame: BundleFrame = {
