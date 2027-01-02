@@ -2,7 +2,7 @@ import { SIREN, SIREN_MEMBERS, SIREN_PARAM, SirenVolume, HubAlarmTone, type Sire
 import { DeviceType } from "../../device-types.js";
 import { bind } from "./bind.js";
 import { parseThingsList } from "../thing-description.js";
-import { buildActions, detectCapabilities } from "../index.js";
+import { buildActions, buildCommand, detectCapabilities } from "../index.js";
 import type { CommandContext } from "../types.js";
 import { propertiesOf } from "../members.js";
 import { commandReflection, type Command } from "../../../core/contracts.js";
@@ -42,13 +42,35 @@ describe("siren capability module", () => {
       "alarmDuration",
       "doNotDisturb",
       "alarmVolume",
+      "alarmVolumeLevel",
       "hubAlarmTone",
     ]);
   });
 
+  it.each(["T84A1", "T81A0"])("offers %s the app's three alarm levels and writes the bare level on 6347", (model) => {
+    const wall = (ids: number[], m = model) =>
+      ({
+        channel: 0,
+        codec: "camera",
+        model: m,
+        paramIds: new Set(ids),
+        capabilities: new Set(["siren"]),
+      }) as CommandContext;
+    const spec = (c: CommandContext) => propertiesOf(SIREN_MEMBERS, c).find((p) => p.name === "alarmVolumeLevel");
+    expect(spec(wall([6347]))).toMatchObject({ writable: true, enumValues: { 1: "Low", 2: "Medium", 3: "High" } });
+    for (const data of [1, 3])
+      expect(buildCommand("alarmVolumeLevel", data, wall([6347]))).toMatchObject({
+        kind: "set-json",
+        param: 6347,
+        data,
+      });
+    expect(() => buildCommand("alarmVolumeLevel", 4, wall([6347]))).toThrow();
+    expect(spec(wall([6347], "T8210"))).toBeUndefined();
+  });
+
   it("pins the exact ids a real siren reports — a fabricated id must fail here", () => {
     const ids = SIREN.properties.map((p) => p.paramType);
-    expect(ids).toEqual([61008, 1825, 61006, 1828, 1235, 1281]);
+    expect(ids).toEqual([61008, 1825, 61006, 1828, 1235, 6347, 1281]);
     expect(ids).not.toContain(1300); // old guessed switch
     expect(ids).not.toContain(1230); // old guessed volume
     expect([

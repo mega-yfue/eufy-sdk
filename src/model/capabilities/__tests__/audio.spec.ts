@@ -1,4 +1,4 @@
-import { AUDIO, AUDIO_CMD, type AudioActions } from "../audio.js";
+import { AUDIO, AUDIO_CMD, AUDIO_MEMBERS, type AudioActions } from "../audio.js";
 import { parseThingsList } from "../thing-description.js";
 import { bind } from "./bind.js";
 import { DeviceType } from "../../device-types.js";
@@ -35,9 +35,33 @@ describe("audio capability module", () => {
       "microphone",
       "speaker",
       "speakerVolume",
+      "speakerVolumeLevel",
       "audioRecording",
       "promptVolume",
     ]);
+  });
+
+  describe("the S100's speaker levels (6342)", () => {
+    const s100 = (ids = [6342], model = "T84A1") =>
+      ctx(0, { model, paramIds: new Set(ids), things: things("speaker_volume") });
+    const names = (c: CommandContext) => propertiesOf(AUDIO_MEMBERS, c).map((p) => p.name);
+
+    it("offers three levels in place of the percentage, and writes the bare level", () => {
+      expect(names(s100())).toContain("speakerVolumeLevel");
+      expect(names(s100())).not.toContain("speakerVolume");
+      const spec = propertiesOf(AUDIO_MEMBERS, s100()).find((p) => p.name === "speakerVolumeLevel");
+      expect(spec).toMatchObject({ writable: true, enumValues: { 1: "Low", 2: "Medium", 3: "High" } });
+      for (const data of [1, 3])
+        expect(buildCommand("speakerVolumeLevel", data, s100())).toMatchObject({ kind: "set-json", param: 6342, data });
+      for (const bad of [0, 4]) expect(() => buildCommand("speakerVolumeLevel", bad, s100())).toThrow();
+    });
+
+    it("keeps the percentage on every other camera, the S120 included", () => {
+      for (const model of ["T81A0", "T8210"]) {
+        expect(names(s100([6342, 1230], model))).toContain("speakerVolume");
+        expect(names(s100([6342, 1230], model))).not.toContain("speakerVolumeLevel");
+      }
+    });
   });
 
   it("detects cameras via mic/speaker params; the HomeBase family, but NOT NVRs", () => {
@@ -85,7 +109,7 @@ describe("audio capability module", () => {
   });
 
   it("keeps the member account on 1230 where the product's bundle writes the volume another way", () => {
-    expect(buildCommand("volume", 40, at(3, "T84A1", { things: things("speaker_volume") }))).toEqual({
+    expect(buildCommand("volume", 40, at(3, "T81A0", { things: things("speaker_volume") }))).toEqual({
       kind: "set-param",
       stationAccount: true,
       param: 1230,

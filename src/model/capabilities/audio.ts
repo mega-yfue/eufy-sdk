@@ -1,5 +1,5 @@
 import { isHomeBase, HOMEBASE_TYPES } from "../device-family.js";
-import { setPayload, isCameraCodec, hasCapability, percentToLevel, coercePercent } from "./access.js";
+import { setJson, setPayload, isCameraCodec, hasCapability, percentToLevel, coercePercent } from "./access.js";
 import { reflectCommand } from "../../core/contracts.js";
 import { described } from "./thing-description.js";
 import { bundled, scalarAsBundled, wired } from "./bundle.js";
@@ -19,6 +19,8 @@ export const AUDIO_CMD = {
   AUDIO_SPEAKER: 1241,
   /** Speaker volume 0..100 (app `DOORBELL_AUDIO_VOLUME`). Same direct-binary wire. */
   SPEAKER_VOLUME: 1230,
+  /** Speaker volume of a wall light, a level 1-3 (app `CMD_WALL_LIGHT_SPEAKER_VOLUME`). */
+  WALL_LIGHT_SPEAKER_VOLUME: 6342,
   /** Audio recording (app `DOORBELL_AUDIO_RECORDING_SWITCH`), `{channel, record_mute}` in the `1350` envelope. */
   AUDIO_RECORDING: 1288,
   /**
@@ -46,6 +48,13 @@ export type AudioActions = Surface<typeof AUDIO_MEMBERS>;
 const MICROPHONE = bundled(["microphone_on_off"], AUDIO_CMD.AUDIO_MICROPHONE);
 const SPEAKER = bundled(["speaker_on_off"], AUDIO_CMD.AUDIO_SPEAKER);
 const RECORDING = bundled(["audio_recording_on_off"], AUDIO_CMD.AUDIO_RECORDING);
+/**
+ * The Wall Light Cam S100 sets its speaker in three levels on 6342, not in percent on 1230. Its sibling T81A0 is
+ * left out: the app's own sources give two different value sets for it.
+ */
+const SPEAKER_LEVELS: Record<number, string> = { 1: "Low", 2: "Medium", 3: "High" };
+const hasSpeakerLevels = (ctx: AvailabilityContext): boolean => ctx.model === "T84A1";
+
 const RINGTONE = wired("device_audio_ringtone_volume", (v) => String(Number(v)));
 
 /**
@@ -84,12 +93,26 @@ export const AUDIO_MEMBERS = {
     type: "number",
     unit: "%",
     kind: "percent",
-    available: (ctx: AvailabilityContext) => isCameraCodec(ctx) && described("speaker_volume")(ctx),
+    available: (ctx: AvailabilityContext) =>
+      isCameraCodec(ctx) && !hasSpeakerLevels(ctx) && described("speaker_volume")(ctx),
     min: 0,
     max: 100,
     intentNames: ["volume"],
     description: "Speaker volume 0..100 (1230 DOORBELL_AUDIO_VOLUME).",
     write: (v, ctx) => scalarAsBundled("speaker_volume", AUDIO_CMD.SPEAKER_VOLUME, Number(v), ctx),
+  },
+  /** The speaker volume of a wall light, in the app's three levels; {@link volume} is not offered there. */
+  volumeLevel: {
+    param: AUDIO_CMD.WALL_LIGHT_SPEAKER_VOLUME,
+    property: "speakerVolumeLevel",
+    type: "number",
+    kind: "enum",
+    enumValues: SPEAKER_LEVELS,
+    available: hasSpeakerLevels,
+    requires: [AUDIO_CMD.WALL_LIGHT_SPEAKER_VOLUME],
+    description: "Speaker volume as a level: 1 low, 2 medium, 3 high (6342 CMD_WALL_LIGHT_SPEAKER_VOLUME).",
+    write: (v, ctx) =>
+      Number(v) in SPEAKER_LEVELS ? setJson(AUDIO_CMD.WALL_LIGHT_SPEAKER_VOLUME, Number(v), ctx) : undefined,
   },
   /** Record audio with video, written and read with each param's polarity as the product's bundle states it. */
   audioRecording: {

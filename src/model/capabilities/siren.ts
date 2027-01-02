@@ -1,7 +1,7 @@
 import { asBool, coerceEnumValue, enumLabels, isStationSerial } from "../../core/util.js";
 import { HOMEBASE_TYPES, isHomeBase } from "../device-family.js";
 import { BATTERY_PARAM } from "./battery.js";
-import { coercePercent, percentToLevel, setPayload, setStationScalar } from "./access.js";
+import { coercePercent, percentToLevel, setJson, setPayload, setStationScalar } from "./access.js";
 import { bundled, thingRead, thingWrite } from "./bundle.js";
 import { method, propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule, CommandContext } from "./types.js";
@@ -28,7 +28,13 @@ export const SIREN_CMD = {
   HUB_SPK_VOLUME: 1235,
   /** HomeBase alarm-tone selection (app `APP_CMD_HUB_ALARM_TONE`). */
   HUB_ALARM_TONE: 1281,
+  /** Alarm volume of a wall light, a level 1-3 (app `CMD_WALL_LIGHT_ALERT_VOLUME`). */
+  WALL_LIGHT_ALERT_VOLUME: 6347,
 } as const;
+
+/** The wall lights, whose settings screen offers the alarm volume in three levels. */
+const WALL_LIGHTS: ReadonlySet<string> = new Set(["T81A0", "T84A1"]);
+const WALL_LIGHT_LEVELS: Record<number, string> = { 1: "Low", 2: "Medium", 3: "High" };
 
 /** The station broadcast channel the HomeBase alarm volume rides. */
 const STATION_CHANNEL = 255;
@@ -292,6 +298,18 @@ export const SIREN_MEMBERS = {
         raw: String(level),
       });
     },
+  },
+  /** The alarm volume of a wall light, in the app's three levels. */
+  alarmVolumeLevel: {
+    param: SIREN_CMD.WALL_LIGHT_ALERT_VOLUME,
+    type: "number",
+    kind: "enum",
+    enumValues: WALL_LIGHT_LEVELS,
+    available: (ctx: AvailabilityContext) => WALL_LIGHTS.has(ctx.model ?? ""),
+    requires: [SIREN_CMD.WALL_LIGHT_ALERT_VOLUME],
+    description: "Alarm volume as a level: 1 low, 2 medium, 3 high (6347 CMD_WALL_LIGHT_ALERT_VOLUME).",
+    write: (v, ctx) =>
+      Number(v) in WALL_LIGHT_LEVELS ? setJson(SIREN_CMD.WALL_LIGHT_ALERT_VOLUME, Number(v), ctx) : undefined,
   },
   /** HomeBase alarm tones, the ones the product's description lists (`alarm_tones_mode`), else both. */
   alarmTone: {
