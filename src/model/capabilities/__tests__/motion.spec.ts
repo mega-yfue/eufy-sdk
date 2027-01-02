@@ -648,6 +648,41 @@ describe("motion — sensitivity scales resolved from reported state", () => {
     expect(d.sent).toEqual([]);
   });
 
+  describe("a wall light, whose report looks like the payload family's", () => {
+    const wall = (model: string, params = [1276]): CommandContext => ({ ...ctx(params, 0), model });
+    const spec = (c: CommandContext) => propertiesOf(MOTION_MEMBERS, c).find((p) => p.name === "motionSensitivity");
+    const frame = (data: number) => ({ kind: "set-json", param: 1276, data, channel: 0 });
+
+    it.each(["T84A1", "T81A0"])("offers %s five steps and writes the bare number", (model) => {
+      expect(spec(wall(model))).toMatchObject({
+        kind: "enum",
+        writable: true,
+        enumValues: { 1: "1 (Low)", 2: "2", 3: "3", 4: "4", 5: "5 (High)" },
+      });
+      expect(intent("motionSensitivity", 1, wall(model))).toMatchObject(frame(1));
+      expect(intent("motionSensitivity", 5, wall(model))).toMatchObject(frame(5));
+      for (const bad of [0, 6, 2.5]) expect(() => intent("motionSensitivity", bad, wall(model))).toThrow();
+    });
+
+    it("sends the fluent step in the same frame", async () => {
+      const sent: unknown[] = [];
+      const a = MOTION.actions!({
+        ctx: wall("T84A1"),
+        sink: { dispatch: async (c: unknown) => void sent.push(c) } as never,
+        read: ((n: string) => (n === "motionSensitivity" ? { value: 3 } : undefined)) as never,
+      }) as never as MotionActions;
+      expect([a.sensitivitySteps(), a.sensitivityStep()]).toEqual([5, 3]);
+      await a.setSensitivityStep(4);
+      expect(sent).toEqual([frame(4)]);
+    });
+
+    it("leaves every other product's raw value read-only", () => {
+      const other = wall("T8210");
+      expect(spec(other)).toMatchObject({ kind: "scalar", writable: false, enumValues: undefined });
+      expect(() => intent("motionSensitivity", 3, other)).toThrow();
+    });
+  });
+
   it("rejects a step past the resolved scale's own range", async () => {
     const d = bind([1276], { motionSensitivity: "3" });
     await expect(d.actions.setSensitivityStep(6)).rejects.toThrow(/1\.\.5/);
