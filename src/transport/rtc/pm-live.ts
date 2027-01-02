@@ -336,7 +336,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   /**
    * Send a command: over `ANKE`, or by its own `send`. `true` on success. An `ANKE` command succeeds on an answer of 0
    * or above or once any audio or video packet has arrived. The app's `setCmd2Rtcp` stops checking on an answer or a
-   * first video frame and hands the answer up, where 0 is its success code (`P2PResponse.isSuccess`). An `ANKE` answer
+   * first video frame and hands the answer up, where 0 is its success code. An `ANKE` answer
    * below 0 other than -1 is kept in {@link refusal}; a command never answered, or one sent by its own `send` (which
    * keeps no code), leaves it unset.
    */
