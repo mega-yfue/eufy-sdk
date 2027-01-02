@@ -39,6 +39,7 @@ const EXPECTED_ACCESSORS = [
   "lock",
   "motion",
   "nvrRecording",
+  "continuousRecording",
   "ptz",
   "rtsp",
   "siren",
