@@ -94,6 +94,12 @@ describe("P2P frame — the param report is scoped to a notify", () => {
     expect(withCommandId(1103, cameraInfo)?.params).toEqual({ 1035: "0" });
   });
 
+  it("reads the camera's second list too, whose values are base64 text", () => {
+    const db_bypass_str = [{ channel: 0, param_type: 6250, param_value: Buffer.from("1").toString("base64") }];
+    expect(withCommandId(1103, { ...cameraInfo, db_bypass_str })?.params).toEqual({ 1035: "0", 6250: "1" });
+    expect(withCommandId(1351, { db_bypass_str })?.params).toBeUndefined();
+  });
+
   it("still refuses a nested array under camera-info, which is a reply and not a report", () => {
     expect(withCommandId(1103, report)?.params).toBeUndefined();
   });
@@ -147,5 +153,31 @@ describe("P2P frame — a station's camera-info table", () => {
 
   it("does not flatten the table into one device's params", () => {
     expect(handleOn(table)?.params).toBeUndefined();
+  });
+
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+
+  it("adds the second list's whole-number settings, the table winning where both name one", () => {
+    const db_bypass_str = [
+      { channel: 5, param_type: 6250, param_value: b64("1") },
+      { channel: 7, param_type: 1401, param_value: b64("80") },
+      { channel: 7, param_type: 1194, param_value: b64('{"account_id":"synthetic"}') },
+      { channel: 7, param_type: 1035, param_value: b64("\u0001") },
+      { channel: 9, param_type: 6250, param_value: b64("0") },
+      { channel: 5, param_type: 6251 },
+      { param_type: 6250, param_value: b64("1") },
+      null,
+    ];
+    expect(handleOn({ ...table, db_bypass_str })?.channelParams).toEqual({
+      0: { 1400: "0", 1401: "0" },
+      5: { 1400: "0", 1401: "100", 6250: "1" },
+      7: { 1400: "1", 1401: "60" },
+      9: { 6250: "0" },
+      255: { 1176: "192.0.2.10" },
+    });
+  });
+
+  it("reads the table alone where the second list is no array", () => {
+    expect(handleOn({ ...table, db_bypass_str: "" })?.channelParams).toEqual(handleOn(table)?.channelParams);
   });
 });
