@@ -168,6 +168,7 @@ describe("readStationHistory", () => {
       "20260410",
       { signal, timeoutMs: 500 },
       10011,
+      undefined,
     );
     expect(readRecordDay).not.toHaveBeenCalled();
   });
@@ -187,7 +188,19 @@ describe("readStationHistory", () => {
     expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", cmd: 10017 });
     vi.spyOn(eufy as any, "rtcRouteFor").mockReturnValue({ stationSn: HUB });
     await eufy.readStationHistory(HUB, "20260410");
-    expect(rtcDay).toHaveBeenCalledExactlyOnceWith({ stationSn: HUB }, "20260410", {}, 10017);
+    expect(rtcDay).toHaveBeenCalledExactlyOnceWith({ stationSn: HUB }, "20260410", {}, 10017, undefined);
+  });
+
+  it("passes on how often the description says a page is asked, over either transport", async () => {
+    const { eufy, readRecordDay, rtcDay } = harness();
+    vi.spyOn((eufy as any).registry, "thingDefault").mockImplementation((_sn, identifier) =>
+      identifier === "device_query_event_retry_time" ? "3" : undefined,
+    );
+    await eufy.readStationHistory(HUB, "20260410");
+    expect(readRecordDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: 10017, tries: 3 }));
+    vi.spyOn(eufy as any, "rtcRouteFor").mockReturnValue({ stationSn: HUB });
+    await eufy.readStationHistory(HUB, "20260410");
+    expect(rtcDay).toHaveBeenCalledExactlyOnceWith({ stationSn: HUB }, "20260410", {}, 10017, 3);
   });
 
   it.each(["T8030", "T8040", "T9000", "T8N00", "T8025", "T7000"])(

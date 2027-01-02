@@ -58,6 +58,7 @@ import { captureSnapshotFromShared } from "../p2p/media.js";
 import {
   CMD_DATABASE,
   CMD_DATABASE_IMAGE,
+  DatabaseRefusal,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
   fullTableQuery,
@@ -327,8 +328,9 @@ export class RtcCommandRouter {
     day: string,
     opts: { timeoutMs?: number; signal?: AbortSignal } = {},
     cmd?: RecordDayCmd,
+    tries?: number,
   ): Promise<unknown[]> {
-    return readRecordDay(day, (table, inner, query) => this.readDatabase(route, table, inner, query, opts), cmd);
+    return readRecordDay(day, (table, inner, query) => this.readDatabase(route, table, inner, query, opts), cmd, tries);
   }
 
   /** A table or one page, matched by the station's echoed transaction. */
@@ -345,7 +347,9 @@ export class RtcCommandRouter {
     return this.readJson(route, CMD_DATABASE, payload, opts, (body) => {
       if (String(body.transaction) !== transaction) return undefined;
       if (typeof body.mIntRet === "number" && body.mIntRet !== 0)
-        throw new Error(`rtc: ${route.stationSn} refused ${table}: ${body.msg ?? body.mIntRet} (${body.mIntRet})`);
+        throw new DatabaseRefusal(
+          `rtc: ${route.stationSn} refused ${table}: ${body.msg ?? body.mIntRet} (${body.mIntRet})`,
+        );
       if (body.data === "") return [];
       return Array.isArray(body.data) ? body.data : undefined;
     });

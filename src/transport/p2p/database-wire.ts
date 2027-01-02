@@ -28,6 +28,12 @@ export const DB_DAY_PAGE_ROWS = 50;
 /** Rows asked per page of a `QUERY_LOCAL` read, as the app asks. */
 const DB_LOCAL_PAGE_ROWS = 20;
 
+/** How often a `QUERY_LOCAL` page is asked in all, where the product description states no number. */
+const DB_LOCAL_TRIES = 2;
+
+/** A station's own refusal of a database read, which asking again does not change. */
+export class DatabaseRefusal extends Error {}
+
 /** How long a station's database reply has to arrive whole, when the caller states no bound. */
 export const DB_TABLE_TIMEOUT_MS = 15_000;
 
@@ -84,12 +90,14 @@ export type RecordDayCmd = typeof DB_QUERY.COMBINATION_WITH_AI | typeof DB_QUERY
  * Only the recording group contributes rows or advances the cursor.
  *
  * A `COMBINATION_WITH_AI` page shorter than asked ends the day. A `QUERY_LOCAL` day ends on a page with no new row,
- * however short the pages before it were, and a page of it that fails is asked once more, as the app does.
+ * however short the pages before it were, and a page of it that gets no reply is asked up to `tries` times in all, as
+ * the app does.
  */
 export async function readRecordDay(
   day: string,
   readPage: (table: string, innerCmd: number, query: Record<string, unknown>) => Promise<unknown[]>,
   cmd: RecordDayCmd = DB_QUERY.COMBINATION_WITH_AI,
+  tries = DB_LOCAL_TRIES,
 ): Promise<unknown[]> {
   const local = cmd === DB_QUERY.QUERY_LOCAL;
   const pageRows = local ? DB_LOCAL_PAGE_ROWS : DB_DAY_PAGE_ROWS;
@@ -102,8 +110,12 @@ export async function readRecordDay(
     const query = local
       ? localPageQuery({ startDate: day, endDate: next, startTime: String(cursor) })
       : { ...fullTableQuery(pageRows), start_date: day, end_date: next, start_id: cursor };
-    const ask = () => readPage("history_record_info", cmd, query);
-    const groups = (await (local ? ask().catch(ask) : ask())) as {
+    const ask = (left: number): Promise<unknown[]> =>
+      readPage("history_record_info", cmd, query).catch((e: unknown) => {
+        if (left <= 1 || e instanceof DatabaseRefusal) throw e;
+        return ask(left - 1);
+      });
+    const groups = (await ask(local ? tries : 1)) as {
       table_name?: string;
       payload?: { record_id?: unknown; start_time?: unknown }[];
     }[];

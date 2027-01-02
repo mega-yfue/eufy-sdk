@@ -2207,8 +2207,8 @@ export class EufyMega extends EventEmitter {
    * page by page over the station's transport. Rows can belong to cameras since removed from the station.
    *
    * Read with inner cmd 10011 on a station whose product description names it in `query_event_list_cmd` and on a T8030,
-   * T8040, T9000, T8N00, T8025 or T7000, else with 10017, as the app picks this read; a 10017 page that fails is asked
-   * once more. A camera that is its own station is read on the camera itself, which wakes a battery one. A row at either
+   * T8040, T9000, T8N00, T8025 or T7000, else with 10017, as the app picks this read; a 10017 page that gets no
+   * reply is asked as often in all as the description's `device_query_event_retry_time` says, twice where it says nothing. A camera that is its own station is read on the camera itself, which wakes a battery one. A row at either
    * end can belong to the neighbouring day. `opts.timeoutMs` bounds each page's reply and `opts.signal` ends the whole read. Rejects as
    * {@link readStationTable} does, and on a page that does not move back.
    */
@@ -2216,11 +2216,12 @@ export class EufyMega extends EventEmitter {
     const { station, accountId, route } = await this.stationReadTarget("readStationHistory", stationSn);
     const named = this.registry.thingDefault(station, "query_event_list_cmd") === "10011";
     const cmd = named || AI_HISTORY_STATION.test(station) ? DB_QUERY.COMBINATION_WITH_AI : DB_QUERY.QUERY_LOCAL;
-    if (route) return this.rtc.readRecordDay(route, day, opts, cmd);
+    const tries = Number(this.registry.thingDefault(station, "device_query_event_retry_time")) || undefined;
+    if (route) return this.rtc.readRecordDay(route, day, opts, cmd, tries);
     await this.p2p.ensureStation(station, opts.signal);
     const session = this.p2p.getSessions().get(station);
     if (!session) throw new Error(`readStationHistory: no P2P session for ${station}`);
-    return session.readRecordDay({ accountId, day, cmd, ...opts });
+    return session.readRecordDay({ accountId, day, cmd, tries, ...opts });
   }
 
   /**

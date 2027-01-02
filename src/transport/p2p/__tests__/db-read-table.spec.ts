@@ -310,13 +310,24 @@ describe("P2PSession.readRecordDay", () => {
     expect(read).toHaveBeenCalledTimes(4);
   });
 
-  it("rejects a 10017 page that fails twice, and a 10011 one at its first failure", async () => {
+  it.each([
+    ["twice by default", { cmd: 10017 } as const, 2],
+    ["as often as it is told", { cmd: 10017, tries: 3 } as const, 3],
+    ["once on 10011", { tries: 3 }, 1],
+  ])("asks a page that gets no reply %s", async (_, opts, asked) => {
     const s = session();
     const read = vi.spyOn(s, "readDatabase").mockRejectedValue(new Error("no reply"));
-    await expect(s.readRecordDay({ day: "20260102", cmd: 10017 })).rejects.toThrow("no reply");
-    expect(read).toHaveBeenCalledTimes(2);
-    await expect(s.readRecordDay({ day: "20260102" })).rejects.toThrow("no reply");
-    expect(read).toHaveBeenCalledTimes(3);
+    await expect(s.readRecordDay({ day: "20260102", ...opts })).rejects.toThrow("no reply");
+    expect(read).toHaveBeenCalledTimes(asked);
+  });
+
+  it("does not ask a 10017 page again that the station refuses", async () => {
+    const s = session();
+    const asked = vi.spyOn(s, "readDatabase");
+    const read = s.readRecordDay({ day: "20260102", cmd: 10017, tries: 3 });
+    chunk(s, JSON.stringify({ mIntRet: -6006, data: [] }));
+    await expect(read).rejects.toThrow("history_record_info refused: -6006");
+    expect(asked).toHaveBeenCalledOnce();
   });
 
   it("rejects when the station refuses a page", async () => {

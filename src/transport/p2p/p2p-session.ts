@@ -79,6 +79,7 @@ import {
   localPageQuery,
   readRecordDay,
   type RecordDayCmd,
+  DatabaseRefusal,
   DB_QUERY,
   DB_TABLE_TIMEOUT_MS,
   fullTableQuery,
@@ -1643,21 +1644,23 @@ export class P2PSession extends EventEmitter {
    * {@link readDatabase} does, on any page, and on a page that does not move back; `timeoutMs` bounds each
    * page's reply.
    *
-   * `cmd` 10017 reads a station that does not take 10011: pages by time as {@link queryRecordPage} does, a failed
-   * one asked once more.
+   * `cmd` 10017 reads a station that does not take 10011: pages by time as {@link queryRecordPage} does, one
+   * that gets no reply asked up to `tries` times in all (default 2).
    */
   async readRecordDay(opts: {
     accountId?: string;
     day: string;
     cmd?: RecordDayCmd;
+    tries?: number;
     timeoutMs?: number;
     signal?: AbortSignal;
   }): Promise<unknown[]> {
-    const { accountId, day, cmd, timeoutMs, signal } = opts;
+    const { accountId, day, cmd, tries, timeoutMs, signal } = opts;
     return readRecordDay(
       day,
       (table, innerCmd, query) => this.readDatabase(table, { accountId, innerCmd, query, timeoutMs, signal }),
       cmd,
+      tries,
     );
   }
 
@@ -1697,7 +1700,7 @@ export class P2PSession extends EventEmitter {
           text += chunk.text;
           const result = firstTableRows(text);
           if (result?.error !== undefined)
-            settle(() => reject(new Error(`readDatabase: ${table} refused: ${result.error}`)));
+            settle(() => reject(new DatabaseRefusal(`readDatabase: ${table} refused: ${result.error}`)));
           else if (result?.rows) settle(() => resolve(result.rows!));
         };
         const timer = setTimeout(
