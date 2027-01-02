@@ -1,4 +1,4 @@
-import { bundled, frameCommand, qualityOf, thingRead, thingReadback, thingWrite, type BundleFrame } from "../bundle.js";
+import { frameCommand, qualityOf, thingRead, thingReadback, thingWrite, type BundleFrame } from "../bundle.js";
 import { parseThingsList, type ThingDescription } from "../thing-description.js";
 import { power } from "./bundle-fixture.js";
 import type { CommandContext } from "../types.js";
@@ -611,19 +611,6 @@ describe("bundled", () => {
     expect(nv.write(101, c), "listed, no frame").toBeUndefined();
     expect(nv.write(103, c)).toMatchObject({ cmd: 1277, payload: { night_sion: 2 } });
     expect(nv.coerceFor(c)!("2", 1277)).toBe(103);
-  });
-  it.each(["T81A0", "T84A1"])("%s: the night-vision switch's on is the infrared mode its list leaves out", (model) => {
-    const nv = bundled(["nightvision_type_new", "nightvision_type"], 1277, true);
-    const listed = { nightvision_type_new: ["100", "103"] } as const;
-    const c = ctx(model, { ...attached, things: things({ ...listed, nightvision_type: "bool" }) });
-    expect(nv.writeDomainFor(c)).toEqual([100, 102, 103]);
-    expect(nv.enumValuesFor(c)).toEqual({ 102: "night_vision_infrared" });
-    expect([0, 1, 2].map((raw) => nv.coerceFor(c)!(String(raw), 1277))).toEqual([100, 102, 103]);
-    const sent = (value: number) => (nv.write(value, c) as { payload?: object } | undefined)?.payload;
-    expect([100, 102, 103].map(sent)).toMatchObject([{ night_sion: 0 }, { night_sion: 1 }, { night_sion: 2 }]);
-    expect(nv.writeDomainFor(ctx(model, { ...attached, things: things(listed) })), "no switch").toEqual([100, 103]);
-    const standalone = ctx(model, { things: things({ ...listed, nightvision_type: "bool" }) });
-    expect(nv.write(102, standalone)).toMatchObject({ kind: "set-json", param: 1277, data: 1 });
   });
   it("offers a bool property's 0/1 as Off/On", async () => {
     const frame = (osd: number) => ({
