@@ -22,7 +22,8 @@
  */
 import { createDecipheriv, createHash } from "node:crypto";
 import { decodeImageV8, isV8Image } from "./decodeImageV8.js";
-import { MegaApiError, transactionStamp } from "./mega-client.js";
+import { MegaApiError } from "./mega-client.js";
+import { transactionStamp } from "./transaction.js";
 
 /** The signed security-app POST a vault decoder needs, so it stays decoupled from the client. */
 interface V8VaultDeps {
