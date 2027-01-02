@@ -10,6 +10,7 @@ import {
 import { describeDevice, setJson, setJsonRaw, setPayload, setScalar } from "./access.js";
 import { bundled, bundleEntry } from "./bundle.js";
 import { propertiesOf, type Members, type Surface, type MemberDeps } from "./members.js";
+import { detectionRuleWith, hasDetectionRule } from "./nvr-detection.js";
 import { DeviceType } from "../device-types.js";
 import type {
   AvailabilityContext,
@@ -589,6 +590,9 @@ export const MOTION_MEMBERS = {
    * object carrying the same bitmask as `ai_detect_type` (see {@link decodeAiDetectTypeParam}). A successful
    * write leaves the bare bitmask on 1298, as the app records it.
    *
+   * A PoE camera on an NVR takes only its whole rule, on its own channel (see {@link detectionRuleWith}), and keeps
+   * that rule on 1298.
+   *
    * Offered once the device reports 1298.
    */
   aiDetectType: {
@@ -606,6 +610,16 @@ export const MOTION_MEMBERS = {
       requireFamily("aiDetectType", ctx, "camera");
       const n = Number(v);
       if (!Number.isInteger(n) || n < 0) return undefined;
+      if (hasDetectionRule(ctx.model, ctx.stationSerial)) {
+        const rule = detectionRuleWith(ctx.paramValue?.(MOTION_CMD.AI_DETECT_TYPE), n, ctx.channel);
+        return (
+          rule &&
+          reflectCommand(setPayload(MOTION_CMD.AI_DETECT_TYPE, rule, ctx, 0, ctx.channel), {
+            param: MOTION_CMD.AI_DETECT_TYPE,
+            raw: JSON.stringify(rule),
+          })
+        );
+      }
       return reflectCommand(
         setPayload(MOTION_CMD.AI_DETECT_TYPE, { ai_detect_type: n, channel: ctx.channel }, ctx, 0, 0),
         { param: MOTION_CMD.AI_DETECT_TYPE, raw: String(n) },
