@@ -47,25 +47,46 @@ describe("siren capability module", () => {
     ]);
   });
 
-  it.each(["T84A1", "T81A0"])("offers %s the app's three alarm levels and writes the bare level on 6347", (model) => {
-    const wall = (ids: number[], m = model) =>
-      ({
+  describe("a wall light's alarm volume (6347)", () => {
+    const wall = (model: string, extra: Partial<CommandContext> = {}, levels?: string[]) => {
+      const eunmList = (levels ?? []).map((associatedValue, i) => ({
+        value: String(i),
+        associatedValue,
+        desc: ["Low", "Medium", "High"][i],
+        isDefault: 0,
+      }));
+      const listed = { identifier: "audio_alert_volume", data_type: { type: "ienum", specs: { eunmList } } };
+      const things = parseThingsList({
+        things_list: [{ profile: { product_code: model }, properties: levels ? [listed] : [{ identifier: "other" }] }],
+      })[model]!;
+      return {
         channel: 0,
         codec: "camera",
-        model: m,
-        paramIds: new Set(ids),
+        model,
+        things,
+        paramIds: new Set([6347]),
         capabilities: new Set(["siren"]),
-      }) as CommandContext;
+        ...extra,
+      } as CommandContext;
+    };
     const spec = (c: CommandContext) => propertiesOf(SIREN_MEMBERS, c).find((p) => p.name === "alarmVolumeLevel");
-    expect(spec(wall([6347]))).toMatchObject({ writable: true, enumValues: { 1: "Low", 2: "Medium", 3: "High" } });
-    for (const data of [1, 3])
-      expect(buildCommand("alarmVolumeLevel", data, wall([6347]))).toMatchObject({
-        kind: "set-json",
-        param: 6347,
-        data,
-      });
-    expect(() => buildCommand("alarmVolumeLevel", 4, wall([6347]))).toThrow();
-    expect(spec(wall([6347], "T8210"))).toBeUndefined();
+    const HB3 = { stationSerial: "T8030P0000000000", homeBaseAttached: true };
+
+    it.each([
+      ["the levels a description lists", wall("T81A0", {}, ["1", "2", "3"]), "Medium"],
+      ["them on a HomeBase too", wall("T81A0", HB3, ["1", "2", "3"]), "Medium"],
+      ["a standalone T84A1 the same three", wall("T84A1"), "Mid"],
+    ])("offers %s and writes the bare level", (_, c, middle) => {
+      expect(spec(c)).toMatchObject({ writable: true, enumValues: { 1: "Low", 2: middle, 3: "High" } });
+      for (const data of [1, 3])
+        expect(buildCommand("alarmVolumeLevel", data, c)).toMatchObject({ kind: "set-json", param: 6347, data });
+      expect(() => buildCommand("alarmVolumeLevel", 4, c)).toThrow();
+    });
+
+    it("offers none to a T84A1 on a HomeBase, nor to a product that lists none", () => {
+      expect(spec(wall("T84A1", HB3))).toBeUndefined();
+      expect(spec(wall("T8210"))).toBeUndefined();
+    });
   });
 
   it("pins the exact ids a real siren reports — a fabricated id must fail here", () => {

@@ -1,8 +1,8 @@
 import { isHomeBase, HOMEBASE_TYPES } from "../device-family.js";
-import { setJson, setPayload, isCameraCodec, hasCapability, percentToLevel, coercePercent } from "./access.js";
+import { setPayload, isCameraCodec, hasCapability, percentToLevel, coercePercent } from "./access.js";
 import { reflectCommand } from "../../core/contracts.js";
-import { described } from "./thing-description.js";
-import { bundled, scalarAsBundled, wired } from "./bundle.js";
+import { described, type ThingMember } from "./thing-description.js";
+import { bundled, bundleEntry, scalarAsBundled, thingWrite, wired } from "./bundle.js";
 import { propertiesOf, type Members, type Surface } from "./members.js";
 import type { AvailabilityContext, CapabilityModule } from "./types.js";
 
@@ -19,7 +19,7 @@ export const AUDIO_CMD = {
   AUDIO_SPEAKER: 1241,
   /** Speaker volume 0..100 (app `DOORBELL_AUDIO_VOLUME`). Same direct-binary wire. */
   SPEAKER_VOLUME: 1230,
-  /** Speaker volume of a wall light, a level 1-3 (app `CMD_WALL_LIGHT_SPEAKER_VOLUME`). */
+  /** Speaker volume of a wall light, a level 1-3 (app `VDB_PARAMETER_SPEAKER_VOLUME_T`). */
   WALL_LIGHT_SPEAKER_VOLUME: 6342,
   /** Audio recording (app `DOORBELL_AUDIO_RECORDING_SWITCH`), `{channel, record_mute}` in the `1350` envelope. */
   AUDIO_RECORDING: 1288,
@@ -49,11 +49,25 @@ const MICROPHONE = bundled(["microphone_on_off"], AUDIO_CMD.AUDIO_MICROPHONE);
 const SPEAKER = bundled(["speaker_on_off"], AUDIO_CMD.AUDIO_SPEAKER);
 const RECORDING = bundled(["audio_recording_on_off"], AUDIO_CMD.AUDIO_RECORDING);
 /**
- * The Wall Light Cam S100 sets its speaker in three levels on 6342, not in percent on 1230. Its sibling T81A0 is
- * left out: the app's own sources give two different value sets for it.
+ * The description's speaker options, where the product's bundle writes each on 6342 as the very level the description
+ * gives it. Where the two disagree no level is known to be right, and the percentage stays.
  */
-const SPEAKER_LEVELS: Record<number, string> = { 1: "Low", 2: "Medium", 3: "High" };
-const hasSpeakerLevels = (ctx: AvailabilityContext): boolean => ctx.model === "T84A1";
+function speakerOptions(ctx: AvailabilityContext): readonly ThingMember[] | undefined {
+  const options = ctx.things?.properties.speaker_volume?.members;
+  const frames = Object.entries(bundleEntry("speaker_volume", ctx)?.write ?? {});
+  const writes = ({ value, wireValue }: ThingMember) =>
+    frames.some(
+      ([values, f]) =>
+        values.split(" ").includes(value) &&
+        f.subCmd === AUDIO_CMD.WALL_LIGHT_SPEAKER_VOLUME &&
+        f.payload === Number(wireValue),
+    );
+  return options?.length && options.every(writes) ? options : undefined;
+}
+const speakerLevels = (ctx: AvailabilityContext): Record<number, string> | undefined => {
+  const options = speakerOptions(ctx);
+  return options && Object.fromEntries(options.map((m) => [Number(m.wireValue), m.desc.trim()]));
+};
 
 const RINGTONE = wired("device_audio_ringtone_volume", (v) => String(Number(v)));
 
@@ -94,7 +108,7 @@ export const AUDIO_MEMBERS = {
     unit: "%",
     kind: "percent",
     available: (ctx: AvailabilityContext) =>
-      isCameraCodec(ctx) && !hasSpeakerLevels(ctx) && described("speaker_volume")(ctx),
+      isCameraCodec(ctx) && !speakerLevels(ctx) && described("speaker_volume")(ctx),
     min: 0,
     max: 100,
     intentNames: ["volume"],
@@ -107,12 +121,15 @@ export const AUDIO_MEMBERS = {
     property: "speakerVolumeLevel",
     type: "number",
     kind: "enum",
-    enumValues: SPEAKER_LEVELS,
-    available: hasSpeakerLevels,
+    enumValues: { 1: "Low", 2: "Medium", 3: "High" },
+    enumValuesFor: speakerLevels,
+    available: (ctx: AvailabilityContext) => !!speakerLevels(ctx),
     requires: [AUDIO_CMD.WALL_LIGHT_SPEAKER_VOLUME],
-    description: "Speaker volume as a level: 1 low, 2 medium, 3 high (6342 CMD_WALL_LIGHT_SPEAKER_VOLUME).",
-    write: (v, ctx) =>
-      Number(v) in SPEAKER_LEVELS ? setJson(AUDIO_CMD.WALL_LIGHT_SPEAKER_VOLUME, Number(v), ctx) : undefined,
+    description: "Speaker volume as a level: 1 low, 2 medium, 3 high (6342 VDB_PARAMETER_SPEAKER_VOLUME_T).",
+    write: (v, ctx) => {
+      const option = speakerOptions(ctx)?.find((m) => Number(m.wireValue) === Number(v));
+      return option && thingWrite("speaker_volume", option.value, ctx);
+    },
   },
   /** Record audio with video, written and read with each param's polarity as the product's bundle states it. */
   audioRecording: {
