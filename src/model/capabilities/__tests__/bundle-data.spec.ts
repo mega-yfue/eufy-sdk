@@ -925,3 +925,26 @@ describe("a templated protobuf data point", () => {
     });
   });
 });
+
+describe("a robot's read-only settings", () => {
+  it("read a T2261A setting off its Tuya data point where the newer one is not reported, the newer winning", () => {
+    const boost = contextOf({
+      identifier: "ecl_boost_iq",
+      type: "bool",
+      model: "T2261A",
+      variant: "",
+      topology: "standalone",
+    });
+    const raw = (reported: Record<number, string>) => (p: number) => reported[p];
+    expect(thingRead("ecl_boost_iq", boost, raw({ 118: "1" }))).toBe("1");
+    expect(thingRead("ecl_boost_iq", boost, raw({ 118: "1", 159: "false" }))).toBe("0");
+    const voice = contextOf({
+      identifier: "ecl_voice",
+      type: "int",
+      model: "T2261A",
+      variant: "",
+      topology: "standalone",
+    });
+    expect(thingRead("ecl_voice", voice, raw({ 111: "40" }))).toBe("40");
+  });
+});
