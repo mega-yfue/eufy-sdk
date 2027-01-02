@@ -126,7 +126,7 @@ export class Anke {
   /**
    * The app's check of a command's answer, taking one queued payload: -1 when none is queued; its length when it is
    * 15 bytes or shorter, not an `XZYH` frame of command `cmd`, or states an empty body; else the i32 at byte 16 (a
-   * reply shorter than 20 bytes reads 0xAA past its end). Above 0 is success.
+   * reply shorter than 20 bytes reads 0xAA past its end). 0 or above is success.
    */
   result(cmd: number): number {
     const p = this.received.shift();
