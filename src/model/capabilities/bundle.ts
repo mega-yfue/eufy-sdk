@@ -1346,35 +1346,11 @@ function dpCommand(frame: BundleFrame, fill: (x: unknown) => unknown): Command |
   return ["boolean", "number", "string"].includes(typeof value) ? aiotDp(frame.dp, value as string) : undefined;
 }
 
-/** The cloud call the app makes itself after a successful P2P rename (`sendRequestUrl`). */
-const RENAME_PATH = "app/devicemanage/update_device_info";
-
-/**
- * The rename's cloud call as the app's Java builds it (`UpdateInfoRequest`): the device and its station,
- * the new name, the security category, and whether the device is its own station, on the DeviceManage host.
- */
-const renameCall = (fill: (x: unknown) => unknown): BundleFrame => ({
-  transport: "http",
-  method: "post",
-  domain: "DeviceManage",
-  path: `/${RENAME_PATH}`,
-  headers: { "app-tab": "eufy_security" },
-  body: {
-    device_sn: "$sn",
-    parent_sn: "$station",
-    station_sn: "$station",
-    device_name: "$value",
-    category: "eufy_security",
-    is_integrated: fill("$sn") === fill("$station"),
-  },
-});
-
 /**
  * The cloud call an `http` frame is: its method (get, post, put or delete), the `domain` the client resolves
  * to a host (`eufy_security` when absent), the path, and the JSON body, query and headers as given.
  */
 function cloudCommand(frame: BundleFrame, fill: (x: unknown) => unknown): Command | undefined {
-  if (frame.path?.replace(/^\//, "") === RENAME_PATH && frame.body === undefined) frame = renameCall(fill);
   const method = String(frame.method ?? "post").toUpperCase();
   const body = frame.body === undefined ? undefined : objectOf(fill(frame.body));
   const query = frame.query === undefined ? undefined : objectOf(fill(frame.query));
