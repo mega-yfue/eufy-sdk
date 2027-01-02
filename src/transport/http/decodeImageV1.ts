@@ -50,14 +50,16 @@ export function getImageSeed(p2pDid: string, code: string): string {
   return md5(`${prefix}${nCode}`).toUpperCase();
 }
 
-/** Derive the image key, 32 hex characters: SHA-256 over the base code + seed, rotated by a hash byte. */
+/**
+ * Derive the image key, 32 hex characters: SHA-256 over the base code + seed, rotated by a hash byte.
+ * The last step pairs byte 31 with byte 10 as step 10 left it, truncated to a byte.
+ */
 export function getImageKey(serialNumber: string, p2pDid: string, code: string): string {
   const baseCode = getImageBaseCode(serialNumber, p2pDid);
   const seed = getImageSeed(p2pDid, code);
   const hashBytes = [...Buffer.from(sha256(`01${baseCode}${seed}`), "hex")];
   for (let i = 0; i < 32; i++) {
     const byte = hashBytes[i];
-    // The last step pairs with byte 10 as step 10 left it, a byte.
     const next = i < 31 ? hashBytes[i + 1] : hashBytes[10] & 0xff;
     if ((i & 1) !== 0) {
       if (126 < byte || 126 < next) hashBytes[i] = Math.abs(byte - next);

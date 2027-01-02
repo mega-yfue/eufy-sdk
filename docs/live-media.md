@@ -317,9 +317,8 @@ open P2P, start live media, or transcode. If no JPEG is retained it rejects with
 - `download-failed` — the latest acquisition did not produce an image;
 - `invalid-image` — the bytes that arrived did not have the required JPEG structure.
 
-Only structurally valid, bounded JPEG bytes are retained. `eufysecurity:` wrappers are unwrapped before
-validation: a v1 wrapper is decrypted with its device record's key input, and a v2 wrapper — which is
-not encrypted, only stripped of its header — is reconstructed from its own entropy-coded scan. A
+Only structurally valid, bounded JPEG bytes are retained. `eufysecurity:` and `v2_eufysecurity:` wrappers
+are decrypted with their device record's key input before validation. A
 `v8_eufysecurity:` wrapper is encrypted in full to the account's Local Advanced Encryption key, which the
 cache does not hold, so it stays `invalid-image`; the `[stored-snapshot-cache] candidate failed` warning
 then carries `format: "v8"`, so a log tells a sealed image from a corrupt one. A host that has the owner's
