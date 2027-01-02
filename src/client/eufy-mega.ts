@@ -661,6 +661,10 @@ export class EufyMega extends EventEmitter {
     events?: Readonly<Record<number, string>>,
   ): void {
     if (!sn) return;
+    params = this.registry.keepRule(
+      this.registry.list().find((d) => d.sn === sn),
+      params,
+    );
     const moved = new Set(
       Object.entries(events ?? {})
         .filter(([id]) => id in params && this.registry.paramOf(sn, Number(id)) !== params[Number(id)])

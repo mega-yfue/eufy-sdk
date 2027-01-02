@@ -18,6 +18,7 @@ import {
 import { parseAiotDpReport } from "../transport/mqtt/dp-codec.js";
 import { classifyDevice, type DeviceClass, type EufyDevice, type RealtimeKind } from "../core/types.js";
 import { inspectParams, resolveDevice, type Capability, type Codec, type DeviceInspection } from "../model/index.js";
+import { hasDetectionRule, keepDetectionRule } from "../model/capabilities/nvr-detection.js";
 import { parseThingsList, resolveThing, type ThingDescription } from "../model/capabilities/thing-description.js";
 
 /**
@@ -407,8 +408,10 @@ export class DeviceRegistry {
       this.pendingParams = [...seen.values()];
       for (const prev of this.devices) {
         const current = seen.get(prev.sn);
-        if (current) current.lastSeenMs = newest(current.lastSeenMs, prev.lastSeenMs);
-        else if (partial) seen.set(prev.sn, prev);
+        if (current) {
+          current.lastSeenMs = newest(current.lastSeenMs, prev.lastSeenMs);
+          current.params = this.keepRule(current, current.params ?? {});
+        } else if (partial) seen.set(prev.sn, prev);
       }
       this.devices = [...seen.values()];
       this.seedPollSnapshot(partial);
@@ -730,6 +733,12 @@ export class DeviceRegistry {
   /** One param's current value: the device's realtime report, else the cloud list's. */
   paramOf(sn: string, paramType: number): string | undefined {
     return this.dpParams.get(sn)?.[paramType] ?? this.devices.find((d) => d.sn === sn)?.params?.[paramType];
+  }
+
+  /** `params` as reported for this device, a bare detection mask completed from the rule known before. */
+  keepRule<T extends Record<number, string>>(device: EufyDevice | undefined, params: T): T {
+    if (!device || !hasDetectionRule(device.model, device.stationSn)) return params;
+    return keepDetectionRule(params, (param) => this.paramOf(device.sn, param));
   }
 
   /** Whether this device has reported any realtime state yet. */
