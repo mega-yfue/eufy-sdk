@@ -35,6 +35,7 @@ import { downloadMediaResource, mediaFailureError, MediaDownloadAuthenticationEr
 import { randomPhoneModel, randomUserAgent } from "./phone-model.js";
 import { normalizePushImage } from "./decodeImageV1.js";
 import { loginCredentials, readLoginReply, signedHeaders } from "./passport.js";
+import { transactionStamp } from "./transaction.js";
 import type { TuyaCommandRouter } from "../tuya/command-router.js";
 
 export type RegionShard = "eu-pr" | "us-pr";
@@ -337,9 +338,6 @@ function deviceSnOf(body: unknown): string | undefined {
 
 /** The challenge a `/passport/login` attempt answers: none, a solved captcha, or a 2FA code. */
 type LoginChallenge = { verifyCode?: string; captchaId?: string; answer?: string };
-
-/** The `transaction` the app's `Transactions.c()` stamps on a request: the monotonic clock in nanoseconds. */
-const transactionStamp = () => String(process.hrtime.bigint());
 
 const pbkdf2Async = promisify(pbkdf2);
 
