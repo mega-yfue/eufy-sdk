@@ -53,8 +53,24 @@ describe("motion capability module", () => {
       "testMode",
       "snoozeTime",
       "humanOnlyAtNight",
+      "humanNotification",
+      "otherMotionNotification",
       "loiteringDetection",
     ]);
+  });
+
+  it.each([
+    ["humanNotification", 6335],
+    ["otherMotionNotification", 6337],
+  ])("offers a wall light %s and writes the bare 0 or 1 on %i", (name, param) => {
+    const wall = (model: string, ids = [param]): CommandContext => ({ ...ctx(ids, 0), model });
+    const spec = (c: CommandContext) => propertiesOf(MOTION_MEMBERS, c).find((p) => p.name === name);
+    for (const model of ["T84A1", "T81A0"]) {
+      expect(spec(wall(model))).toMatchObject({ kind: "boolean", writable: true, paramType: param });
+      expect(intent(name, true, wall(model))).toMatchObject({ kind: "set-json", param, data: 1, channel: 0 });
+      expect(intent(name, false, wall(model))).toMatchObject({ kind: "set-json", param, data: 0, channel: 0 });
+    }
+    expect(spec(wall("T8215"))).toBeUndefined();
   });
 
   describe("motionDetectionType (1252), as the product's bundle writes it", () => {

@@ -1093,6 +1093,14 @@ export const SECURITY_PARAMS: Record<number, ParamDef> = {
     name: "silentOtaSwitch",
     type: "bool",
   },
+  6335: {
+    name: "wallLightNotifyHuman",
+    type: "bool",
+  },
+  6337: {
+    name: "wallLightNotifyOther",
+    type: "bool",
+  },
   6445: {
     name: "powerSourceInfo",
     type: "string",
