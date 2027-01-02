@@ -21,7 +21,7 @@ function harness(member: object = { admin_user_id: DEVICE_ADMIN }) {
     sendStringPayloadCommand: vi.fn(),
   });
   const deps: Partial<P2PRouterDeps> = {
-    mega: { auth: { userId: ME } } as unknown as P2PRouterDeps["mega"],
+    mega: { auth: { userId: ME, accountUserId: ME } } as unknown as P2PRouterDeps["mega"],
     listDevices: () =>
       [
         {

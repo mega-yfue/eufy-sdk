@@ -385,30 +385,39 @@ describe("RtcPmLiveStream", () => {
     s.start();
     agent.emit("connected");
     expect(frameOf(agent.write.mock.calls[0]![0])[20 + 14]).toBe(10);
-    agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0, 1700))));
+    agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(-5, 1700))));
     await vi.advanceTimersByTimeAsync(1_100);
-    expect(errors.map((e) => e.message)).toEqual(["rtc pm live: start refused (0)"]);
+    expect(errors.map((e) => e.message)).toEqual(["rtc pm live: start refused (-5)"]);
   });
 
-  it("fails at once on a reply of 0 or below, naming the station's result", async () => {
-    for (const result of [0, -5]) {
-      const { agent, s, errors } = stream();
-      s.start();
-      agent.emit("connected");
-      agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(result))));
-      await vi.advanceTimersByTimeAsync(1_100);
-      expect(errors.map((e) => e.message)).toEqual([`rtc pm live: start refused (${result})`]);
-    }
+  it("fails at once on a reply below 0, naming the station's result", async () => {
+    const { agent, s, errors } = stream();
+    s.start();
+    agent.emit("connected");
+    agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(-5))));
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(errors.map((e) => e.message)).toEqual(["rtc pm live: start refused (-5)"]);
   });
 
-  it("keeps a view whose start is answered 0 once audio or part of a video unit has arrived", async () => {
+  it("keeps a view whose start is answered 0 before any media, until its key frame arrives", async () => {
+    const { agent, s, errors, frames } = stream();
+    s.start();
+    agent.emit("connected");
+    agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0))));
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(errors).toEqual([]);
+    for (const p of keyframe(1)) agent.emit("data", p);
+    expect(frames.map((f) => f.keyframe)).toEqual([true]);
+  });
+
+  it("keeps a view whose start is answered below 0 once audio or part of a video unit has arrived", async () => {
     const audio = rtpPacket(1, Buffer.concat([seal(Buffer.from([0xff, 0xf1, 1, 2]), 0), trailer()]), true, 111);
     const [part, ...rest] = keyframe(1);
     for (const [media, later] of [[audio, keyframe(1)] as const, [part!, rest] as const]) {
       const { agent, s, errors, frames } = stream();
       s.start();
       agent.emit("connected");
-      agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(0))));
+      agent.emit("data", rtcpApp(ankeFrame(0, 1, xzyhReply(-5))));
       agent.emit("data", media);
       await vi.advanceTimersByTimeAsync(1_500);
       expect(errors).toEqual([]);

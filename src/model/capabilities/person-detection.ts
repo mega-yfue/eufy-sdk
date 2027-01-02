@@ -31,8 +31,15 @@ export const PERSON_DETECTION: CapabilityModule = {
   capability: "person_detection",
   description: "AI human detection enable switch and live detected state.",
   properties: [],
-  /** Camera push traffic emits these semantic events even when no person-detection state param is reported. */
-  detection: { codecs: ["camera"] },
+  /**
+   * Camera push traffic emits these semantic events even when no person-detection state param is reported. A video
+   * lock sends them too, and is known by its description listing detections as an automation trigger
+   * (`automation_detect_trigger_type`).
+   */
+  detection: {
+    codecs: ["camera"],
+    detect: (rec) => rec.things !== undefined && "automation_detect_trigger_type" in rec.things.properties,
+  },
   /**
    * Inbound AI person events. A face or an identified person is `personDetected`; an explicitly
    * UNRECOGNISED person is `strangerDetected`. A doorbell that recognises faces itself pushes 3303 with the

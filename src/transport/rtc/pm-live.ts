@@ -126,7 +126,7 @@ export class Anke {
   /**
    * The app's check of a command's answer, taking one queued payload: -1 when none is queued; its length when it is
    * 15 bytes or shorter, not an `XZYH` frame of command `cmd`, or states an empty body; else the i32 at byte 16 (a
-   * reply shorter than 20 bytes reads 0xAA past its end). Above 0 is success.
+   * reply shorter than 20 bytes reads 0xAA past its end). 0 or above is success.
    */
   result(cmd: number): number {
     const p = this.received.shift();
@@ -197,9 +197,10 @@ export interface RtcPmLiveOptions {
 
 /**
  * One live view on a PM call's media ICE. `start()` sends the start once ICE is connected and then checks for its
- * answer at once and every second, ten times: a queued reply above 0 or media already arriving is success, any other
- * answer or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs` ends
- * it with a {@link StationUnreachableError}, unless `redial` gives a new call to go on with inside the same `connectMs`.
+ * answer at once and every second, ten times: a queued reply of 0 or above or media already arriving is success, a
+ * reply below 0 or ten empty checks end the view with `error`. ICE that closes or is not connected within `connectMs`
+ * ends it with a {@link StationUnreachableError}, unless `redial` gives a new call to go on with inside the same
+ * `connectMs`.
  * `stop()` sends the stop.
  *
  * Video is the RTP of payload type 97 (H.265) or 99 (H.264). With `gcm`, a parameter-set packet (H.264 SPS/PPS
@@ -225,7 +226,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   private running = false;
   private closed = false;
   private firstUnit = false;
-  /** The result of the last {@link command}'s `ANKE` answer when it was 0 or below and not -1 (none queued). */
+  /** The result of the last {@link command}'s `ANKE` answer when it was below 0 and not -1 (none queued). */
   private refusal?: number;
   private firstKey = false;
   private waitKey = false;
@@ -333,10 +334,11 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
   }
 
   /**
-   * Send a command: over `ANKE`, or by its own `send`. `true` on success. An `ANKE` command succeeds on an answer above
-   * 0 or once any audio or video packet has arrived, which is wider than the app's check (`setCmd2Rtcp`): that counts
-   * an answer above 0 or a first video frame. An `ANKE` answer of 0 or below other than -1 is kept in {@link refusal};
-   * a command never answered, or one sent by its own `send` (which keeps no code), leaves it unset.
+   * Send a command: over `ANKE`, or by its own `send`. `true` on success. An `ANKE` command succeeds on an answer of 0
+   * or above or once any audio or video packet has arrived. The app's `setCmd2Rtcp` stops checking on an answer or a
+   * first video frame and hands the answer up, where 0 is its success code. An `ANKE` answer
+   * below 0 other than -1 is kept in {@link refusal}; a command never answered, or one sent by its own `send` (which
+   * keeps no code), leaves it unset.
    */
   async command(c: RtcLiveCommand): Promise<boolean> {
     this.refusal = undefined;
@@ -344,7 +346,7 @@ export class RtcPmLiveStream extends EventEmitter implements LiveStreamHandle {
     this.anke.send(commandFrame(c.cmd, c.body, c.channel, this.seal, c.flag));
     for (let i = 0; i < 10 && !this.closed; i++) {
       const r = this.anke.result(c.cmd);
-      if (r > 0 || this.audioSeq !== undefined || this.units.size) return true;
+      if (r >= 0 || this.audioSeq !== undefined || this.units.size) return true;
       if (r !== -1) {
         this.refusal = r;
         return false;

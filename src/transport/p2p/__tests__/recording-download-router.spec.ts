@@ -58,7 +58,7 @@ function homeBase2(deps: Partial<P2PRouterDeps> = {}, opts: { finish?: boolean; 
     ids[0] === CIPHER_ID ? [{ cipher_id: CIPHER_ID, ecc_private_key: cam.eccHex }] : [],
   );
   const router = routerWithSession(session, {
-    deps: { mega: { auth: { userId: ACCOUNT_ID }, getCiphers } as never, ...deps },
+    deps: { mega: { auth: { userId: ACCOUNT_ID, accountUserId: ACCOUNT_ID }, getCiphers } as never, ...deps },
   });
   return { media: router.mediaProviderFor(DEVICE_SN), session, sent, getCiphers, transfers };
 }
@@ -100,7 +100,10 @@ function homeBase3(opts: { missing?: string } = {}) {
   });
   const getCiphers = vi.fn(async () => []);
   const router = routerWithSession(session, {
-    deps: { mega: { auth: { userId: ACCOUNT_ID }, getCiphers } as never, ...attachedTo("T8030") },
+    deps: {
+      mega: { auth: { userId: ACCOUNT_ID, accountUserId: ACCOUNT_ID }, getCiphers } as never,
+      ...attachedTo("T8030"),
+    },
   });
   return { media: router.mediaProviderFor(DEVICE_SN), sent, getCiphers };
 }
@@ -158,7 +161,7 @@ function standaloneS100(opts: { reply?: boolean } = {}) {
   const router = routerWithSession(session, {
     register: false,
     deps: {
-      mega: { auth: { userId: ACCOUNT_ID }, getCiphers } as never,
+      mega: { auth: { userId: ACCOUNT_ID, accountUserId: ACCOUNT_ID }, getCiphers } as never,
       listDevices: () =>
         [
           {

@@ -156,6 +156,12 @@ those layers. CI-enforced by `guard:capability-ownership`.
 - **What a product offers comes from its thing description or its settings bundle, not a model list** — see
   `src/model/capabilities/README.md`. A list or pattern of models, serial prefixes or device types stays only
   where the current app keys on the same list, and the pull request that adds or keeps it shows the app's.
+- **`bundle.ts` only translates the generated bundle data.** No hand frame, no product gate, no member or value
+  the data lacks, no rule reading a description's shape to change a wire. Exceptions: the app's `getConnectType`
+  (`topologyOf`, `bundleTopology`'s outdoor check), and transforms the data names, which carry no product or
+  serial test unless the app's own function has it, named in their doc. This overrides the model-list allowance
+  above for `bundle.ts`. Anything else the app does, its own Java screens included, goes into the generator, and
+  the wire waits for it. The adapters there today are tracked in #1055 and only ever shrink.
 - Transport **encryption level** is a runtime topology fact, resolved once in the transport — never a
   family trait.
 - **Every property declares what its value MEANS (`kind`)**, not just how it is stored.

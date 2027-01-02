@@ -33,7 +33,7 @@ function fixture(model: string, props: Record<string, string> = {}, record: Reco
     storedSnapshotCache: false,
   });
   Object.defineProperty((client as unknown as { mega: object }).mega, "auth", {
-    get: () => ({ userId: "synthetic-member" }),
+    get: () => ({ userId: "synthetic-member", accountUserId: "synthetic-member" }),
   });
   const internals = client as unknown as {
     registry: { devices: EufyDevice[]; thingsOf(sn: string): ThingDescription | undefined };
