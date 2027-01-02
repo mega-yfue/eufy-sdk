@@ -46,7 +46,10 @@ export const RTSP_PARAM = {
    * of the app's two-frame recording-mode pair (6050 + 6010).
    */
   VIDEO_TYPE_EVENT: 6050,
-  /** Second frame of the recording-mode pair — see {@link VIDEO_TYPE_EVENT}. Sent with it, never alone. */
+  /**
+   * Second frame of the recording-mode pair — see {@link VIDEO_TYPE_EVENT}. The pair never sends it alone;
+   * by itself it is the camera's own continuous recording switch.
+   */
   VIDEO_TYPE_CONTINUE: 6010,
 } as const;
 

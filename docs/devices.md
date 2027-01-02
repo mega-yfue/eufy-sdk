@@ -121,7 +121,7 @@ dev.arming?.()?.mode; // number | undefined — current guard mode
 
 Read getters live on every capability that has readable state (`battery`, `contact`, `lock`, `camera`,
 `light`, `motion`, `arming`, `siren`, the `leak`/`smoke`/`keypad` sensors, `storage`, `audio`,
-`doorbell`, `ptz`, `treat`, `nvrRecording`, RoboVac `vacuumClean`/`suction`, `personDetection`).
+`doorbell`, `ptz`, `treat`, `nvrRecording`, `continuousRecording`, RoboVac `vacuumClean`/`suction`, `personDetection`).
 
 A getter narrows the value's **type**; what the value **means** — a percentage, a temperature, an
 instant, one of a named set — is declared beside it and is what a host needs to render a reading. See
@@ -195,6 +195,10 @@ Schedule uses the weekly recording plan. The recorder uses the same choices on c
 whose product descriptions give different names to these codes. Both getters are read-only
 and return `undefined` for missing or unrecognized values. The separate RTSP recording mode
 describes NAS recording.
+
+A camera whose product has its own continuous recording switch offers it through
+`dev.continuousRecording?.()`: `enabled` reads it and `setEnabled(on)` writes it. Setting the RTSP recording
+mode changes the same switch. Recording continuously drains a camera that runs on its battery.
 
 ## Device info (metadata)
 

@@ -4,7 +4,7 @@
  * Unlike v1 (header-only AES-ECB) and v2 (header-only AES-GCM), a v8 blob is encrypted **in full**
  * to the account's **advanced-encryption ("vault") key**: the station wraps a random AES-256 key to
  * the account's P-256 vault public key and GCM-encrypts the whole JPEG under it. Only a holder of the
- * matching vault **private key** can read it, so there is no keyless path as there is for v1/v2. The key
+ * matching vault **private key** can read it, not a key derived from the device ids as for v1/v2. The key
  * comes from the owner's vault password through `createV8VaultDecoder` (decodeImageV8Vault.ts), the one
  * caller of this decoder.
  *

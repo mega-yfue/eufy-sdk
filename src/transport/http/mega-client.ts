@@ -1575,7 +1575,7 @@ export class MegaHttpClient {
   }
 
   /**
-   * Download push image bytes and decrypt a recognized v1 wrapper when its device key input is available.
+   * Download push image bytes and decrypt a recognized v1 or v2 wrapper when its device key input is available.
    *
    * A decoder throw is tagged `decode-failed`: to anything downstream, the difference between "the
    * bytes never arrived" and "the bytes arrived and the wrapper would not decrypt" is the difference

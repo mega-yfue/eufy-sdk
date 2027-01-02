@@ -68,6 +68,14 @@ const SHARED_READS = new Set<number>([
   1103, // battery-low
 ]);
 
+/**
+ * Params two capabilities own with a different meaning, on products that never have both: each resolves
+ * only where the product's description lists its own property, and no product lists the two together.
+ */
+const EXCLUSIVE_OWNERS = new Map<number, string>([
+  [6010, "continuous_recording.continuousRecordingEnabled, nvr_recording.nvrRecordingType"],
+]);
+
 type Mod = CapabilityModule & { line?: string };
 
 /** A detect-only module bound to one codec reads that codec's id space; its detection cannot say so. */
@@ -119,9 +127,9 @@ describe("property id integrity (cross-module)", () => {
     }
     const collisions = [...owners.entries()]
       .filter(([, v]) => v.length > 1)
-      .filter(([key]) => {
+      .filter(([key, v]) => {
         const id = Number(key.split(":").at(-1));
-        return !SHARED_READS.has(id);
+        return !SHARED_READS.has(id) && EXCLUSIVE_OWNERS.get(id) !== [...v].sort().join(", ");
       })
       .map(([key, v]) => `${key} claimed by ${v.join(", ")}`);
     expect(collisions).toEqual([]);

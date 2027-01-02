@@ -1527,7 +1527,7 @@ export function thingWrite(identifier: string, value: string, ctx: CommandContex
 
 const boolInt = (v: unknown) => (v === true || v === 1 || v === "1" || v === "true" ? 1 : 0);
 /** Detection type → its bits, as `doMotionDetectionTypeToCMDValue_NVR_V2` sums them. */
-const NVR_TYPES: Record<number, number> = { 0: 0x30000, 1: 3, 2: 4, 3: 8, 4: 0x8000, 7: 1 << 18 };
+export const NVR_TYPES: Record<number, number> = { 0: 0x30000, 1: 3, 2: 4, 3: 8, 4: 0x8000, 7: 1 << 18 };
 /** The bundles' `calculate`: percentage `r` (0–100) on `[min, max]`, 50 at `center`. */
 const calculate = (min: number, max: number, center: number, r: unknown) => {
   const n = Number(r);

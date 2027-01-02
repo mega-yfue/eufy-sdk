@@ -433,6 +433,7 @@ export class EufyMega extends EventEmitter {
       ffmpegPath: opts.ffmpegPath,
       onError: (e) => this.reportError(e),
       onFrame: (stationSn, f) => this.onP2PFrame(stationSn, f),
+      onBattery: (stationSn) => this.stationPower(stationSn) === "battery",
       sessionPerCamera: opts.sessionPerCamera ?? true,
     });
     this.mqtt = new MqttCommandRouter({
@@ -660,6 +661,10 @@ export class EufyMega extends EventEmitter {
     events?: Readonly<Record<number, string>>,
   ): void {
     if (!sn) return;
+    params = this.registry.keepRule(
+      this.registry.list().find((d) => d.sn === sn),
+      params,
+    );
     const moved = new Set(
       Object.entries(events ?? {})
         .filter(([id]) => id in params && this.registry.paramOf(sn, Number(id)) !== params[Number(id)])
