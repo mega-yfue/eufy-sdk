@@ -572,7 +572,7 @@ function topologyOf(parent: string): string {
 }
 
 /** The bundles' `compareVersions(a, b) > 0`: dotted numbers compared part by part, a missing part 0. */
-function newerThan(a: string, b: string): boolean {
+export function newerThan(a: string, b: string): boolean {
   const x = a.split(".").map(Number);
   const y = b.split(".").map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++)

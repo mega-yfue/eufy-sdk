@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Command, MediaProvider } from "../../core/contracts.js";
+import type { Command, MediaProvider, PlayRecordingOptions } from "../../core/contracts.js";
 import type { EufyDevice } from "../../core/types.js";
 import type { ThingDescription, ThingProperty } from "../../model/capabilities/thing-description.js";
 import { DeviceType } from "../../model/device-types.js";
@@ -280,6 +280,39 @@ describe("native RTC routing off is_connect_webrtc", () => {
     await expect(internals.routeCommand(CAMERA, command)).rejects.toThrow("unambiguous attached-device channel");
     expect(rtc).not.toHaveBeenCalled();
     expect(p2p).not.toHaveBeenCalled();
+  });
+});
+
+describe("event playback", () => {
+  /** The fixture's station and camera, the station filed under `stationSn` on `firmware`. */
+  function playback(stationSn: string, firmware?: string) {
+    const f = fixture("T8N00", { is_connect_webrtc: "2" });
+    const { registry } = f.internals;
+    const things = registry.thingsOf(HUB);
+    vi.mocked(registry.thingsOf).mockImplementation((sn) => (sn === stationSn ? things : undefined));
+    const [station, camera] = registry.devices as [EufyDevice, EufyDevice];
+    registry.devices = [
+      { ...station, sn: stationSn, raw: { ...(station.raw as object), main_sw_version: firmware } },
+      { ...camera, stationSn, raw: { ...(camera.raw as object), parent_sn: stationSn } },
+    ] as EufyDevice[];
+    const open = vi.fn(async (_route: RtcRoute, _opts: PlayRecordingOptions) => ({}));
+    Object.assign(f.internals.rtc, { playRecording: open });
+    return { open, media: f.internals.rtcMediaFor(CAMERA) as MediaProvider };
+  }
+
+  it("plays a camera's recording on its recorder", async () => {
+    const { open, media } = playback("T8N00P0000000000", "4.4.4.9");
+    const opts = { recordId: 9, startMs: 1000, signal: new AbortController().signal };
+    await media.playRecording!(opts);
+    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stationSn: "T8N00P0000000000" }), opts);
+  });
+
+  it("offers none on a station other than a T8N00", () => {
+    expect(playback("T9000P0000000000", "4.4.4.9").media.playRecording).toBeUndefined();
+  });
+
+  it.each(["4.4.5.0", "4.4.10.0", undefined])("offers none on a T8N00 at firmware %s", (firmware) => {
+    expect(playback("T8N00P0000000000", firmware).media.playRecording).toBeUndefined();
   });
 });
 

@@ -35,6 +35,8 @@ import {
   type TalkbackHandle,
   type AacEncoder,
   type MediaProvider,
+  type PlayRecordingOptions,
+  type LiveStreamHandle,
   type SessionFrame,
   type SharedSourceHints,
   type AbortableCall,
@@ -75,6 +77,20 @@ import { RtcPmLiveStream, mediaGcm, type RtcLiveCommand } from "./pm-live.js";
 import { RtcSignalClient, type RtcSignalOptions, type RtcToken } from "./signal-client.js";
 
 const STATION_CHANNEL = 255;
+/** The next event-stream flag, as `rtc_get_stream_flag` moves it on. */
+const nextFlag = (flag: number) => (((flag + 5) & 0xff) < 15 ? 10 : flag + 1);
+
+/**
+ * The app's event screen command: inner `cmd` 0 opens the recording and 3 stops it. A seek sends `begin_time` in
+ * whole seconds in place of the empty `file_path` and `key`. Each command takes a stream flag of its own, in header
+ * bytes 12 and 14.
+ */
+function recordingCommand(cmd: 0 | 3, flag: number, recordId: number, startMs?: number): RtcLiveCommand {
+  const from = startMs === undefined ? { file_path: "", key: "" } : { begin_time: Math.floor(startMs / 1000) };
+  const data = { cmd, play_speed: 1, play_type: 1, record_id: recordId, ...from };
+  return { cmd: 1700, body: Buffer.from(JSON.stringify({ commandType: 6001, data })), channel: flag, flag };
+}
+
 /** One bound for login, data channel and media ICE; the app's per-request `time_out` is not pinned. */
 const CONNECT_TIMEOUT_MS = 20_000;
 
@@ -370,6 +386,38 @@ export class RtcCommandRouter {
         return report;
       },
     );
+  }
+
+  /**
+   * Play the recording `recordId` names on a PM call of its own, from its start or `startMs`. The stream stops when
+   * `signal` aborts, when the station logs in again and when its data channel closes.
+   */
+  async playRecording(route: RtcRoute, { recordId, startMs, signal }: PlayRecordingOptions): Promise<LiveStreamHandle> {
+    signal?.throwIfAborted();
+    if (![recordId, startMs ?? 1].every((n) => Number.isSafeInteger(n) && n > 0))
+      throw new RangeError("Invalid recording request");
+    const st = this.station(route);
+    const data = await this.dataChannel(route, signal);
+    signal?.throwIfAborted();
+    const flag = () => (st.flag = nextFlag(st.flag));
+    const stream = this.pmCall(
+      route,
+      st,
+      () => recordingCommand(0, flag(), recordId, startMs),
+      () => recordingCommand(3, flag(), recordId),
+      true,
+    );
+    const stop = () => stream.stop();
+    const release = () => {
+      signal?.removeEventListener("abort", stop);
+      st.signal.off("login", stop);
+      data.off("close", stop);
+    };
+    stream.once("stop", release).once("error", release);
+    signal?.addEventListener("abort", stop, { once: true });
+    st.signal.once("login", stop);
+    data.once("close", stop);
+    return stream.start();
   }
 
   /** Fetch one stored image by its on-station path: inner `{cmd: 1308, payload: [{file}]}`, answered `{file, content}`. */
@@ -921,11 +969,8 @@ export class RtcCommandRouter {
   }
 
   /**
-   * One live view on a fresh PM call, with the data channel kept open for it ({@link holdDataChannel}). When the view
-   * stops or fails, its ICE closes, the call hangs up and the data channel is released. A camera with
-   * lenses opens its lens page (`startTB`), or with a `view` the single-camera page on that lens. The station's answer
-   * sets the remote description ({@link pmIce} `ownSdp`) except on a T8223 at 3319 or below and a T8224 below 3420,
-   * whose INFO `sdp` does, as `WebrtcApp_Event_RtcTrying` gates it.
+   * One live view on its own {@link pmCall}. A camera with lenses opens its lens page (`startTB`), or with a `view`
+   * the single-camera page on that lens.
    */
   private pmStream(
     route: RtcLiveRoute,
@@ -933,6 +978,29 @@ export class RtcCommandRouter {
     live: NonNullable<RtcLiveRoute["live"]>,
     entryType: number,
     view?: number,
+  ): RtcPmLiveStream {
+    const start = (view === undefined && route.sensors && live.startTB) || live.start;
+    return this.pmCall(
+      route,
+      st,
+      () => this.liveCommand(route, st, start, entryType, view),
+      () => this.liveCommand(route, st, live.stop, entryType, view),
+    );
+  }
+
+  /**
+   * A stream on a fresh PM call, with the data channel kept open for it ({@link holdDataChannel}). When the stream
+   * stops or fails, its ICE closes, the call hangs up and the data channel is released. The station's answer
+   * sets the remote description ({@link pmIce} `ownSdp`) except on a T8223 at 3319 or below and a T8224 below 3420,
+   * whose INFO `sdp` does, as `WebrtcApp_Event_RtcTrying` gates it. The ICE closes a tick after the end: a socket
+   * closed in the tick of its last send drops that datagram, the stream's stop.
+   */
+  private pmCall(
+    route: RtcRoute,
+    st: Station,
+    start: () => RtcLiveCommand,
+    stop: () => RtcLiveCommand,
+    playback = false,
   ): RtcPmLiveStream {
     const sn = route.stationSn;
     const ownSdp = !/^T822[34]/.test(sn) || route.version > (sn.startsWith("T8223") ? 3319 : 3419);
@@ -950,15 +1018,9 @@ export class RtcCommandRouter {
       connectMs: CONNECT_TIMEOUT_MS,
       gcm: mediaGcm(route.stationSn, route.version),
       cmdGcm: cmdGcm(route.stationSn, route.version),
-      start: () =>
-        this.liveCommand(
-          route,
-          st,
-          (view === undefined && route.sensors && live.startTB) || live.start,
-          entryType,
-          view,
-        ),
-      stop: () => this.liveCommand(route, st, live.stop, entryType, view),
+      start,
+      stop,
+      playback,
       counter: st.counter,
       redial: () =>
         this.lost(st, login)
@@ -973,7 +1035,7 @@ export class RtcCommandRouter {
     const release = this.hold(st);
     const end = () => {
       ended.abort();
-      placed.agent.close();
+      process.nextTick(() => placed.agent.close());
       st.signal.hangup(placed.call.uuid);
       closeData();
       release();
@@ -988,8 +1050,7 @@ export class RtcCommandRouter {
    * `view` as `MediaLiveStreamVideoView.startPlay` puts it, else 0 (camera id `CameraFixed`); `$msgId` the next
    * `getNextMsgId` of the player device's parent (1 to 255, then 1 again): the station, or the camera itself on a lens
    * page (a sensor device's parent), `$entryType` the view's. Header byte 14 is the
-   * station's event-stream flag for a `1700` of inner `1000`, moved on per use as `rtc_get_stream_flag` does (10 when
-   * `(flag + 5) & 0xff < 15`, else up one), else 0.
+   * station's event-stream flag for a `1700` of inner `1000`, moved on per use ({@link nextFlag}), else 0.
    *
    * It goes over `ANKE` or the data channel as the app's RTC sender (`cmd_sender_send_command`) routes it on the
    * station's context, `rtc_type` the frame's `rtcSendRoute` (absent 0): a `1350` when it is 1, or with inner 1003 or
@@ -1020,7 +1081,7 @@ export class RtcCommandRouter {
       $userId: () => route.adminUserId ?? "",
     });
     const bump = cmd === 1700 && frame.subCmd === 1000;
-    if (bump) st.flag = ((st.flag + 5) & 0xff) < 15 ? 10 : st.flag + 1;
+    if (bump) st.flag = nextFlag(st.flag);
     const flag = bump ? st.flag : 0;
     // The native's 900-byte RTCP ceiling is not checked; every live frame is far below it.
     const type = frame.rtcSendRoute === 1;
