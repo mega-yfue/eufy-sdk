@@ -122,7 +122,7 @@ A standalone PIR sensor is the exception to the paragraph above: outside the ven
 mode** it is never notified over P2P at all. Its detections reach you as a push, or as a last-event
 timestamp on the next cloud poll — there is no local path.
 
-`dev.motion?.()?.setTestMode(true)` opens one, and `dev.motion?.()?.testMode` reads back what the station
+`dev.motion?.()?.setTestMode?.(true)` opens one, and `dev.motion?.()?.testMode` reads back what the station
 reports. It is a diagnostic mode meant for aiming a sensor while installing it, not a transport — and
 **while it is on that sensor's detections do not raise the alarm**, so leaving it on quietly disarms
 it. Turn it back off. A sleeping sensor cannot enter it either: the station accepts the command while
