@@ -275,7 +275,12 @@ describe("P2PSession.readRecordDay", () => {
       record_id: 40 - i,
       start_time: `2026-01-02 10:00:${59 - i}`,
     }));
-    const pages = [new Error("sent no complete history_record_info"), rows.slice(0, 20), rows.slice(19)];
+    const pages = [
+      new Error("sent no complete history_record_info"),
+      rows.slice(0, 20),
+      rows.slice(19),
+      rows.slice(20),
+    ];
     const read = vi.spyOn(s, "readDatabase").mockImplementation(async () => {
       const page = pages.shift()!;
       if (page instanceof Error) throw page;
@@ -284,8 +289,25 @@ describe("P2PSession.readRecordDay", () => {
     expect(await s.readRecordDay({ accountId: "ADMIN-0000", day: "20260102", cmd: 10017 })).toEqual(rows);
     const query = { start_date: "20260102", end_date: "20260103", count: 20 };
     expect(read.mock.calls.map(([, opts]) => opts)).toMatchObject(
-      ["0", "0", "20260102100040"].map((start_time) => ({ innerCmd: 10017, query: { ...query, start_time } })),
+      ["0", "0", "20260102100040", "20260102100039"].map((start_time) => ({
+        innerCmd: 10017,
+        query: { ...query, start_time },
+      })),
     );
+  });
+
+  it.each([
+    ["the boundary row alone", 1],
+    ["no row", 0],
+  ])("reads a 10017 day on past pages shorter than asked, until one holds %s", async (_, repeated) => {
+    const s = session();
+    const rows = Array.from({ length: 7 }, (_, i) => ({ record_id: 40 - i, start_time: `2026-01-02 10:00:${59 - i}` }));
+    const pages = [rows.slice(0, 3), rows.slice(3 - repeated, 6), rows.slice(6 - repeated), rows.slice(7 - repeated)];
+    const read = vi
+      .spyOn(s, "readDatabase")
+      .mockImplementation(async () => [{ table_name: "history_record_info", payload: pages.shift()! }]);
+    expect(await s.readRecordDay({ day: "20260102", cmd: 10017 })).toEqual(rows);
+    expect(read).toHaveBeenCalledTimes(4);
   });
 
   it("rejects a 10017 page that fails twice, and a 10011 one at its first failure", async () => {

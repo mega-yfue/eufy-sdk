@@ -26,7 +26,7 @@ export const DB_QUERY = { FULL_TABLE: 10000, COMBINATION_WITH_AI: 10011, QUERY_L
 export const DB_DAY_PAGE_ROWS = 50;
 
 /** Rows asked per page of a `QUERY_LOCAL` read, as the app asks. */
-export const DB_LOCAL_PAGE_ROWS = 20;
+const DB_LOCAL_PAGE_ROWS = 20;
 
 /** How long a station's database reply has to arrive whole, when the caller states no bound. */
 export const DB_TABLE_TIMEOUT_MS = 15_000;
@@ -80,11 +80,11 @@ export type RecordDayCmd = typeof DB_QUERY.COMBINATION_WITH_AI | typeof DB_QUERY
 
 /**
  * Read one station-local day, newest first. `COMBINATION_WITH_AI` pages by record id, `QUERY_LOCAL` by the oldest
- * row's `start_time`; either way a full page's oldest row can come again on the next and is answered once.
+ * row's `start_time`; either way a page's oldest row can come again on the next and is answered once.
  * Only the recording group contributes rows or advances the cursor.
  *
- * A `QUERY_LOCAL` page that fails is asked once more: a camera that is its own station can leave a read sent as its
- * session opens unanswered, and answer the same read seconds later.
+ * A `COMBINATION_WITH_AI` page shorter than asked ends the day. A `QUERY_LOCAL` day ends on a page with no new row,
+ * however short the pages before it were, and a page of it that fails is asked once more, as the app does.
  */
 export async function readRecordDay(
   day: string,
@@ -112,6 +112,7 @@ export async function readRecordDay(
     );
     let oldest = Infinity;
     let reachedDayBefore = false;
+    const had = rows.length;
     for (const row of got) {
       const id = Number(row.record_id);
       const at = local ? Number(String(row.start_time ?? "").replace(/\D/g, "")) : id;
@@ -121,7 +122,8 @@ export async function readRecordDay(
       seen.add(id);
       rows.push(row);
     }
-    if (got.length < pageRows || reachedDayBefore) return rows;
+    const ended = local ? rows.length === had : got.length < pageRows;
+    if (ended || reachedDayBefore) return rows;
     if (oldest === Infinity || (cursor && oldest >= cursor))
       throw new Error(
         `readRecordDay: history_record_info page from ${local ? "time" : "record"} ${cursor} did not move back`,

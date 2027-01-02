@@ -185,9 +185,24 @@ describe("readStationHistory", () => {
     const { eufy, readRecordDay, rtcDay } = harness();
     await eufy.readStationHistory(HUB, "20260410");
     expect(readRecordDay).toHaveBeenCalledExactlyOnceWith({ accountId: "ADMIN-0000", day: "20260410", cmd: 10017 });
-    await eufy.readStationHistory(NVR, "20260410");
-    expect(rtcDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stationSn: NVR }), "20260410", {}, 10017);
+    vi.spyOn(eufy as any, "rtcRouteFor").mockReturnValue({ stationSn: HUB });
+    await eufy.readStationHistory(HUB, "20260410");
+    expect(rtcDay).toHaveBeenCalledExactlyOnceWith({ stationSn: HUB }, "20260410", {}, 10017);
   });
+
+  it.each(["T8030", "T8040", "T9000", "T8N00", "T8025", "T7000"])(
+    "reads a %s with 10011 when its description names no cmd",
+    async (model) => {
+      const { eufy, readRecordDay } = harness();
+      const sn = `${model}P0000000009`;
+      const session = (eufy as any).p2p.getSessions().get(HUB);
+      vi.spyOn((eufy as any).registry, "list").mockReturnValue([{ sn, model, raw: {} }]);
+      vi.spyOn(eufy as any, "rtcRouteFor").mockReturnValue(undefined);
+      (eufy as any).p2p.getSessions = () => new Map([[sn, session]]);
+      await eufy.readStationHistory(sn, "20260410");
+      expect(readRecordDay).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: 10011 }));
+    },
+  );
 
   it("refuses a station with no session", async () => {
     const { readRecordDay, rtcDay } = harness();
